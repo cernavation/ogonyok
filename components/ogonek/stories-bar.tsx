@@ -2,7 +2,7 @@
 
 import { AnimatePresence } from 'framer-motion'
 import { Check, Eye, Plus, RefreshCw, Sparkles } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FRIEND_PROFILES, getFriend } from '@/lib/ogonek/friends'
 import { playClick } from '@/lib/ogonek/sound'
 import {
@@ -65,6 +65,7 @@ export function StoriesBar({
 
   const [viewerIndex, setViewerIndex] = useState<number | null>(null)
   const [composerOpen, setComposerOpen] = useState(false)
+  const wasViewerOpenRef = useRef(false)
 
   const profile = state.profile
   const myAvatarSrc = usePhotoUrl(profile.avatarImage)
@@ -284,6 +285,28 @@ export function StoriesBar({
     () => (myViewable ? [myViewable, ...friendViewables] : friendViewables),
     [myViewable, friendViewables]
   )
+
+  const isViewerOpen = viewerIndex !== null && viewables.length > 0
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (wasViewerOpenRef.current !== isViewerOpen) {
+      wasViewerOpenRef.current = isViewerOpen
+      window.dispatchEvent(
+        new CustomEvent('ogonek:story-viewer-change', { detail: { open: isViewerOpen } })
+      )
+    }
+  }, [isViewerOpen])
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && wasViewerOpenRef.current) {
+        wasViewerOpenRef.current = false
+        window.dispatchEvent(
+          new CustomEvent('ogonek:story-viewer-change', { detail: { open: false } })
+        )
+      }
+    }
+  }, [])
 
   const unviewedCount = useMemo(
     () => friendViewables.filter((v) => v.friendId && !viewedStoryIds.includes(v.friendId)).length,

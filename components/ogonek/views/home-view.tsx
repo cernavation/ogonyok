@@ -247,6 +247,10 @@ export function HomeView({
         markFeedTabViewed?.('following')
         setFollowingUnread(0)
         setFeedReloadNonce((n) => n + 1)
+      } else if (tabParam === 'mine') {
+        setFilter('Мои гордости')
+        setSelectedGroupFilter(null)
+        setVisibleCount(CHUNK_SIZE)
       }
       if (hlDay && Number.isFinite(hlDay)) {
         setVisibleCount((prev) => Math.max(prev, 60))
@@ -634,6 +638,19 @@ export function HomeView({
     return () => window.removeEventListener('ogonek:scroll-bottom', onBottom)
   }, [filteredDays.length])
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    window.dispatchEvent(
+      new CustomEvent('ogonek:feed-state', {
+        detail: {
+          filter,
+          friendsUnread: filter === 'Друзья' ? 0 : friendsUnread,
+          followingUnread: filter === 'Подписки' ? 0 : followingUnread,
+        },
+      })
+    )
+  }, [filter, friendsUnread, followingUnread])
+
   const handleTabClick = (tab: string) => {
     playClick(soundEnabled)
     setFilter(tab)
@@ -653,8 +670,8 @@ export function HomeView({
     <div className="view-home w-full min-h-screen shrink-0">
       {/* Sticky glassy feed header */}
       <header className="feed-header">
-        {/* Title row */}
-        <div className="feed-title">
+        {/* Title row (desktop only — on mobile MobileTopBar sits above without duplicate «Главная») */}
+        <div className="feed-title hidden md:flex">
           <h1 className="text-xl font-bold tracking-tight text-[var(--text)]">Главная</h1>
           <div className="flex items-center gap-1">
             {onOpenFriends && (
