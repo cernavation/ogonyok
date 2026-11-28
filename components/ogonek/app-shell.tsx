@@ -11,7 +11,7 @@ import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import type { ComposerPayload, Day, OgonekStoreState, ViewId } from '@/lib/ogonek/types'
 import dynamic from 'next/dynamic'
 import { AppearanceProvider } from './appearance-provider'
-import { BottomNav } from './bottom-nav'
+import { MobileBottomDock } from './mobile-bottom-dock'
 import { MobileTopBar } from './mobile-top-bar'
 import { RightRail } from './right-rail'
 import { AppLockScreen } from './security'
@@ -122,6 +122,23 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
   const [locked, setLocked] = useState(false)
   const [lockReason, setLockReason] = useState<'open' | 'idle' | 'manual'>('open')
   const [authModal, setAuthModal] = useState<'signin' | 'register' | null>(null)
+  const [storyViewerOpen, setStoryViewerOpen] = useState(false)
+  const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onStoryViewer = (e: Event) => {
+      const open = Boolean((e as CustomEvent<{ open?: boolean }>).detail?.open)
+      setStoryViewerOpen(open)
+    }
+    window.addEventListener('ogonek:story-viewer-change', onStoryViewer)
+    return () => window.removeEventListener('ogonek:story-viewer-change', onStoryViewer)
+  }, [])
+
+  useEffect(() => {
+    if (view !== 'messages') {
+      setActiveChatThreadId(null)
+    }
+  }, [view])
 
   // Аудио и видео звонки: глобальный стейт
   const [incomingCall, setIncomingCall] = useState<{
@@ -1925,13 +1942,14 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
                   onOpenProfile={() => navigate('profile')}
                   onOpenAuth={openAuth}
                   onFocusIntentions={handleFocusIntentions}
+                  onActiveThreadChange={setActiveChatThreadId}
                 />
               </div>
             ) : (
               <>
                 {/* Центральная колонка */}
                 <section
-                  className="w-full max-w-[600px] md:w-[600px] shrink-0 min-h-screen border-r border-[var(--line)] pb-[calc(53px+env(safe-area-inset-bottom)+70px)] md:pb-0"
+                  className="w-full max-w-[600px] md:w-[600px] shrink-0 min-h-screen border-r border-[var(--line)] overflow-x-clip pb-28 md:pb-8"
                   aria-label="Основное содержимое"
                 >
                   {view === 'home' && (
@@ -1997,13 +2015,25 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
 
           {view !== 'messages' && <ScrollPill onScrollBottom={handleScrollBottom} />}
 
-          {view !== 'messages' && (
-            <BottomNav
-              view={view}
-              onNavigate={navigate}
-              onCompose={() => setComposer(true)}
-            />
-          )}
+          <MobileBottomDock
+            view={view}
+            onNavigate={navigate}
+            onFocusIntentions={handleFocusIntentions}
+            onCompose={() => {
+              setEditingDay(null)
+              setComposerAction(null)
+              setComposer(true)
+            }}
+            onOpenFriends={openFriendsModal}
+            hidden={Boolean(
+              composer ||
+                storyViewerOpen ||
+                (view === 'messages' && Boolean(activeChatThreadId ?? state.chatActiveFriendId)) ||
+                locked ||
+                incomingCall ||
+                activeGlobalCall
+            )}
+          />
         </div>
 
         <AnimatePresence>

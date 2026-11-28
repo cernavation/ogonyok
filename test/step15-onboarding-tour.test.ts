@@ -76,15 +76,18 @@ describe('Step 15 — Интерактивный онбординг-тур с п
     const homeViewSrc = fs.readFileSync(path.join(root, 'components/ogonek/views/home-view.tsx'), 'utf-8')
     assert.ok(homeViewSrc.includes('data-tour="nav-friends"'), 'home-view.tsx должен содержать data-tour="nav-friends"')
 
-    // 5. mobile-top-bar.tsx: nav-streak, nav-friends, nav-settings
+    // 5. mobile-top-bar.tsx: nav-streak, nav-friends
     const mobileTopBarSrc = fs.readFileSync(path.join(root, 'components/ogonek/mobile-top-bar.tsx'), 'utf-8')
     assert.ok(mobileTopBarSrc.includes('data-tour="nav-streak"'), 'mobile-top-bar.tsx должен содержать data-tour="nav-streak"')
     assert.ok(mobileTopBarSrc.includes('data-tour="nav-friends"'), 'mobile-top-bar.tsx должен содержать data-tour="nav-friends"')
-    assert.ok(mobileTopBarSrc.includes('data-tour="nav-settings"'), 'mobile-top-bar.tsx должен содержать data-tour="nav-settings"')
 
-    // 6. bottom-nav.tsx: nav-messages
-    const bottomNavSrc = fs.readFileSync(path.join(root, 'components/ogonek/bottom-nav.tsx'), 'utf-8')
-    assert.ok(bottomNavSrc.includes('nav-messages'), 'bottom-nav.tsx должен содержать nav-messages')
+    // 6. mobile-bottom-dock.tsx: nav-messages, nav-vault, nav-analytics, nav-premium, nav-settings
+    const mobileDockSrc = fs.readFileSync(path.join(root, 'components/ogonek/mobile-bottom-dock.tsx'), 'utf-8')
+    assert.ok(mobileDockSrc.includes('nav-messages'), 'mobile-bottom-dock.tsx должен содержать nav-messages')
+    assert.ok(mobileDockSrc.includes('nav-vault'), 'mobile-bottom-dock.tsx должен содержать nav-vault')
+    assert.ok(mobileDockSrc.includes('nav-analytics'), 'mobile-bottom-dock.tsx должен содержать nav-analytics')
+    assert.ok(mobileDockSrc.includes('nav-premium'), 'mobile-bottom-dock.tsx должен содержать nav-premium')
+    assert.ok(mobileDockSrc.includes('nav-settings'), 'mobile-bottom-dock.tsx должен содержать nav-settings')
 
     // 7. settings-view.tsx: кнопка перезапуска тура
     const settingsSrc = fs.readFileSync(path.join(root, 'components/ogonek/views/settings-view.tsx'), 'utf-8')

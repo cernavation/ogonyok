@@ -1166,7 +1166,6 @@ main.main-content {
   align-self: center;
 }
 
-.mobile-header,
 .bottom-nav,
 .fab {
   display: none;
@@ -1454,7 +1453,7 @@ kbd {
 }
 
 @media (max-width: 767px) {
-  button,
+  button:not([data-expandable-tab="true"]),
   [role="button"],
   input[type="button"],
   input[type="submit"],
@@ -1488,42 +1487,10 @@ kbd {
   .feed {
     border: 0;
   }
-  .mobile-header {
-    display: flex;
-    position: sticky;
-    top: 0;
-    z-index: 4;
-    background: #000e;
-    backdrop-filter: blur(15px);
-    align-items: center;
-    justify-content: center;
-    padding: 13px 17px;
-    border-bottom: 1px solid var(--line);
-  }
-  .mobile-header .brand-flame {
-    position: absolute;
-    left: 18px;
-    font-size: 22px;
-  }
-  .mobile-header b {
-    font-size: 16px;
-  }
-  .day-pill {
-    position: absolute;
-    right: 17px;
-    display: flex;
-    gap: 4px;
-    align-items: center;
-    color: var(--blue);
-    background: rgba(29, 155, 240, 0.12);
-    padding: 5px 9px;
-    border-radius: 999px;
-    font-size: 13px;
-  }
   .feed-header {
     position: sticky;
-    top: 53px;
-    z-index: 3;
+    top: 56px;
+    z-index: 20;
     border-bottom: 0;
   }
   .feed-title {
@@ -1535,7 +1502,7 @@ kbd {
     border-bottom: 1px solid var(--line);
   }
   .view-header {
-    top: 53px;
+    top: 56px;
   }
   .feed-content,
   .explore-content,
@@ -1582,62 +1549,8 @@ kbd {
     font-size: 13px;
   }
 
-  /* R1: BottomNav & FAB */
-  .bottom-nav {
-    display: flex;
-    align-items: stretch;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 30;
-    height: calc(53px + env(safe-area-inset-bottom));
-    padding-bottom: env(safe-area-inset-bottom);
-    background: rgb(0 0 0 / 0.85);
-    backdrop-filter: blur(14px);
-    border-top: 1px solid var(--line);
-  }
-  .bottom-nav__item {
-    flex: 1;
-    display: grid;
-    place-items: center;
-    min-height: 48px;
-    padding: 0;
-    color: var(--muted);
-    background: none;
-    border: 0;
-    transition: color 0.15s, background-color 0.15s;
-  }
-  .bottom-nav__item[data-active='true'] {
-    color: var(--text);
-  }
-  .bottom-nav__item:active {
-    background: rgb(255 255 255 / 0.05);
-  }
-  .fab {
-    display: grid;
-    place-items: center;
-    position: fixed;
-    z-index: 31;
-    right: 16px;
-    bottom: calc(56px + env(safe-area-inset-bottom) + 14px);
-    width: 60px;
-    height: 60px;
-    min-width: 60px;
-    min-height: 60px;
-    border-radius: 9999px;
-    color: #fff;
-    border: 0;
-    background: var(--accent);
-    box-shadow: 0 6px 20px rgba(255, 106, 26, 0.45);
-    transition: transform 0.15s, box-shadow 0.15s;
-  }
-  .fab:active {
-    transform: scale(0.92);
-    box-shadow: 0 2px 10px rgba(255, 106, 26, 0.3);
-  }
   .toast {
-    bottom: calc(49px + env(safe-area-inset-bottom) + 16px);
+    bottom: calc(76px + env(safe-area-inset-bottom));
   }
 
   .modal-backdrop {
@@ -9944,13 +9857,9 @@ html[data-theme='apple-light'] .feed-header,
 html[data-theme='apple-light'] .view-header {
   background: rgba(255, 255, 255, 0.85);
 }
-html[data-theme='apple-light'] .mobile-header,
-html[data-theme='apple-light'] .bottom-nav {
-  background: rgba(255, 255, 255, 0.9);
-  border-color: #e1e8ed;
-}
 html[data-theme='apple-light'] .bottom-nav {
   background: #ffffff;
+  border-color: #e1e8ed;
 }
 
 html:is([data-theme='apple-light'], [data-theme='dim']) .search-bar,
