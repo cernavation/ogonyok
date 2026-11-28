@@ -2010,6 +2010,18 @@ export function useOgonekStore() {
     [updateStore]
   )
 
+  const updateEvidenceItem = useCallback(
+    (id: string, patch: Partial<Omit<EvidenceItem, 'id'>>) => {
+      updateStore((prev) => ({
+        ...prev,
+        evidenceItems: prev.evidenceItems.map((item) =>
+          item.id === id ? { ...item, ...patch } : item
+        ),
+      }))
+    },
+    [updateStore]
+  )
+
   const deleteEvidenceItem = useCallback(
     (id: string) => {
       updateStore((prev) => ({
@@ -8626,6 +8638,7 @@ export function useOgonekStore() {
     clearComposerDraft,
     toggleEvidencePin,
     addEvidenceItem,
+    updateEvidenceItem,
     deleteEvidenceItem,
     setSoundEnabled,
     setSoundVolume,

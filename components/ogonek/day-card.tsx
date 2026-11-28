@@ -80,6 +80,60 @@ type Props = {
   soundEnabled?: boolean
 }
 
+function PrideVisibilityPill({
+  visibility,
+  compact = false,
+  onClick,
+}: {
+  visibility: string
+  compact?: boolean
+  onClick: () => void
+}) {
+  const isPrivate = visibility === 'private'
+  const iconSize = compact ? 10 : 11
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center justify-center p-0 bg-transparent border-0 flex-none cursor-pointer md:min-h-0"
+      title={
+        isPrivate
+          ? '🔒 Лично (видит только автор) — нажми для переключения'
+          : 'Видно в ленте — нажми чтобы скрыть лично'
+      }
+      aria-label="Видимость гордости"
+    >
+      <span
+        className={`inline-flex items-center gap-1 rounded-full font-semibold border border-white/[0.1] bg-white/[0.06] text-white/75 hover:bg-white/[0.1] hover:text-white transition-colors ${
+          compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-0.5 text-xs'
+        }`}
+      >
+        {visibility === 'private' ? (
+          <>
+            <Lock size={iconSize} className="text-white/55" />
+            <span>Лично</span>
+          </>
+        ) : visibility === 'friends' ? (
+          <>
+            <Users size={iconSize} className="text-white/65" />
+            <span>Друзьям</span>
+          </>
+        ) : visibility === 'group' ? (
+          <>
+            <Users size={iconSize} className="text-[#d76737]" />
+            <span>Группе</span>
+          </>
+        ) : (
+          <>
+            <Globe size={iconSize} className="text-white/55" />
+            <span>Публично</span>
+          </>
+        )}
+      </span>
+    </button>
+  )
+}
+
 function DayCardComponent({
   day,
   onLightbox,
@@ -396,22 +450,24 @@ function DayCardComponent({
         className="border-b border-zinc-200 dark:border-zinc-800/80 px-4 py-4 hover:bg-white/[0.02] transition-colors duration-150"
         id={`day-card-${day.id}`}
       >
-        <div className="flex gap-3">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 md:flex md:gap-3">
           <div
-            className="w-10 h-10 rounded-full flex-none flex items-center justify-center text-zinc-400 bg-zinc-100 dark:bg-zinc-800 text-base"
+            className="w-10 h-10 rounded-full flex-none flex items-center justify-center text-zinc-400 bg-zinc-100 dark:bg-zinc-800 text-base col-start-1 row-start-1"
             aria-hidden="true"
           >
             ✦
           </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5 mb-1">
-              <strong className="text-[15px] font-bold text-zinc-900 dark:text-zinc-100">Льготный мост</strong>
-              <span className="text-zinc-500 dark:text-zinc-400 text-[14px]">· День #{day.id}</span>
+          <div className="contents md:block md:flex-1 md:min-w-0">
+            <div className="col-start-2 row-start-1 min-w-0">
+              <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+                <strong className="text-[15px] font-bold text-zinc-900 dark:text-zinc-100">Льготный мост</strong>
+                <span className="text-zinc-500 dark:text-zinc-400 text-[14px]">· День #{day.id}</span>
+              </div>
+              <span className="text-xs text-amber-500 font-medium flex items-center gap-1">
+                <ShieldAlert size={12} /> Grace Period
+              </span>
             </div>
-            <span className="text-xs text-amber-500 font-medium flex items-center gap-1">
-              <ShieldAlert size={12} /> Grace Period
-            </span>
-            <p className="text-[14px] text-zinc-500 dark:text-zinc-400 italic mt-1.5 leading-relaxed">
+            <p className="col-span-2 w-full text-[15px] md:text-[14px] text-zinc-500 dark:text-zinc-400 italic mt-2 md:mt-1.5 leading-[1.45] md:leading-relaxed">
               В этот день записей не было, но стрик пути в Winlog сохранён.
             </p>
           </div>
@@ -461,9 +517,9 @@ function DayCardComponent({
         data-day-number={day.id}
         data-day-author={postAuthorId || ''}
       >
-        <div className="flex gap-3">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 md:flex md:gap-3">
           {/* Avatar with unified component */}
-          <div className="flex-none pt-0.5">
+          <div className="flex-none pt-0.5 col-start-1 row-start-1">
             <UserAvatar
               avatarUrl={effectiveAvatarSrc}
               avatarColor={authorColor}
@@ -476,9 +532,9 @@ function DayCardComponent({
           </div>
 
           {/* Content */}
-          <div className="flex-1 min-w-0">
+          <div className="contents md:block md:flex-1 md:min-w-0">
             {/* Header row: Name, handle, date, Day badge, score, options */}
-            <div className="flex items-start justify-between gap-2 mb-2">
+            <div className="col-start-2 row-start-1 min-w-0 flex items-start justify-between gap-2 mb-2.5 md:mb-2">
               <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                 <button
                   type="button"
@@ -536,64 +592,53 @@ function DayCardComponent({
               )}
             </div>
 
-            {/* Post body — ТЕКСТ ПОСТОВ */}
-            <div className="flex items-start justify-between gap-3 mt-1 mb-2">
-              <p className="text-[15px] leading-relaxed text-[var(--text)] flex-1">
-                {firstPride?.text || day.title}
-              </p>
-              <div className="flex items-center gap-2 flex-none">
-                {firstPride && ((typeof firstPride.score === 'number' && firstPride.score > 0) || (typeof firstPride.scale === 'number' && firstPride.scale > 0)) && (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-white/[0.06] border border-white/[0.1] text-white/75">
-                    {Number(firstPride.score ?? firstPride.scale).toFixed(1)}★
-                  </span>
-                )}
-                {isOwner && firstPride && (() => {
-                  const effectiveVisibility = normalizeVisibility(firstPride.visibility || day.visibility || 'public')
-                  const isPrivate = effectiveVisibility === 'private'
-                  const nextVis = isPrivate ? 'public' : 'private'
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClick(soundEnabled)
-                        const actualFirstIdx = (day.prides || []).indexOf(firstPride)
-                        void setPrideVisibility(day.id, actualFirstIdx >= 0 ? actualFirstIdx : 0, nextVis)
-                        onNotify?.(nextVis === 'public' ? 'Гордость #1 видна всем 🌐' : 'Гордость #1 скрыта (только себе) 🔒')
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border border-white/[0.1] bg-white/[0.06] text-white/75 hover:bg-white/[0.1] hover:text-white flex-none transition-colors cursor-pointer"
-                      title={
-                        isPrivate
-                          ? '🔒 Лично (видит только автор) — нажми для переключения'
-                          : 'Видно в ленте — нажми чтобы скрыть лично'
-                      }
-                      aria-label="Видимость гордости"
-                    >
-                      {effectiveVisibility === 'private' ? (
-                        <>
-                          <Lock size={11} className="text-white/55" />
-                          <span>Лично</span>
-                        </>
-                      ) : effectiveVisibility === 'friends' ? (
-                        <>
-                          <Users size={11} className="text-white/65" />
-                          <span>Друзьям</span>
-                        </>
-                      ) : effectiveVisibility === 'group' ? (
-                        <>
-                          <Users size={11} className="text-[#d76737]" />
-                          <span>Группе</span>
-                        </>
-                      ) : (
-                        <>
-                          <Globe size={11} className="text-white/55" />
-                          <span>Публично</span>
-                        </>
-                      )}
-                    </button>
-                  )
-                })()}
-              </div>
-            </div>
+            {/* Body wrapper: 100% card width on < md, normal column child on >= md */}
+            <div className="col-span-2 min-w-0 w-full">
+              {/* Post body — ТЕКСТ ПОСТОВ */}
+              {(() => {
+                const hasFirstScore =
+                  !!firstPride &&
+                  ((typeof firstPride.score === 'number' && firstPride.score > 0) ||
+                    (typeof firstPride.scale === 'number' && firstPride.scale > 0))
+                const showFirstBadges = hasFirstScore || (isOwner && !!firstPride)
+                const effectiveFirstVis = firstPride
+                  ? normalizeVisibility(firstPride.visibility || day.visibility || 'public')
+                  : 'public'
+                const nextFirstVis = effectiveFirstVis === 'private' ? 'public' : 'private'
+                return (
+                  <div className="flex flex-col-reverse md:flex-row md:items-start md:justify-between gap-1.5 md:gap-3 mt-1 mb-2">
+                    <p className="w-full md:w-auto md:flex-1 text-[15px] leading-[1.45] md:leading-relaxed text-[var(--text)] break-words">
+                      {firstPride?.text || day.title}
+                    </p>
+                    {showFirstBadges && (
+                      <div className="flex items-center justify-between md:justify-end gap-2 w-full md:w-auto flex-none mb-1 md:mb-0">
+                        {hasFirstScore && firstPride && (
+                          <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-white/[0.06] border border-white/[0.1] text-white/75">
+                            {Number(firstPride.score ?? firstPride.scale).toFixed(1)}★
+                          </span>
+                        )}
+                        {isOwner && firstPride && (
+                          <span className="ml-auto md:ml-0 flex-none">
+                            <PrideVisibilityPill
+                              visibility={effectiveFirstVis}
+                              onClick={() => {
+                                playClick(soundEnabled)
+                                const actualFirstIdx = (day.prides || []).indexOf(firstPride)
+                                void setPrideVisibility(day.id, actualFirstIdx >= 0 ? actualFirstIdx : 0, nextFirstVis)
+                                onNotify?.(
+                                  nextFirstVis === 'public'
+                                    ? 'Гордость #1 видна всем 🌐'
+                                    : 'Гордость #1 скрыта (только себе) 🔒'
+                                )
+                              }}
+                            />
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
 
             {/* Toggle «ещё N гордостей · M благодарностей» */}
             {(otherPrides.length > 0 || otherGratitudes.length > 0) && (
@@ -626,55 +671,42 @@ function DayCardComponent({
                           const isPrivate = effectiveVisibility === 'private'
                           const nextVis = isPrivate ? 'public' : 'private'
                           return (
-                            <div key={p.num || pIdx} className="flex items-start gap-2 text-[15px] leading-6 font-normal text-[var(--text)] py-1">
-                              <span className="font-mono text-[var(--muted)] text-[13px] font-normal w-4 text-right flex-none pt-0.5">
-                                {p.num || pIdx + 2}
-                              </span>
-                              <span className="flex-1 break-words text-[15px] leading-6 font-normal text-[var(--text)]">{p.text}</span>
-                              {((typeof p.score === 'number' && p.score > 0) || (typeof p.scale === 'number' && p.scale > 0)) && (
-                                <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-white/[0.06] border border-white/[0.1] text-white/75">
-                                  {Number(p.score ?? p.scale).toFixed(1)}★
+                            <div
+                              key={p.num || pIdx}
+                              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2 md:flex-nowrap md:items-start md:justify-start md:gap-2 md:py-1 text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)]"
+                            >
+                              <div className="flex items-center gap-2 md:contents">
+                                <span className="font-mono text-[var(--muted)] text-[13px] font-normal md:w-4 md:text-right flex-none md:pt-0.5 md:order-1">
+                                  <span className="md:hidden">#</span>
+                                  {p.num || pIdx + 2}
+                                </span>
+                                {((typeof p.score === 'number' && p.score > 0) ||
+                                  (typeof p.scale === 'number' && p.scale > 0)) && (
+                                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-white/[0.06] border border-white/[0.1] text-white/75 md:order-3">
+                                    {Number(p.score ?? p.scale).toFixed(1)}★
+                                  </span>
+                                )}
+                              </div>
+                              {isOwner && (
+                                <span className="md:order-4 flex-none">
+                                  <PrideVisibilityPill
+                                    visibility={effectiveVisibility}
+                                    compact
+                                    onClick={() => {
+                                      playClick(soundEnabled)
+                                      void setPrideVisibility(day.id, actualIndex >= 0 ? actualIndex : pIdx + 1, nextVis)
+                                      onNotify?.(
+                                        `Гордость #${p.num || pIdx + 2}: ${
+                                          nextVis === 'public' ? 'Публично 🌐' : 'Лично 🔒'
+                                        }`
+                                      )
+                                    }}
+                                  />
                                 </span>
                               )}
-                              {isOwner && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    playClick(soundEnabled)
-                                    void setPrideVisibility(day.id, actualIndex >= 0 ? actualIndex : pIdx + 1, nextVis)
-                                    onNotify?.(`Гордость #${p.num || pIdx + 2}: ${nextVis === 'public' ? 'Публично 🌐' : 'Лично 🔒'}`)
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border border-white/[0.1] bg-white/[0.06] text-white/75 hover:bg-white/[0.1] hover:text-white flex-none transition-colors cursor-pointer"
-                                  title={
-                                    isPrivate
-                                      ? '🔒 Лично (видит только автор) — нажми для переключения'
-                                      : 'Видно в ленте — нажми чтобы скрыть лично'
-                                  }
-                                  aria-label="Видимость гордости"
-                                >
-                                  {effectiveVisibility === 'private' ? (
-                                    <>
-                                      <Lock size={10} className="text-white/55" />
-                                      <span>Лично</span>
-                                    </>
-                                  ) : effectiveVisibility === 'friends' ? (
-                                    <>
-                                      <Users size={10} className="text-white/65" />
-                                      <span>Друзьям</span>
-                                    </>
-                                  ) : effectiveVisibility === 'group' ? (
-                                    <>
-                                      <Users size={10} className="text-[#d76737]" />
-                                      <span>Группе</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Globe size={10} className="text-white/55" />
-                                      <span>Публично</span>
-                                    </>
-                                  )}
-                                </button>
-                              )}
+                              <span className="w-full basis-full md:basis-auto md:w-auto md:flex-1 break-words text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)] md:order-2">
+                                {p.text}
+                              </span>
                             </div>
                           )
                         })}
@@ -689,11 +721,17 @@ function DayCardComponent({
                         {otherGratitudes.map((g, gIdx) => {
                           const text = typeof g === 'string' ? g : g.text
                           return (
-                            <div key={gIdx} className="flex items-start gap-2 text-[15px] leading-6 font-normal text-[var(--text)] py-0.5">
-                              <span className="font-mono text-[var(--muted)] text-[13px] font-normal w-4 text-right flex-none pt-0.5">
+                            <div
+                              key={gIdx}
+                              className="flex flex-col gap-0.5 py-1.5 md:flex-row md:items-start md:gap-2 md:py-0.5 text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)]"
+                            >
+                              <span className="font-mono text-[var(--muted)] text-[13px] font-normal md:w-4 md:text-right flex-none md:pt-0.5">
+                                <span className="md:hidden">#</span>
                                 {gIdx + 1}
                               </span>
-                              <span className="flex-1 break-words text-[15px] leading-6 font-normal text-[var(--text)]">{text}</span>
+                              <span className="w-full md:flex-1 break-words text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)]">
+                                {text}
+                              </span>
                             </div>
                           )
                         })}
@@ -822,6 +860,7 @@ function DayCardComponent({
                 />
               </div>
             )}
+            </div>
           </div>
         </div>
       </article>

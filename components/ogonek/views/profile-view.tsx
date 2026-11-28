@@ -955,15 +955,15 @@ export function ProfileView({
 
       {/* Profile Info Header */}
       <div className="px-4 sm:px-6 relative">
-        <div className="flex items-end justify-between -mt-[67px] mb-3 gap-3">
-          {/* Avatar 134px с рамкой цвета фона (4px solid var(--bg)), 50% нахлёст */}
+        <div className="flex items-end justify-between -mt-[48px] sm:-mt-[67px] mb-3 gap-2 sm:gap-3">
+          {/* Avatar 96px на мобиле / 134px на sm+ с рамкой цвета фона (4px solid var(--bg)), 50% нахлёст */}
           <div
             className={`relative flex-none group ${isOwnProfile ? 'cursor-pointer' : ''}`}
             onDragOver={(e) => isOwnProfile && e.preventDefault()}
             onDrop={handleDropAvatar}
             onClick={() => isOwnProfile && avatarInputRef.current?.click()}
           >
-            <div className="w-[134px] h-[134px] rounded-full border-4 border-[var(--bg)] bg-[var(--bg-elev)] shadow-xl overflow-hidden flex items-center justify-center select-none relative">
+            <div className="w-[96px] h-[96px] sm:w-[134px] sm:h-[134px] rounded-full border-4 border-[var(--bg)] bg-[var(--bg-elev)] shadow-xl overflow-hidden flex items-center justify-center select-none relative">
               <UserAvatar
                 avatarUrl={avatarSrc}
                 avatarColor={displayProfile.avatarColor}
@@ -983,7 +983,7 @@ export function ProfileView({
                   playClick(soundEnabled)
                   avatarInputRef.current?.click()
                 }}
-                className="absolute bottom-1 right-1 w-9 h-9 rounded-full bg-[var(--bg-elev)] border-2 border-[var(--bg)] text-[var(--text)] flex items-center justify-center shadow-lg hover:bg-[var(--bg-hover)] hover:scale-105 active:scale-95 transition-all"
+                className="absolute bottom-0.5 right-0.5 sm:bottom-1 sm:right-1 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--bg-elev)] border-2 border-[var(--bg)] text-[var(--text)] flex items-center justify-center shadow-lg hover:bg-[var(--bg-hover)] hover:scale-105 active:scale-95 transition-all"
                 title="Сменить аватар"
                 aria-label="Сменить аватар"
               >
@@ -992,8 +992,8 @@ export function ProfileView({
             )}
           </div>
 
-          {/* Action buttons: Изменить / Поделиться или Читать / Читаю */}
-          <div className="flex items-center gap-2 pb-2">
+          {/* Action buttons: Изменить / Поделиться или Читать / Написать / Поделиться */}
+          <div className="flex items-center justify-end flex-wrap gap-1.5 sm:gap-2 pb-1 sm:pb-2 min-w-0">
             {isOwnProfile ? (
               <>
                 <button
@@ -1002,7 +1002,7 @@ export function ProfileView({
                     playClick(soundEnabled)
                     setEditOpen(true)
                   }}
-                  className="px-4 py-1.5 rounded-full border border-[var(--line)] text-[14px] font-bold text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors min-h-[36px]"
+                  className="px-3 text-xs whitespace-nowrap sm:px-4 sm:text-[14px] py-1.5 rounded-full border border-[var(--line)] font-bold text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors min-h-[36px]"
                 >
                   Изменить
                 </button>
@@ -1012,7 +1012,7 @@ export function ProfileView({
                     playClick(soundEnabled)
                     setShareOpen(true)
                   }}
-                  className="px-4 py-1.5 rounded-full border border-[var(--line)] text-[14px] font-bold text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors min-h-[36px]"
+                  className="px-3 text-xs whitespace-nowrap sm:px-4 sm:text-[14px] py-1.5 rounded-full border border-[var(--line)] font-bold text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors min-h-[36px]"
                 >
                   Поделиться
                 </button>
@@ -1022,7 +1022,7 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={handleToggleFollowUser}
-                  className={`px-5 py-1.5 rounded-full text-[14px] font-bold transition-all min-h-[36px] ${
+                  className={`px-3.5 text-xs whitespace-nowrap sm:px-5 sm:text-[14px] py-1.5 rounded-full font-bold transition-all min-h-[36px] ${
                     isFollowingUser
                       ? 'border border-[var(--line)] text-[var(--text)] hover:border-red-500/50 hover:text-red-500 hover:bg-red-500/10'
                       : 'bg-[var(--text)] text-[var(--bg)] hover:opacity-90 shadow-sm'
@@ -1066,7 +1066,7 @@ export function ProfileView({
                           onNavigate('messages')
                         }
                       }}
-                      className={`px-4 py-1.5 rounded-full text-[14px] font-bold transition-all min-h-[36px] inline-flex items-center gap-1.5 ${
+                      className={`px-3 text-xs whitespace-nowrap sm:px-4 sm:text-[14px] py-1.5 rounded-full font-bold transition-all min-h-[36px] inline-flex items-center gap-1.5 ${
                         dmPerm.allowed
                           ? 'bg-[#FF5C00] text-white hover:opacity-90 shadow-sm'
                           : 'border border-[var(--line)] bg-[var(--bg-elev)] text-[var(--text-3)] opacity-60 cursor-not-allowed'
@@ -1083,7 +1083,7 @@ export function ProfileView({
                     playClick(soundEnabled)
                     setShareOpen(true)
                   }}
-                  className="px-4 py-1.5 rounded-full border border-[var(--line)] text-[14px] font-bold text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors min-h-[36px]"
+                  className="px-3 text-xs whitespace-nowrap sm:px-4 sm:text-[14px] py-1.5 rounded-full border border-[var(--line)] font-bold text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors min-h-[36px]"
                 >
                   Поделиться
                 </button>

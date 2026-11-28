@@ -212,7 +212,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
             Рейтинги сообщества
           </h1>
           <p className="text-[13px] text-[var(--muted)] font-normal">
-            Серверный расчёт · Длина дневника, гордости, средний балл и благодарности
+            Топ участников по стрику и ритму
           </p>
         </div>
       </header>
@@ -312,14 +312,21 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
             const handle = isAnonForOther ? 'hidden' : user.username
             const isFollowing = user.is_following || following.includes(user.user_id)
 
+            const userLevel =
+              (user.username || '').toLowerCase() === 'cernavation' || (isMe && isOwner)
+                ? 5
+                : (user.username || '').toLowerCase() === 'ilonmusk'
+                  ? 1
+                  : user.level || (isMe ? state.profile.difficultyLevel || state.profile.level || 5 : 1)
+
             return (
               <div
                 key={user.user_id || idx}
-                className="flex items-center justify-between py-3.5 px-2 border-b border-[var(--line)] hover:bg-[var(--bg-hover)] transition-colors gap-2 sm:gap-3"
+                className="flex items-center justify-between py-3 px-1.5 sm:py-3.5 sm:px-2 border-b border-[var(--line)] hover:bg-[var(--bg-hover)] transition-colors gap-2.5 sm:gap-3"
               >
-                {/* Left: Rank + Avatar + Name + @Handle */}
+                {/* Left: Rank + Avatar + Name + @Handle (+ компактный Ур. на мобиле) */}
                 <div
-                  className={`flex items-center gap-2 sm:gap-3 min-w-0 flex-1 ${!isAnonForOther ? 'cursor-pointer' : ''}`}
+                  className={`flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 ${!isAnonForOther ? 'cursor-pointer' : ''}`}
                   onClick={() => {
                     if (isAnonForOther) return
                     playClick(soundEnabled)
@@ -340,8 +347,8 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
                   />
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[14px] sm:text-[15px] font-bold text-[var(--text)] truncate max-w-[140px] sm:max-w-none hover:underline">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[14px] sm:text-[15px] font-bold text-[var(--text)] truncate hover:underline">
                         {displayName}
                       </span>
                       {!isAnonForOther && user.verified && <VerifiedBadge size="xs" />}
@@ -349,47 +356,53 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
                         <Lock size={13} className="text-zinc-500 flex-none" />
                       )}
                       {isMe && (
-                        <span className="text-[11px] sm:text-[12px] px-2 py-0.2 rounded-full font-bold bg-[var(--accent-soft)] text-[var(--text)] dark:text-[var(--accent)] flex-none">
+                        <span className="text-[11px] sm:text-[12px] px-2 py-0.5 rounded-full font-bold bg-[var(--accent-soft)] text-[var(--text)] dark:text-[var(--accent)] flex-none">
                           Ты
                         </span>
                       )}
+                    </div>
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap mt-0.5">
+                      <p className="text-[12px] sm:text-[13px] text-[var(--text-2)] truncate max-w-full">
+                        @{handle}
+                      </p>
+                      <span className="md:hidden">
+                        <DifficultyLevelBadge
+                          level={userLevel}
+                          compact
+                          isInteractive={Boolean(isMe)}
+                          soundEnabled={soundEnabled}
+                          onNotify={onNotify}
+                        />
+                      </span>
                       {isMe && isMyProfileAnonymous && (
-                        <span className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-amber-500/10 text-amber-500 border border-amber-500/20 flex-none">
-                          <Lock size={10} /> Скрыт от других
+                        <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full font-bold bg-amber-500/10 text-amber-500 border border-amber-500/20 flex-none">
+                          <Lock size={10} /> Скрыт
                         </span>
                       )}
                     </div>
-                    <p className="text-[12px] sm:text-[13px] text-[var(--text-2)] truncate">
-                      @{handle}
-                    </p>
                   </div>
                 </div>
 
-                {/* Right: Число + Уровень + Пилюля «Подписаться» */}
-                <div className="flex items-center gap-1.5 sm:gap-2.5 flex-none">
+                {/* Right: Стрик + (на десктопе Уровень) + Кнопка подписки */}
+                <div className="flex items-center gap-2 sm:gap-2.5 flex-none">
                   <div className="text-right flex flex-col items-end gap-0.5 sm:gap-1">
                     <span className="text-[13px] sm:text-[14px] font-bold text-[var(--text)] block leading-tight whitespace-nowrap">
                       🔥 {user.streak} дн.
                     </span>
-                    {(() => {
-                      const isCerna = (user.username || '').toLowerCase() === 'cernavation' || (isMe && isOwner)
-                      const isElon = (user.username || '').toLowerCase() === 'ilonmusk'
-                      const userLevel = isCerna ? 5 : isElon ? 1 : (user.level || (isMe ? (state.profile.difficultyLevel || state.profile.level || 5) : 1))
-                      return (
-                        <DifficultyLevelBadge
-                          level={userLevel}
-                          isInteractive={Boolean(isMe)}
-                          showNumber={true}
-                          soundEnabled={soundEnabled}
-                          onNotify={onNotify}
-                        />
-                      )
-                    })()}
+                    <div className="hidden md:block">
+                      <DifficultyLevelBadge
+                        level={userLevel}
+                        isInteractive={Boolean(isMe)}
+                        showNumber={true}
+                        soundEnabled={soundEnabled}
+                        onNotify={onNotify}
+                      />
+                    </div>
                   </div>
 
                   {!isMe && (
                     isAnonForOther ? (
-                      <span className="min-h-[30px] sm:min-h-[34px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-[12px] font-medium text-zinc-500 flex items-center gap-1 border border-zinc-800">
+                      <span className="min-h-[30px] sm:min-h-[34px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-[12px] font-medium text-zinc-500 flex items-center gap-1 border border-zinc-800 whitespace-nowrap">
                         <Lock size={12} /> Аноним
                       </span>
                     ) : (
@@ -400,13 +413,14 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
                           toggleExploreFollow(user.user_id)
                           onNotify?.(isFollowing ? `Отписка от @${user.username}` : `Вы подписались на @${user.username}`)
                         }}
-                        className={`min-h-[30px] sm:min-h-[34px] px-2.5 sm:px-4 py-1 sm:py-1.5 rounded-full text-[12px] sm:text-[13px] font-bold transition-colors whitespace-nowrap ${
+                        className={`min-h-[32px] sm:min-h-[34px] px-3 sm:px-4 py-1 sm:py-1.5 rounded-full text-[12px] sm:text-[13px] font-bold transition-colors whitespace-nowrap ${
                           isFollowing
                             ? 'border border-[var(--border)] text-[var(--text)] hover:bg-[var(--bg-hover)]'
                             : 'bg-[var(--text)] text-[var(--bg)] hover:opacity-90 shadow-sm'
                         }`}
                       >
-                        {isFollowing ? 'Читаю' : 'Подписаться'}
+                        <span className="md:hidden">{isFollowing ? 'Читаю' : 'Читать'}</span>
+                        <span className="hidden md:inline">{isFollowing ? 'Читаю' : 'Подписаться'}</span>
                       </button>
                     )
                   )}
@@ -443,13 +457,13 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
         )}
       </div>
 
-      {/* Своя строка гарантированно закреплена внизу */}
-      {inLeaderboard && myRank && (
-        <div className="fixed bottom-14 sm:bottom-0 left-0 right-0 z-30 p-3 sm:p-3.5 bg-[var(--bg)]/95 border-t border-[var(--border)] backdrop-blur-xl shadow-lg">
-          <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="text-[15px] font-mono font-bold text-[var(--accent)] flex-none">
-                {myRank === 1 ? '🥇 #1' : myRank === 2 ? '🥈 #2' : myRank === 3 ? '🥉 #3' : `#${myRank}`}
+      {/* Своя строка закреплена выше Dynamic Island на мобиле (и скрывается, если пользователь и так в топ-3) */}
+      {inLeaderboard && myRank && myRank > 3 && (
+        <div className="fixed bottom-[calc(80px+env(safe-area-inset-bottom))] md:bottom-0 left-0 right-0 z-30 p-3 sm:p-3.5 bg-[var(--bg)]/95 border-t border-[var(--border)] backdrop-blur-xl shadow-lg">
+          <div className="max-w-2xl mx-auto flex items-center justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <span className="text-[14px] sm:text-[15px] font-mono font-bold text-[var(--accent)] flex-none">
+                #{myRank}
               </span>
               <UserAvatar
                 avatarUrl={state.profile.avatarImage}
@@ -461,34 +475,43 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
               <div className="truncate">
                 <div className="flex items-center gap-1.5 truncate">
                   <p className="text-[14px] font-bold text-[var(--text)] truncate">
-                    {state.profile.displayName} (Твоё место)
+                    {state.profile.displayName} (Ты)
                   </p>
                   {state.profile.verified && <VerifiedBadge size="xs" />}
                   {isMyProfileAnonymous && (
                     <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-amber-500/10 text-amber-500 border border-amber-500/20 flex-none">
-                      <Lock size={9} /> Скрыт от других
+                      <Lock size={9} /> Скрыт
                     </span>
                   )}
                 </div>
                 <p className="text-[13px] text-[var(--text-2)] truncate">
-                  {myRank === 1
-                    ? 'На вершине таблицы (Золото 🥇)!'
-                    : `Опережаешь ${Math.max(0, currentList.length - myRank)} участников`}
+                  {`Опережаешь ${Math.max(0, currentList.length - myRank)} участников`}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-none">
-              <span className="px-3 py-1 rounded-full text-[13px] font-bold bg-[var(--accent-soft)] text-[var(--text)] dark:text-[var(--accent)]">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-none">
+              <span className="px-2.5 sm:px-3 py-1 rounded-full text-[13px] font-bold bg-[var(--accent-soft)] text-[var(--text)] dark:text-[var(--accent)] whitespace-nowrap">
                 🔥 {myStreak} дн.
               </span>
-              <DifficultyLevelBadge
-                level={isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 5)}
-                isInteractive={false}
-                showNumber={true}
-                soundEnabled={soundEnabled}
-                onNotify={onNotify}
-              />
+              <span className="sm:hidden">
+                <DifficultyLevelBadge
+                  level={isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 5)}
+                  compact
+                  isInteractive={false}
+                  soundEnabled={soundEnabled}
+                  onNotify={onNotify}
+                />
+              </span>
+              <span className="hidden sm:inline-flex">
+                <DifficultyLevelBadge
+                  level={isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 5)}
+                  isInteractive={false}
+                  showNumber={true}
+                  soundEnabled={soundEnabled}
+                  onNotify={onNotify}
+                />
+              </span>
             </div>
           </div>
         </div>

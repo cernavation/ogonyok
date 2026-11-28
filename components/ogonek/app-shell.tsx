@@ -172,6 +172,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     clearComposerDraft,
     toggleEvidencePin,
     addEvidenceItem,
+    updateEvidenceItem,
     deleteEvidenceItem,
     setSoundEnabled,
     setSoundVolume,
@@ -1772,6 +1773,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           onNavigate={navigate}
           onTogglePin={toggleEvidencePin}
           onAddEvidence={addEvidenceItem}
+          onUpdateEvidence={updateEvidenceItem}
           onDeleteEvidence={deleteEvidenceItem}
           onNotify={notify}
           soundEnabled={state.soundEnabled}
@@ -1871,6 +1873,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       handlePinToVault,
       toggleEvidencePin,
       addEvidenceItem,
+      updateEvidenceItem,
       setSoundEnabled,
       setTheme,
       setAccent,

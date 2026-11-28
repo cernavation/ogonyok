@@ -323,6 +323,7 @@ export type EvidenceItem = {
   title: string
   description: string
   category?: string
+  tags?: string[]
   pinned?: boolean
 }
 

@@ -66,7 +66,7 @@ export const EVIDENCE_ITEMS: EvidenceItem[] = [
     date: '02 ФЕВРАЛЯ 2025',
     title: 'Опубликовал проект, несмотря на страх оценки',
     description: 'Ты продолжил, когда было проще остановиться. Характер стал сильнее.',
-    category: 'Memernity',
+    category: 'Работа',
     pinned: true,
   },
   {
@@ -81,10 +81,11 @@ export const EVIDENCE_ITEMS: EvidenceItem[] = [
 
 export const EVIDENCE_CATEGORIES = [
   'Все',
-  'Сомнения',
-  'Memernity',
   'Спорт',
-  'Школа',
+  'Работа',
+  'Учёба',
+  'Характер',
+  'Сомнения',
 ] as const
 
 export const FEED_TABS = [
@@ -94,7 +95,7 @@ export const FEED_TABS = [
 ] as const
 
 export const TRENDING_TAGS = [
-  '#Memernity',
+  '#Работа',
   '#Спорт',
   '#Учёба',
   '#Дисциплина',
@@ -139,7 +140,7 @@ export const INITIAL_DAYS: Day[] = [
   {
     id: 720,
     title: 'Вышел на абсолютно новую стадию переговоров с Alibaba. Каждый день — новая ступень к цели.',
-    tags: ['Для тебя', '🔥 Гордости', '❤️ Благодарности', '#Memernity'],
+    tags: ['Для тебя', '🔥 Гордости', '❤️ Благодарности', '#Работа'],
     prides: DAY_720_PRIDES,
     gratitudes: [
       'Благодарен команде Alibaba за открытость к переговорам',
@@ -155,7 +156,7 @@ export const INITIAL_DAYS: Day[] = [
   {
     id: 719,
     title: 'Сегодня не искал мотивацию — просто начал. Маленькие победы тоже строят большую историю.',
-    tags: ['Для тебя', '🔥 Гордости', '❤️ Благодарности', '#Memernity', '#Спорт'],
+    tags: ['Для тебя', '🔥 Гордости', '❤️ Благодарности', '#Работа', '#Спорт'],
     prides: INITIAL_PRIDES,
     gratitudes: INITIAL_GRATITUDES,
     photos: undefined,

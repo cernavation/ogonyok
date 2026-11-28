@@ -341,8 +341,8 @@ export function FullscreenMessenger({
   }
 
   const rootClass = embedded
-    ? 'w-full h-full overflow-hidden bg-[var(--bg)] text-[var(--text)] flex flex-row select-text'
-    : 'fixed inset-0 w-[100vw] h-[100dvh] overflow-hidden bg-[var(--bg)] text-[var(--text)] flex flex-row select-text z-40'
+    ? 'w-full max-w-[100vw] h-full overflow-hidden overflow-x-clip bg-[var(--bg)] text-[var(--text)] flex flex-row select-text'
+    : 'fixed inset-0 w-[100vw] max-w-[100vw] h-[100dvh] overflow-hidden overflow-x-clip bg-[var(--bg)] text-[var(--text)] flex flex-row select-text z-40'
 
   const messengerBody = (
     <div

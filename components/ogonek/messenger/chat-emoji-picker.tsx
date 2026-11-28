@@ -116,7 +116,7 @@ export function ChatEmojiPicker({
       ref={pickerRef}
       className={`${
         floating
-          ? `absolute bottom-full ${align === 'right' ? 'right-0' : '-left-[96px] sm:left-0'} mb-2 z-[70]`
+          ? `absolute bottom-full ${align === 'right' ? 'right-0' : 'left-0 sm:left-0'} mb-2 z-[70]`
           : 'relative'
       } flex h-[360px] sm:h-[380px] w-[300px] sm:w-[340px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#16181c]/95 backdrop-blur-xl shadow-2xl text-[#e7e9ea] animate-in fade-in zoom-in-95 duration-150`}
       role="dialog"

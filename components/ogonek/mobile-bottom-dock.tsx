@@ -309,7 +309,7 @@ export function MobileBottomDock({
         label: 'Лента',
         icon: (
           <span className="relative inline-flex items-center justify-center">
-            <Home className="h-4 w-4" />
+            <Home className="h-[18px] w-[18px]" />
             {currentGroupId === 'feed' && activeGroup === null && (
               <span
                 className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#d76737]"
@@ -358,7 +358,7 @@ export function MobileBottomDock({
         dataTour: 'nav-messages',
         icon: (
           <span className="relative inline-flex items-center justify-center">
-            <MessageCircle className="h-4 w-4" />
+            <MessageCircle className="h-[18px] w-[18px]" />
             {unreadChats > 0 && (
               <span
                 data-testid="mobile-dock-chats-unread"
@@ -409,7 +409,7 @@ export function MobileBottomDock({
         label: 'Рост',
         icon: (
           <span className="relative inline-flex items-center justify-center">
-            <Flame className="h-4 w-4" />
+            <Flame className="h-[18px] w-[18px]" />
             {currentGroupId === 'growth' && activeGroup === null && (
               <span
                 className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#d76737]"
@@ -470,7 +470,7 @@ export function MobileBottomDock({
         label: 'Профиль',
         icon: (
           <span className="relative inline-flex items-center justify-center">
-            <User className="h-4 w-4" />
+            <User className="h-[18px] w-[18px]" />
             {currentGroupId === 'profile' && activeGroup === null && (
               <span
                 className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#d76737]"
@@ -574,8 +574,8 @@ export function MobileBottomDock({
           }}
           className={`pointer-events-auto shrink-0 flex items-center justify-center rounded-full bg-[#d76737] text-black shadow-[0_10px_30px_rgba(215,103,55,0.32)] active:scale-95 transition-all duration-200 cursor-pointer ${
             isExpanded
-              ? 'scale-0 opacity-0 w-0 h-[54px] min-w-0 overflow-hidden pointer-events-none border-0 p-0'
-              : 'w-[54px] h-[54px] scale-100 opacity-100'
+              ? 'scale-0 opacity-0 w-0 h-14 min-w-0 overflow-hidden pointer-events-none border-0 p-0'
+              : 'w-14 h-14 scale-100 opacity-100'
           }`}
         >
           <Plus size={24} strokeWidth={2.5} className="text-black shrink-0" />

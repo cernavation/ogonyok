@@ -11,6 +11,7 @@ import {
   Copy,
   FileText,
   Flame,
+  HelpCircle,
   Home,
   Image as ImageIcon,
   Megaphone,
@@ -184,6 +185,8 @@ export function MessengerChatPane({
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false)
   const [attachOpen, setAttachOpen] = useState(false)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
+  const [mobilePlusOpen, setMobilePlusOpen] = useState(false)
+  const [pridayFaqOpen, setPridayFaqOpen] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [showQuickChips, setShowQuickChips] = useState(false)
   const [forwardModalData, setForwardModalData] = useState<{
@@ -936,7 +939,7 @@ export function MessengerChatPane({
 
   return (
     <div
-      className="flex-1 h-full flex flex-col bg-[var(--bg)] relative select-text min-w-0"
+      className="flex-1 h-full flex flex-col bg-[var(--bg)] relative select-text min-w-0 max-w-[100vw] overflow-x-clip"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -1194,7 +1197,7 @@ export function MessengerChatPane({
 
       {/* 2. ЛЕНТА СООБЩЕНИЙ: центрирована, макс. ширина 820px */}
       <div
-        className="flex-1 overflow-y-auto px-4 py-4 space-y-2 scroll-smooth"
+        className="flex-1 overflow-y-auto overflow-x-clip px-3 sm:px-4 py-4 space-y-2 scroll-smooth"
         ref={bodyRef}
         onScroll={handleScroll}
       >
@@ -1528,10 +1531,10 @@ export function MessengerChatPane({
           {/* Панель основателя @cernavation: переключение «Поддержка / тест» ↔ «Рассылка всем пользователям» */}
           {isPriday && isFounder && (
             <div
-              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.12] bg-[#060608] px-3 py-2"
+              className="mb-1.5 md:mb-2 flex items-center justify-between gap-2 rounded-xl md:rounded-2xl md:flex-wrap border border-white/[0.12] bg-[#060608] px-2.5 py-1.5 md:px-3 md:py-2"
               data-testid="founder-broadcast-switcher"
             >
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1 md:gap-1.5 md:flex-wrap min-w-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -1539,13 +1542,14 @@ export function MessengerChatPane({
                     setPridayComposerMode('support')
                     setBroadcastConfirmOpen(false)
                   }}
-                  className={`h-8 rounded-xl px-3 text-xs font-semibold transition-colors ${
+                  className={`h-7 md:h-8 rounded-lg md:rounded-xl px-2.5 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                     pridayComposerMode === 'support'
                       ? 'bg-white text-black'
                       : 'bg-white/[0.06] text-white/70 hover:bg-white/[0.12] hover:text-white'
                   }`}
                 >
-                  Поддержка / тест
+                  <span className="md:hidden">Поддержка</span>
+                  <span className="hidden md:inline">Поддержка / тест</span>
                 </button>
                 <button
                   type="button"
@@ -1553,17 +1557,18 @@ export function MessengerChatPane({
                     playClick(soundEnabled)
                     setPridayComposerMode('broadcast')
                   }}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
+                  className={`inline-flex h-7 md:h-8 items-center gap-1.5 rounded-lg md:rounded-xl px-2.5 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                     pridayComposerMode === 'broadcast'
                       ? 'bg-[#d76737] text-black'
                       : 'border border-white/[0.12] bg-white/[0.04] text-white/80 hover:bg-white/[0.1] hover:text-white'
                   }`}
                 >
                   <Megaphone size={13} />
-                  <span>Рассылка всем пользователям</span>
+                  <span className="md:hidden">Рассылка</span>
+                  <span className="hidden md:inline">Рассылка всем пользователям</span>
                 </button>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
                 {isBroadcastMode && (
                   <button
                     type="button"
@@ -1571,13 +1576,14 @@ export function MessengerChatPane({
                       playClick(soundEnabled)
                       mediaInputRef.current?.click()
                     }}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-2.5 text-[11px] font-medium text-white/80 hover:bg-white/[0.1] hover:text-white transition-colors"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-2 md:px-2.5 text-[11px] font-medium text-white/80 hover:bg-white/[0.1] hover:text-white transition-colors"
+                    aria-label="Прикрепить фото"
                   >
                     <ImageIcon size={12} />
-                    <span>Фото</span>
+                    <span className="hidden sm:inline">Фото</span>
                   </button>
                 )}
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/75">
+                <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/75">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
                       isBroadcastMode ? 'bg-[#d76737]' : 'bg-white/40'
@@ -1591,9 +1597,9 @@ export function MessengerChatPane({
             </div>
           )}
 
-          {/* Интерактивные кнопки-чипсы для официального системного чата Priday */}
+          {/* Интерактивные кнопки-чипсы для официального системного чата Winlog (на десктопе — инлайн, на мобиле — под кнопкой «?») */}
           {isPriday && !isBroadcastMode && (
-            <div className="flex flex-wrap items-center gap-1.5 py-1">
+            <div className="hidden md:flex flex-wrap items-center gap-1.5 py-1">
               {PRIDAY_QUICK_ACTIONS.map((action) => (
                 <button
                   key={action.id}
@@ -1645,9 +1651,197 @@ export function MessengerChatPane({
               <span>В этой группе только администраторы могут отправлять сообщения</span>
             </div>
           ) : (
-            <div className="flex items-end gap-2 w-full">
-              {/* Кнопки слева: «+», «GIF», «😊», «⚡» */}
-              <div className="flex items-center gap-1.5 shrink-0">
+            <div className="relative flex items-end gap-2 w-full">
+              {/* Единый слот пикера эмодзи (работает и с мобильного «+», и с десктопного «😊») */}
+              {emojiOpen && (
+                <div className="absolute left-0 md:left-[96px] bottom-full mb-2 z-[70] max-w-[calc(100vw-24px)]">
+                  <ChatEmojiPicker
+                    floating={false}
+                    align="left"
+                    onPickEmoji={(emoji) => {
+                      setChatDraft(friendId, `${draft}${emoji}`)
+                      textareaRef.current?.focus()
+                    }}
+                    onPickSticker={(stk) => {
+                      setEmojiOpen(false)
+                      sendChatMessage(friendId, '', null, {
+                        media: { type: 'sticker', url: stk.id, name: stk.title },
+                      })
+                    }}
+                    onClose={() => setEmojiOpen(false)}
+                    soundEnabled={soundEnabled}
+                  />
+                </div>
+              )}
+
+              {/* Мобильная панель действий (< md): ВСЁ в одном «+» + компактный «?» FAQ для чата Winlog */}
+              <div className="flex md:hidden items-center gap-1.5 shrink-0">
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClick(soundEnabled)
+                      setPridayFaqOpen(false)
+                      setEmojiOpen(false)
+                      setMobilePlusOpen((v) => !v)
+                    }}
+                    className={`relative w-[42px] h-[42px] rounded-full border bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-all active:scale-95 shadow-sm ${
+                      mobilePlusOpen
+                        ? 'z-[90] border-[var(--accent)] text-[var(--accent)]'
+                        : 'border-[var(--border)] text-[var(--text)]'
+                    }`}
+                    aria-label="Действия и вложения"
+                    aria-expanded={mobilePlusOpen}
+                    data-testid="mobile-chat-plus-btn"
+                  >
+                    <Plus
+                      size={20}
+                      strokeWidth={2.2}
+                      className={`transition-transform duration-200 ${mobilePlusOpen ? 'rotate-45' : ''}`}
+                    />
+                  </button>
+
+                  {mobilePlusOpen && (
+                    <>
+                      <div className="fixed inset-0 z-[75]" onClick={() => setMobilePlusOpen(false)} />
+                      <div
+                        className="absolute left-0 bottom-full mb-2 w-60 max-w-[calc(100vw-24px)] rounded-2xl border border-white/[0.16] bg-[#121317] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] z-[90] text-[13px] font-medium text-white"
+                        data-testid="mobile-chat-plus-menu"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            mediaInputRef.current?.click()
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                        >
+                          <Paperclip size={16} className="text-[#1d9bf0] shrink-0" />
+                          <span>Файл / Медиа</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            setGifModalOpen(true)
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                        >
+                          <span className="inline-flex h-4 w-4 items-center justify-center rounded bg-white/10 text-[9px] font-extrabold text-white shrink-0">
+                            GIF
+                          </span>
+                          <span>GIF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            setEmojiOpen(true)
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                        >
+                          <Smile size={16} className="text-[#ffad5a] shrink-0" />
+                          <span>Смайлики</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            setPollModalOpen(true)
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                        >
+                          <BarChart3 size={16} className="text-[#00ba7c] shrink-0" />
+                          <span>Опрос</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            setAttachOpen(true)
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                        >
+                          <Sparkles size={16} className="text-[var(--accent)] shrink-0" />
+                          <span>Карточка Winlog</span>
+                        </button>
+                        {!isPriday && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobilePlusOpen(false)
+                              setShowQuickChips((v) => !v)
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                          >
+                            <Zap size={16} className="text-[#d76737] shrink-0" />
+                            <span>Быстрые действия</span>
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {isPriday && !isBroadcastMode && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick(soundEnabled)
+                        setMobilePlusOpen(false)
+                        setEmojiOpen(false)
+                        setPridayFaqOpen((v) => !v)
+                      }}
+                      className={`relative w-[42px] h-[42px] rounded-full border bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-all active:scale-95 shadow-sm ${
+                        pridayFaqOpen
+                          ? 'z-[90] border-[var(--accent)] text-[var(--accent)]'
+                          : 'border-[var(--border)] text-[var(--text)]'
+                      }`}
+                      aria-label="Частые вопросы Winlog"
+                      aria-expanded={pridayFaqOpen}
+                      data-testid="mobile-priday-faq-btn"
+                    >
+                      <HelpCircle size={19} />
+                    </button>
+
+                    {pridayFaqOpen && (
+                      <>
+                        <div className="fixed inset-0 z-[75]" onClick={() => setPridayFaqOpen(false)} />
+                        <div
+                          className="absolute -left-[48px] bottom-full mb-2 w-[min(19.5rem,calc(100vw-24px))] rounded-2xl border border-white/[0.16] bg-[#121317] p-2 shadow-[0_20px_60px_rgba(0,0,0,0.95)] z-[90] space-y-1"
+                          data-testid="mobile-priday-faq-popover"
+                        >
+                          <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white/45">
+                            Быстрые вопросы Winlog
+                          </div>
+                          {PRIDAY_QUICK_ACTIONS.map((action) => (
+                            <button
+                              key={action.id}
+                              type="button"
+                              onClick={() => {
+                                playClick(soundEnabled)
+                                sendChatMessage(friendId, action.label)
+                                setPridayFaqOpen(false)
+                                if (action.isSupport) {
+                                  onNotify('Заявка передана в поддержку Winlog')
+                                }
+                              }}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[13px] font-semibold text-white/90 hover:bg-[#d76737]/15 hover:text-white transition-colors"
+                            >
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#d76737] shrink-0" />
+                              <span className="leading-snug">{action.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Десктопные кнопки слева (>= md): «+», «GIF», «😊», «⚡» */}
+              <div className="hidden md:flex items-center gap-1.5 shrink-0">
                 {/* 1. Кнопка «+» (вложения) */}
                 <div className="relative">
                   <button
@@ -1717,38 +1911,18 @@ export function MessengerChatPane({
                 </button>
 
                 {/* 3. Кнопка «😊» (эмодзи) */}
-                <div className="relative overflow-visible">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClick(soundEnabled)
-                      setEmojiOpen((v) => !v)
-                    }}
-                    className="w-[44px] h-[44px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] text-[var(--text)] flex items-center justify-center transition-all hover:scale-105 active:scale-95 shadow-sm"
-                    aria-label="Эмодзи и стикеры"
-                    title="Эмодзи"
-                  >
-                    <Smile size={20} />
-                  </button>
-
-                  {emojiOpen && (
-                    <ChatEmojiPicker
-                      align="left"
-                      onPickEmoji={(emoji) => {
-                        setChatDraft(friendId, `${draft}${emoji}`)
-                        textareaRef.current?.focus()
-                      }}
-                      onPickSticker={(stk) => {
-                        setEmojiOpen(false)
-                        sendChatMessage(friendId, '', null, {
-                          media: { type: 'sticker', url: stk.id, name: stk.title },
-                        })
-                      }}
-                      onClose={() => setEmojiOpen(false)}
-                      soundEnabled={soundEnabled}
-                    />
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick(soundEnabled)
+                    setEmojiOpen((v) => !v)
+                  }}
+                  className="w-[44px] h-[44px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] text-[var(--text)] flex items-center justify-center transition-all hover:scale-105 active:scale-95 shadow-sm"
+                  aria-label="Эмодзи и стикеры"
+                  title="Эмодзи"
+                >
+                  <Smile size={20} />
+                </button>
 
                 {/* Кнопка быстрых ответов «⚡» */}
                 <button
@@ -1768,7 +1942,7 @@ export function MessengerChatPane({
               </div>
 
               {/* Поле-пилюля flex:1 */}
-              <div className="flex-1 min-w-[200px] min-h-[48px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-4 py-2 flex items-center gap-2 focus-within:border-[var(--accent)] transition-colors relative shadow-inner">
+              <div className="flex-1 min-w-0 md:min-w-[200px] min-h-[46px] md:min-h-[48px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-3.5 sm:px-4 py-2 flex items-center gap-2 focus-within:border-[var(--accent)] transition-colors relative shadow-inner">
                 <textarea
                   ref={textareaRef}
                   value={draft}
@@ -1784,7 +1958,7 @@ export function MessengerChatPane({
                       : 'Написать сообщение...'
                   }
                   rows={1}
-                  className="flex-1 min-w-0 bg-transparent text-[15px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-2)] resize-none outline-none max-h-[160px]"
+                  className="flex-1 min-w-0 bg-transparent text-[16px] md:text-[15px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-2)] resize-none outline-none max-h-[160px]"
                   aria-label="Текст сообщения"
                 />
 

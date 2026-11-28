@@ -648,7 +648,7 @@ function buildDemoAchievements(now: Date = new Date()): VerifiedAchievement[] {
   const daysAgo = (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString()
 
   const marathonTopic = 'Финишировал полный марафон 42,2 км босиком на официальном забеге'
-  const businessTopic = 'Получил первую реальную оплату подписки Memernity'
+  const businessTopic = 'Получил первую реальную оплату подписки Winlog'
   const streakTopic = '719 дней подряд вёл дневник гордости без единого пропуска'
 
   return [
@@ -726,7 +726,7 @@ function buildDemoAchievements(now: Date = new Date()): VerifiedAchievement[] {
     {
       id: 'va-memernity',
       categoryId: 'business',
-      title: 'Первая выручка Memernity',
+      title: 'Первая выручка Winlog',
       topic: businessTopic,
       achievedAtISO: daysAgo(30),
       status: 'submitted',
@@ -750,8 +750,8 @@ function buildDemoAchievements(now: Date = new Date()): VerifiedAchievement[] {
         trackingCode: 'OGN-STRIPE',
         status: 'on-moderation',
         description:
-          'Первая реальная оплата подписки Memernity от клиента. Скриншот дашборда Stripe с суммой и датой приложен.',
-        contactEmail: 'alexei@memernity.com',
+          'Первая реальная оплата подписки Winlog от клиента. Скриншот дашборда Stripe с суммой и датой приложен.',
+        contactEmail: 'alexei@winlog.life',
         submittedAtISO: daysAgo(1),
         decidedAtISO: null,
         moderatorNote: null,

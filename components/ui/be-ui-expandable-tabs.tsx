@@ -117,12 +117,12 @@ const LABEL_CLOSE = {
   ease: EASE_OUT,
 } as const;
 
-const BAR_H = 52;
-const TAB_W = 32;
+const BAR_H = 56;
+const TAB_W = 40;
 const BAR_X = 16;
 const BAR_GAP = 4;
 const ROOT_BORDER = 2;
-const ICON_W = 16;
+const ICON_W = 18;
 const ACTIVE_LEFT_PAD = 10;
 const ACTIVE_RIGHT_PAD = 16;
 const LABEL_GAP = 7;
@@ -133,19 +133,16 @@ const CONTENT_VARIANTS: Variants = {
     y: -8,
     scale: 0.98,
     opacity: 0,
-    filter: "blur(4px)",
   },
   center: {
     y: 0,
     scale: 1,
     opacity: 1,
-    filter: "blur(0px)",
   },
   exit: {
     y: -6,
     scale: 0.98,
     opacity: 0,
-    filter: "blur(4px)",
     transition: {
       duration: 0.08,
       ease: EASE_OUT,
@@ -156,15 +153,12 @@ const CONTENT_VARIANTS: Variants = {
 const REDUCED_CONTENT_VARIANTS: Variants = {
   enter: {
     opacity: 0,
-    filter: "blur(0px)",
   },
   center: {
     opacity: 1,
-    filter: "blur(0px)",
   },
   exit: {
     opacity: 0,
-    filter: "blur(0px)",
     transition: {
       duration: 0.08,
       ease: EASE_OUT,
@@ -382,7 +376,7 @@ export function ExpandableTabs({
           transformOrigin: "bottom center",
         }}
         className={cn(
-          "relative overflow-hidden rounded-[26px] border border-white/[0.14] bg-[#09090b]/92 backdrop-blur-2xl shadow-[0_24px_64px_rgba(0,0,0,0.96)] max-w-[calc(100vw-24px)]",
+          "relative overflow-hidden rounded-[28px] border border-white/[0.14] bg-[#09090b]/92 backdrop-blur-2xl shadow-[0_24px_64px_rgba(0,0,0,0.96)] max-w-[calc(100vw-24px)]",
           className,
           classNames?.root,
         )}
@@ -434,7 +428,7 @@ export function ExpandableTabs({
                 className="w-full"
                 style={{
                   transformOrigin: "top center",
-                  willChange: "transform, opacity, filter",
+                  willChange: "transform, opacity",
                 }}
               >
                 {active.content}
@@ -476,7 +470,7 @@ export function ExpandableTabs({
                 }}
                 transition={reduce ? { duration: 0 } : TAB_CHANGE_SPRING}
                 className={cn(
-                  "relative isolate flex h-9 min-w-8 shrink-0 items-center justify-center overflow-hidden rounded-[18px] px-2 text-sm font-medium outline-none cursor-pointer",
+                  "relative isolate flex h-10 min-w-10 shrink-0 items-center justify-center overflow-hidden rounded-[20px] px-2 text-sm font-medium outline-none cursor-pointer",
                   "focus-visible:ring-2 focus-visible:ring-[#d76737] focus-visible:ring-offset-2 focus-visible:ring-offset-black",
                   active && isActive && "min-w-0 justify-start pl-2.5 pr-4",
                   isActive
@@ -489,7 +483,7 @@ export function ExpandableTabs({
                 {isActive ? (
                   <span
                     className={cn(
-                      "absolute inset-0 -z-10 rounded-[18px] bg-white/[0.12]",
+                      "absolute inset-0 -z-10 rounded-[20px] bg-white/[0.12]",
                       classNames?.pill,
                     )}
                   />
@@ -513,13 +507,11 @@ export function ExpandableTabs({
                           width: isActive ? labelWidth : 0,
                           opacity: isActive ? 1 : 0,
                           marginLeft: isActive ? LABEL_GAP : 0,
-                          filter: "blur(0px)",
                         }
                       : {
                           width: isActive ? labelWidth : 0,
                           opacity: isActive ? 1 : 0,
                           marginLeft: isActive ? LABEL_GAP : 0,
-                          filter: isActive ? "blur(0px)" : "blur(3px)",
                         }
                   }
                   transition={

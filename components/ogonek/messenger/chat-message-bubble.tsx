@@ -149,8 +149,18 @@ export function ChatMessageBubble({
   } | null>(null)
   const pickerBtnRef = useRef<HTMLButtonElement | null>(null)
   const menuBtnRef = useRef<HTMLButtonElement | null>(null)
+  const activeMenuAnchorRef = useRef<HTMLButtonElement | null>(null)
   const dropdownRef = useRef<HTMLDivElement | null>(null)
   const reduce = useReducedMotion()
+
+  const handleToggleBubbleMenu = (el: HTMLButtonElement) => {
+    if (!menuOpen) {
+      updateMenuPosition(undefined, el)
+      setMenuOpen(true)
+    } else {
+      setMenuOpen(false)
+    }
+  }
 
   const { state: storeState } = useOgonekStore()
   const friend = !isMine ? getFriend(message.authorId) : null
@@ -207,12 +217,14 @@ export function ChatMessageBubble({
     return 'ru'
   }
 
-  const updateMenuPosition = (measuredHeight?: number) => {
-    if (typeof window === 'undefined' || !menuBtnRef.current) return
-    const rect = menuBtnRef.current.getBoundingClientRect()
+  const updateMenuPosition = (measuredHeight?: number, explicitAnchor?: HTMLButtonElement | null) => {
+    const anchorEl = explicitAnchor ?? activeMenuAnchorRef.current ?? menuBtnRef.current
+    if (typeof window === 'undefined' || !anchorEl) return
+    if (explicitAnchor) activeMenuAnchorRef.current = explicitAnchor
+    const rect = anchorEl.getBoundingClientRect()
     const vw = window.innerWidth
     const vh = window.innerHeight
-    const menuWidth = 208
+    const menuWidth = Math.min(208, Math.max(160, vw - 24))
     const estHeight = measuredHeight ?? 232
     const HEADER_SAFE_TOP = 76
     const freeAbove = rect.top - HEADER_SAFE_TOP
@@ -223,8 +235,8 @@ export function ChatMessageBubble({
       ? Math.max(HEADER_SAFE_TOP, Math.min(rect.bottom + 6, vh - estHeight - 12))
       : Math.max(HEADER_SAFE_TOP, rect.top - estHeight - 6)
     const left = Math.max(
-      8,
-      Math.min(isMine ? rect.right - menuWidth : rect.left, vw - menuWidth - 10)
+      12,
+      Math.min(isMine ? rect.right - menuWidth : rect.left, vw - menuWidth - 12)
     )
     setMenuPosition({
       left,
@@ -368,7 +380,7 @@ export function ChatMessageBubble({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className={`inline underline break-all ${
+                className={`inline underline break-all [overflow-wrap:anywhere] ${
                   isMine
                     ? 'text-[#ff9c73] decoration-[#ff9c73]/60 hover:decoration-[#ff9c73]'
                     : 'text-[#ff7a45] decoration-[#ff7a45]/60 hover:decoration-[#ff7a45]'
@@ -535,11 +547,27 @@ export function ChatMessageBubble({
           </button>
         )}
 
-        <div className={`relative ${hasMedia ? 'max-w-[420px] w-full' : 'max-w-[85%] sm:max-w-[72%]'} flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
-          {/* Панель быстрых действий на hover */}
+        {/* Кнопка «⋯» слева от своих пузырей на мобиле (< md) */}
+        {!isSelectionMode && isMine && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              handleToggleBubbleMenu(e.currentTarget)
+            }}
+            className="md:hidden shrink-0 self-center flex items-center justify-center w-8 text-white/30 hover:text-white/80 active:text-white transition-colors"
+            title="Меню сообщения"
+            aria-label="Меню сообщения"
+          >
+            <MoreHorizontal size={16} />
+          </button>
+        )}
+
+        <div className={`relative min-w-0 max-w-full ${hasMedia ? 'max-w-[420px] w-full' : 'max-w-[82%] sm:max-w-[72%]'} flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+          {/* Панель быстрых действий на hover (только десктоп >= md, на мобиле — компактная «⋯» и контекстное меню) */}
           {!isSelectionMode && (
             <div
-              className={`absolute top-0 z-20 flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-1.5 py-1 opacity-0 shadow-xl backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 ${
+              className={`hidden md:flex absolute top-0 z-20 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-1.5 py-1 opacity-0 shadow-xl backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 ${
                 isMine ? 'right-full mr-2' : 'left-full ml-2'
               }`}
             >
@@ -602,9 +630,9 @@ export function ChatMessageBubble({
                 <button
                   ref={menuBtnRef}
                   type="button"
-                  onClick={() => {
+                  onClick={(e) => {
                     if (!menuOpen) {
-                      updateMenuPosition()
+                      updateMenuPosition(undefined, e.currentTarget)
                       setMenuOpen(true)
                     } else {
                       setMenuOpen(false)
@@ -635,11 +663,12 @@ export function ChatMessageBubble({
                                 left: `${menuPosition.left}px`,
                                 top: `${menuPosition.top}px`,
                                 minWidth: '200px',
+                                maxWidth: 'calc(100vw - 24px)',
                                 maxHeight: `${menuPosition.maxHeight}px`,
                               }
                             : undefined
                         }
-                        className="fixed z-[9999] min-w-[200px] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#0a0a0c]/95 backdrop-blur-xl p-1.5 shadow-[0_18px_50px_rgba(0,0,0,0.9)] text-[13px] font-medium text-white/85 animate-in fade-in zoom-in-95 duration-100 select-none"
+                        className="fixed z-[9999] min-w-[200px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-white/[0.16] bg-[#121317] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] text-[13px] font-medium text-white/90 select-none"
                       >
                         {message.text && (
                           <button
@@ -835,7 +864,7 @@ export function ChatMessageBubble({
             /* Пузырь сообщения: радиус 20px, хвост 6px */
             <div
               onDoubleClick={() => onToggleReaction('fire')}
-              className={`relative overflow-hidden px-4 py-2.5 text-[14px] leading-relaxed shadow-sm transition-all select-text ${
+              className={`relative min-w-0 max-w-full overflow-hidden px-4 py-2.5 text-[14px] leading-relaxed shadow-sm transition-all select-text ${
                 hasMedia ? 'max-w-[420px] w-full' : ''
               } ${
                 isMine
@@ -890,7 +919,7 @@ export function ChatMessageBubble({
 
               {/* Карточка-вложение Priday (гордость, благодарность, день) */}
               {message.attachment && (
-                <div className="mb-2 w-full min-w-[220px]">
+                <div className="mb-2 w-full min-w-0 sm:min-w-[220px] max-w-full overflow-hidden">
                   <ChatAttachmentCard
                     attachment={message.attachment}
                     onClick={() => {
@@ -943,7 +972,7 @@ export function ChatMessageBubble({
 
               {/* Голосовое сообщение с кнопкой «Расшифровать» */}
               {message.media?.type === 'audio' && (
-                <div className="min-w-[220px] mb-1.5">
+                <div className="min-w-0 w-full sm:min-w-[220px] max-w-full mb-1.5">
                   <ChatVoicePlayer
                     media={message.media}
                     isMine={isMine}
@@ -999,7 +1028,7 @@ export function ChatMessageBubble({
 
               {/* Опрос в чате */}
               {message.poll && (
-                <div className="mb-2 w-full min-w-[240px] rounded-xl bg-black/15 p-3 border border-white/10 space-y-2">
+                <div className="mb-2 w-full min-w-0 sm:min-w-[240px] max-w-full rounded-xl bg-black/15 p-3 border border-white/10 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-bold text-sm leading-snug">{message.poll.question}</p>
                     {message.poll.isAnonymous && (
@@ -1080,8 +1109,8 @@ export function ChatMessageBubble({
 
               {/* Текст сообщения (или перевод) */}
               {message.text && !isVoiceOnlyPlaceholder && (
-                <div className={`whitespace-pre-wrap break-words ${hasMedia ? 'pt-1.5 pb-0.5' : ''}`}>
-                  <p>{renderHighlightedText(showTranslated && translatedText ? translatedText : message.text)}</p>
+                <div className={`min-w-0 max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${hasMedia ? 'pt-1.5 pb-0.5' : ''}`}>
+                  <p className="min-w-0 max-w-full break-words [overflow-wrap:anywhere]">{renderHighlightedText(showTranslated && translatedText ? translatedText : message.text)}</p>
 
                   {/* Индикатор активного перевода */}
                   {translating && (
@@ -1119,31 +1148,31 @@ export function ChatMessageBubble({
                     href={message.linkPreview.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-2 flex flex-col rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs transition-opacity hover:opacity-90"
+                    className="mt-2 flex flex-col min-w-0 max-w-full overflow-hidden rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs transition-opacity hover:opacity-90"
                   >
-                    <div className="flex items-center justify-between font-bold text-[var(--text)] dark:text-[var(--accent)] text-[11px] mb-0.5">
-                      <span>{message.linkPreview.siteName}</span>
-                      <ExternalLink size={12} />
+                    <div className="flex items-center justify-between gap-2 font-bold text-[var(--text)] dark:text-[var(--accent)] text-[11px] mb-0.5 min-w-0">
+                      <span className="truncate">{message.linkPreview.siteName}</span>
+                      <ExternalLink size={12} className="shrink-0" />
                     </div>
-                    <p className="font-bold text-xs mb-0.5">{message.linkPreview.title}</p>
+                    <p className="font-bold text-xs mb-0.5 break-words [overflow-wrap:anywhere]">{message.linkPreview.title}</p>
                     {message.linkPreview.description && (
-                      <p className="line-clamp-2 text-[11px] opacity-80">
+                      <p className="line-clamp-2 text-[11px] opacity-80 break-words [overflow-wrap:anywhere]">
                         {message.linkPreview.description}
                       </p>
                     )}
                   </a>
                 ) : (
-                  <div className="mt-2 flex flex-col rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs select-text">
-                    <div className="flex items-center justify-between font-bold text-[var(--text)] text-[11px] mb-0.5 opacity-60">
-                      <span>{message.linkPreview.siteName || 'Ссылка'}</span>
+                  <div className="mt-2 flex flex-col min-w-0 max-w-full overflow-hidden rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs select-text">
+                    <div className="flex items-center justify-between font-bold text-[var(--text)] text-[11px] mb-0.5 opacity-60 min-w-0">
+                      <span className="truncate">{message.linkPreview.siteName || 'Ссылка'}</span>
                     </div>
-                    <p className="font-bold text-xs mb-0.5">{message.linkPreview.title}</p>
+                    <p className="font-bold text-xs mb-0.5 break-words [overflow-wrap:anywhere]">{message.linkPreview.title}</p>
                     {message.linkPreview.description && (
-                      <p className="line-clamp-2 text-[11px] opacity-80">
+                      <p className="line-clamp-2 text-[11px] opacity-80 break-words [overflow-wrap:anywhere]">
                         {message.linkPreview.description}
                       </p>
                     )}
-                    <span className="text-[10px] text-muted-foreground mt-1 break-all">{message.linkPreview.url}</span>
+                    <span className="text-[10px] text-muted-foreground mt-1 break-all [overflow-wrap:anywhere]">{message.linkPreview.url}</span>
                   </div>
                 )
               )}
@@ -1218,6 +1247,22 @@ export function ChatMessageBubble({
             </div>
           )}
         </div>
+
+        {/* Кнопка «⋯» справа от входящих пузырей на мобиле (< md) */}
+        {!isSelectionMode && !isMine && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              handleToggleBubbleMenu(e.currentTarget)
+            }}
+            className="md:hidden shrink-0 self-center flex items-center justify-center w-8 text-white/30 hover:text-white/80 active:text-white transition-colors"
+            title="Меню сообщения"
+            aria-label="Меню сообщения"
+          >
+            <MoreHorizontal size={16} />
+          </button>
+        )}
       </motion.div>
 
       {/* Лайтбокс фото */}
