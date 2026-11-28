@@ -659,8 +659,8 @@ function DayCardComponent({
                   : 'public'
                 const nextFirstVis = effectiveFirstVis === 'private' ? 'public' : 'private'
                 return (
-                  <div className="flex flex-col-reverse md:flex-row md:items-start md:justify-between gap-1.5 md:gap-3 mt-1 mb-2">
-                    <p className="winlog-post-text w-full md:w-auto md:flex-1 text-[15px] leading-[1.45] md:leading-relaxed text-[var(--text-primary)] break-words">
+                  <div className="flex flex-col-reverse md:flex-row md:items-start md:justify-between gap-1.5 md:gap-3 mt-1 mb-2 min-w-0">
+                    <p className="winlog-post-text w-full md:w-auto md:flex-1 text-[15px] leading-[1.45] md:leading-relaxed text-[var(--text-primary)] break-words [overflow-wrap:anywhere]">
                       {firstPride?.text || day.title}
                     </p>
                     {showFirstBadges && (
@@ -757,7 +757,7 @@ function DayCardComponent({
                                   />
                                 </span>
                               )}
-                              <span className="w-full basis-full md:basis-auto md:w-auto md:flex-1 break-words winlog-post-text text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text-primary)] md:order-2">
+                              <span className="w-full basis-full md:basis-auto md:w-auto md:flex-1 break-words [overflow-wrap:anywhere] winlog-post-text text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text-primary)] md:order-2">
                                 {p.text}
                               </span>
                             </div>
@@ -782,7 +782,7 @@ function DayCardComponent({
                                 <span className="md:hidden">#</span>
                                 {gIdx + 1}
                               </span>
-                              <span className="w-full md:flex-1 break-words text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)]">
+                              <span className="w-full md:flex-1 break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)]">
                                 {text}
                               </span>
                             </div>

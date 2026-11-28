@@ -1,6 +1,6 @@
 'use client'
 
-import { BookmarkCheck, Briefcase, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Flame, Globe, GraduationCap, Heart, HelpCircle, ImagePlus, ListPlus, Loader2, Lock, Mic, Send, Shield, Sparkles, Star, Users, X } from 'lucide-react'
+import { BookmarkCheck, Briefcase, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Flame, Globe, GraduationCap, Heart, HelpCircle, ImagePlus, ListPlus, Loader2, Lock, Mic, Plus, Send, Shield, Sparkles, Star, Users, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -719,7 +719,41 @@ export function Composer({
   const filledGratitudes = gratitudes.filter((g) => g.trim().length > 0)
   const totalFilled = filledPrides.length + filledGratitudes.length
 
-  const userLevel = storeState.profile?.level || 3
+  const targetLevel = Math.max(
+    1,
+    Math.min(5, Number(storeState.profile?.difficultyLevel || storeState.profile?.level || 3))
+  )
+  const userLevel = targetLevel
+
+  const [manualExtraPrideSlots, setManualExtraPrideSlots] = useState(0)
+  const [manualExtraGratitudeSlots, setManualExtraGratitudeSlots] = useState(0)
+
+  const highestFilledPride = useMemo(() => {
+    let max = 0
+    for (let i = 0; i < 5; i++) {
+      if ((prides[i] || '').trim().length > 0) max = i + 1
+    }
+    return max
+  }, [prides])
+
+  const highestFilledGratitude = useMemo(() => {
+    let max = 0
+    for (let i = 0; i < 5; i++) {
+      if ((gratitudes[i] || '').trim().length > 0) max = i + 1
+    }
+    return max
+  }, [gratitudes])
+
+  const prideVisibleSlots = Math.min(
+    5,
+    Math.max(targetLevel, highestFilledPride, targetLevel + manualExtraPrideSlots)
+  )
+  const gratitudeVisibleSlots = Math.min(
+    5,
+    Math.max(targetLevel, highestFilledGratitude, targetLevel + manualExtraGratitudeSlots)
+  )
+  const currentVisibleSlots = tab === 'pride' ? prideVisibleSlots : gratitudeVisibleSlots
+  const currentFilledCount = tab === 'pride' ? filledPrides.length : filledGratitudes.length
 
   const userTier = normalizeTier(
     storeState.profile?.subscription_tier,
@@ -1071,6 +1105,12 @@ export function Composer({
   const [customPlaceholder, setCustomPlaceholder] = useState<string | null>(null)
 
   useEffect(() => {
+    if (activeSlot >= currentVisibleSlots) {
+      setActiveSlot(Math.max(0, currentVisibleSlots - 1))
+    }
+  }, [activeSlot, currentVisibleSlots])
+
+  useEffect(() => {
     setCustomPlaceholder(null)
   }, [tab, activeSlot])
   const activeValue = currentValues[activeSlot] || ''
@@ -1264,7 +1304,10 @@ export function Composer({
     playClick(soundEnabled)
     setTab(nextTab)
     const targetList = nextTab === 'gratitude' ? gratitudes : prides
-    const firstEmptyIdx = targetList.slice(0, 5).findIndex((item) => !item || item.trim().length === 0)
+    const nextLimit = nextTab === 'gratitude' ? gratitudeVisibleSlots : prideVisibleSlots
+    const firstEmptyIdx = targetList
+      .slice(0, nextLimit)
+      .findIndex((item) => !item || item.trim().length === 0)
     setActiveSlot(firstEmptyIdx >= 0 ? firstEmptyIdx : 0)
   }
 
@@ -1447,21 +1490,28 @@ export function Composer({
 
           <div
             className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-elev)] border border-[var(--border)] shrink-0"
-            title={`Заполнено ${tab === 'pride' ? filledPrides.length : filledGratitudes.length} из 5`}
+            title={`Заполнено ${currentFilledCount} из ${targetLevel} по темпу`}
           >
-            {Array.from({ length: 5 }).map((_, idx) => {
-              const isFilled = tab === 'pride' ? idx < filledPrides.length : idx < filledGratitudes.length
+            {Array.from({ length: Math.max(targetLevel, currentFilledCount) }).map((_, idx) => {
+              const isFilled = idx < currentFilledCount
+              const isOver = idx >= targetLevel && isFilled
               return (
                 <div
                   key={idx}
                   className={`w-2 h-2 rounded-full transition-all ${
-                    isFilled ? 'bg-[#d76737] scale-110' : 'bg-[var(--text-3)]/30'
+                    isOver
+                      ? 'bg-[#ff8b5c] scale-110'
+                      : isFilled
+                        ? currentFilledCount >= targetLevel
+                          ? 'bg-emerald-400 scale-110'
+                          : 'bg-[#d76737] scale-110'
+                        : 'bg-[var(--text-3)]/30'
                   }`}
                 />
               )
             })}
-            <span className="text-[12px] font-mono font-bold text-[var(--text-2)] ml-0.5">
-              {tab === 'pride' ? filledPrides.length : filledGratitudes.length}/5
+            <span className="text-[12px] font-mono font-bold text-[var(--text-2)] ml-0.5 tabular-nums">
+              {currentFilledCount}/{targetLevel}
             </span>
           </div>
         </div>
@@ -1477,7 +1527,7 @@ export function Composer({
             hasOverlongItem
               ? `Длина записи превышает лимит тарифа (${maxChars} симв.)`
               : !canPublish && !editingDay
-              ? `Заполните минимум ${userLevel} гордости`
+              ? `Заполните минимум ${targetLevel} ${targetLevel === 1 ? 'гордость' : targetLevel < 5 ? 'гордости' : 'гордостей'}`
               : 'Опубликовать день'
           }
           className="bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black font-semibold md:font-bold text-[10.5px] min-[360px]:text-xs md:text-[14px] px-2 min-[360px]:px-3 min-[390px]:px-3.5 md:px-4 h-8 min-h-[32px]! min-[360px]:h-9 min-[360px]:min-h-[36px]! md:min-h-[34px]! rounded-full shrink-0 whitespace-nowrap disabled:opacity-40 shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
@@ -1493,18 +1543,19 @@ export function Composer({
         </button>
       </div>
 
-      {/* Переключатель слотов пунктов 1..5 (Строка 2) + дата и приватность (Строка 3 на < md) */}
+      {/* Переключатель слотов пунктов по темпу (targetLevel..5) + кнопка «+» для доп. слотов */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 py-1 mb-1 w-full max-w-[100vw] overflow-x-hidden box-border">
         <div
-          className="flex items-center gap-1.5 w-full md:w-auto min-w-0"
+          className="flex flex-wrap items-center gap-1.5 w-full md:w-auto min-w-0"
           role="group"
           aria-label="Пункты записи"
           data-tour="composer-slots"
         >
-          {[0, 1, 2, 3, 4].map((slot) => {
+          {Array.from({ length: currentVisibleSlots }, (_, slot) => {
             const val = currentValues[slot] || ''
             const isFilled = val.trim().length > 0
             const isActive = activeSlot === slot
+            const isOptional = slot >= targetLevel
             const slotVis: VisibilityLevel =
               (tab === 'pride' ? prideVis[slot] : gratitudeVis[slot]) || dayVisibility || 'public'
             const isItemPrivate = slotVis === 'private'
@@ -1512,20 +1563,36 @@ export function Composer({
               <button
                 key={slot}
                 type="button"
+                data-slot-index={slot + 1}
                 onClick={() => {
                   playClick(soundEnabled)
                   setActiveSlot(slot)
                 }}
-                className={`relative w-8 h-8 min-w-[32px]! min-h-[32px]! md:min-h-[34px]! md:min-w-[34px]! rounded-full font-mono text-xs md:text-[13px] font-bold transition-all flex items-center justify-center shrink-0 cursor-pointer ${
+                className={`relative h-8 min-h-[32px]! md:min-h-[34px]! rounded-full font-mono text-xs md:text-[13px] font-bold transition-all flex items-center justify-center gap-1 shrink-0 cursor-pointer ${
+                  isOptional
+                    ? 'px-2.5 min-w-[54px]!'
+                    : 'w-8 min-w-[32px]! md:min-w-[34px]!'
+                } ${
                   isActive
                     ? 'bg-[#d76737] text-black shadow-sm ring-2 ring-[#d76737]/30'
                     : isFilled
                     ? 'bg-white/[0.08] text-white border border-white/25 hover:bg-white/[0.12]'
+                    : isOptional
+                    ? 'bg-white/[0.02] text-white/55 border border-dashed border-white/[0.16] hover:bg-white/[0.07]'
                     : 'bg-white/[0.03] text-white/50 border border-white/[0.09] hover:bg-white/[0.07]'
                 }`}
-                title={`Пункт ${slot + 1}${isFilled ? ': ' + val : ' (пусто)'}${isItemPrivate ? ' (🔒 лично)' : ''}`}
+                title={`Пункт ${slot + 1}${isOptional ? ' (доп. сверх темпа)' : ''}${isFilled ? ': ' + val : ' (пусто)'}${isItemPrivate ? ' (🔒 лично)' : ''}`}
               >
                 <span>{slot + 1}</span>
+                {isOptional && (
+                  <span
+                    className={`font-sans text-[10px] font-semibold tracking-tight leading-none ${
+                      isActive ? 'text-black/75' : 'text-white/45'
+                    }`}
+                  >
+                    доп.
+                  </span>
+                )}
                 {isItemPrivate && (
                   <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center text-zinc-300 text-[8px]">
                     🔒
@@ -1534,6 +1601,45 @@ export function Composer({
               </button>
             )
           })}
+
+          {targetLevel < 5 && currentVisibleSlots < 5 && (
+            <Tooltip
+              content={
+                tab === 'pride'
+                  ? 'Добавить доп. гордость до 5'
+                  : 'Добавить доп. благодарность до 5'
+              }
+            >
+              <button
+                type="button"
+                id="composer-add-slot-btn"
+                data-testid="composer-add-slot-btn"
+                onClick={() => {
+                  playClick(soundEnabled)
+                  const nextIdx = currentVisibleSlots
+                  if (tab === 'pride') {
+                    setManualExtraPrideSlots((prev) => Math.min(5 - targetLevel, prev + 1))
+                  } else {
+                    setManualExtraGratitudeSlots((prev) => Math.min(5 - targetLevel, prev + 1))
+                  }
+                  setActiveSlot(nextIdx)
+                }}
+                aria-label={
+                  tab === 'pride'
+                    ? 'Добавить доп. гордость до 5'
+                    : 'Добавить доп. благодарность до 5'
+                }
+                title={
+                  tab === 'pride'
+                    ? 'Добавить доп. гордость до 5'
+                    : 'Добавить доп. благодарность до 5'
+                }
+                className="w-8 h-8 min-w-[32px]! min-h-[32px]! md:min-h-[34px]! md:min-w-[34px]! rounded-full border border-dashed border-white/25 bg-white/[0.03] hover:bg-white/[0.09] hover:border-[#d76737]/70 text-white/70 hover:text-[#d76737] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              >
+                <Plus size={15} strokeWidth={2.4} />
+              </button>
+            </Tooltip>
+          )}
         </div>
 
         <div className="relative flex items-center gap-1.5 md:gap-2 flex-nowrap w-full md:w-auto min-w-0">
@@ -1897,10 +2003,11 @@ export function Composer({
             return
           }
 
-          // 2. Tab / Shift+Tab между слотами 1..5
+          // 2. Tab / Shift+Tab между доступными слотами
           if (e.key === 'Tab') {
             e.preventDefault()
-            const next = e.shiftKey ? (activeSlot + 4) % 5 : (activeSlot + 1) % 5
+            const count = Math.max(1, currentVisibleSlots)
+            const next = e.shiftKey ? (activeSlot + count - 1) % count : (activeSlot + 1) % count
             setActiveSlot(next)
             return
           }
@@ -1921,7 +2028,7 @@ export function Composer({
             const isAtEnd =
               e.currentTarget.selectionStart === activeValue.length &&
               e.currentTarget.selectionEnd === activeValue.length
-            if (isAtEnd && activeSlot < 4) {
+            if (isAtEnd && activeSlot < currentVisibleSlots - 1) {
               e.preventDefault()
               pendingCursorPosRef.current = 'start'
               setActiveSlot(activeSlot + 1)
@@ -1930,7 +2037,7 @@ export function Composer({
           }
 
           // 5. Enter без Shift в заполненном поле -> следующий слот
-          if (e.key === 'Enter' && !e.shiftKey && activeValue.trim().length > 0 && activeSlot < 4) {
+          if (e.key === 'Enter' && !e.shiftKey && activeValue.trim().length > 0 && activeSlot < currentVisibleSlots - 1) {
             e.preventDefault()
             setActiveSlot(activeSlot + 1)
             return
@@ -2057,7 +2164,7 @@ export function Composer({
                   🔥 Гордости:
                 </span>
                 <div className="flex items-center gap-1.5" role="group" aria-label="Привязка к гордостям">
-                  {[1, 2, 3, 4, 5].map((num) => {
+                  {Array.from({ length: prideVisibleSlots }, (_, i) => i + 1).map((num) => {
                     const active = isTargetActive('pride', num)
                     return (
                       <button
@@ -2085,7 +2192,7 @@ export function Composer({
                   ❤️ Благ-сти:
                 </span>
                 <div className="flex items-center gap-1.5" role="group" aria-label="Привязка к благодарностям">
-                  {[1, 2, 3, 4, 5].map((num) => {
+                  {Array.from({ length: gratitudeVisibleSlots }, (_, i) => i + 1).map((num) => {
                     const active = isTargetActive('gratitude', num)
                     return (
                       <button
@@ -2167,8 +2274,8 @@ export function Composer({
           </label>
         </div>
 
-        {/* Справа компактная подсказка ? + счётчик 1/5 */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Справа компактная подсказка ? + статус темпа */}
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
           <Tooltip content="Как записывать гордости">
             <button
               type="button"
@@ -2189,8 +2296,21 @@ export function Composer({
               <HelpCircle className="w-4 h-4" />
             </button>
           </Tooltip>
-          <span className="text-[13px] font-bold text-white/70 font-mono tabular-nums">
-            {activeSlot + 1}/5
+          <span
+            data-testid="composer-pace-status"
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] sm:text-xs font-semibold font-mono tabular-nums whitespace-nowrap border ${
+              currentFilledCount > targetLevel
+                ? 'bg-[#d76737]/15 text-[#ff8b5c] border-[#d76737]/35'
+                : currentFilledCount >= targetLevel
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                  : 'bg-white/[0.04] text-white/65 border-white/[0.1]'
+            }`}
+          >
+            {currentFilledCount < targetLevel
+              ? `${currentFilledCount} / ${targetLevel} по темпу`
+              : currentFilledCount === targetLevel
+                ? `${currentFilledCount} / ${targetLevel} · темп выполнен`
+                : `${currentFilledCount} / ${targetLevel} · сверх темпа`}
           </span>
         </div>
       </div>

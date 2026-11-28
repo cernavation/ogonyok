@@ -1453,8 +1453,8 @@ kbd {
 }
 
 @media (max-width: 767px) {
-  button:not([data-expandable-tab="true"]),
-  [role="button"],
+  button:not([data-expandable-tab="true"]):not(.story-viewer__bar):not([data-compact-btn="true"]),
+  [role="button"]:not(.story-viewer__bar):not([data-compact-btn="true"]),
   input[type="button"],
   input[type="submit"],
   .xh-follow,
@@ -1465,6 +1465,13 @@ kbd {
   .tag-chip,
   .back-button {
     min-height: 40px !important;
+  }
+  .story-viewer__bar {
+    height: 3px !important;
+    min-height: 3px !important;
+    max-height: 3px !important;
+    min-width: 0 !important;
+    padding: 0 !important;
   }
   .xh-icon-btn,
   .back-button,
@@ -4537,7 +4544,7 @@ kbd {
 .story-viewer-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 95;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5059,6 +5066,11 @@ kbd {
     display: none;
   }
 }
+@media (max-width: 767px) {
+  .story-viewer-nav {
+    display: none;
+  }
+}
 @media (max-width: 560px) {
   .story-composer {
     grid-template-columns: 1fr;
@@ -5066,9 +5078,6 @@ kbd {
   .story-composer__preview {
     max-width: 190px;
     margin: 0 auto;
-  }
-  .story-viewer-nav {
-    display: none;
   }
 }
 

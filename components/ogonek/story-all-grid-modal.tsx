@@ -3,6 +3,7 @@
 import { motion } from 'framer-motion'
 import { Eye, Heart, MessageCircle, Plus, Sparkles, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useBodyScrollLock } from '@/lib/ogonek/use-body-scroll-lock'
 import { playClick } from '@/lib/ogonek/sound'
 import {
@@ -111,9 +112,10 @@ export function StoryAllGridModal({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  return (
+  const modal = (
     <motion.div
-      className="fixed inset-0 z-50 bg-black/92 backdrop-blur-xl flex items-center justify-center p-2 sm:p-5"
+      data-testid="story-all-grid-modal"
+      className="fixed inset-0 z-[90] h-[100dvh] w-full max-w-[100vw] bg-black md:bg-black/92 md:backdrop-blur-xl flex items-stretch md:items-center justify-center p-0 md:p-5 overflow-hidden"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -129,11 +131,11 @@ export function StoryAllGridModal({
         animate={{ y: 0, scale: 1 }}
         exit={{ y: 18, scale: 0.98 }}
         transition={{ duration: 0.16 }}
-        className="w-full max-w-[980px] max-h-[92dvh] flex flex-col rounded-3xl bg-[#060608] border border-white/[0.12] shadow-[0_32px_90px_rgba(0,0,0,0.95)] overflow-hidden"
+        className="w-full h-full md:h-auto md:max-w-[980px] md:max-h-[92dvh] flex flex-col bg-black md:bg-[#060608] rounded-none md:rounded-3xl border-0 md:border md:border-white/[0.12] shadow-none md:shadow-[0_32px_90px_rgba(0,0,0,0.95)] overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:pt-0 md:pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Шапка */}
-        <header className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-white/[0.08] shrink-0">
+        <header className="flex items-center justify-between gap-2 px-3 sm:px-6 py-3 sm:py-4 border-b border-white/[0.08] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-8 h-8 rounded-full bg-[#d76737]/15 text-[#d76737] flex items-center justify-center shrink-0">
               <Sparkles size={16} />
@@ -142,7 +144,7 @@ export function StoryAllGridModal({
               <h2 className="text-[16px] sm:text-[18px] font-extrabold text-white tracking-tight truncate">
                 Все истории
               </h2>
-              <p className="text-[11px] text-white/50">
+              <p className="text-[11px] text-white/50 truncate">
                 {entries.length > 0 ? `${entries.length} активных кадров` : 'Пока нет активных историй'}
               </p>
             </div>
@@ -156,7 +158,7 @@ export function StoryAllGridModal({
                 onClose()
                 onCreateStory()
               }}
-              className="h-9 px-3.5 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-8 sm:h-9 px-3 sm:px-3.5 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus size={14} strokeWidth={2.8} />
               <span>Создать</span>
@@ -164,7 +166,7 @@ export function StoryAllGridModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.14] text-white/75 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.14] text-white/75 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
               aria-label="Закрыть сетку историй"
             >
               <X size={18} />
@@ -173,7 +175,7 @@ export function StoryAllGridModal({
         </header>
 
         {/* Фильтры */}
-        <div className="flex items-center gap-2 px-4 sm:px-6 py-3 border-b border-white/[0.06] shrink-0 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-2 px-3 sm:px-6 py-2.5 sm:py-3 border-b border-white/[0.06] shrink-0 overflow-x-auto no-scrollbar">
           {[
             { id: 'all', label: `Все (${entries.length})` },
             { id: 'unviewed', label: `Новые (${entries.filter((e) => e.isUnviewed).length})` },
@@ -188,7 +190,7 @@ export function StoryAllGridModal({
                   playClick(soundEnabled)
                   setFilter(tab.id as typeof filter)
                 }}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-white text-black'
                     : 'bg-white/[0.06] text-white/65 hover:text-white hover:bg-white/[0.12]'
@@ -201,7 +203,7 @@ export function StoryAllGridModal({
         </div>
 
         {/* Адаптивная сетка 9:16: 2 колонки на мобиле, 3-4 на десктопе */}
-        <div className="flex-1 overflow-y-auto p-3.5 sm:p-6">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-6">
           {filteredEntries.length === 0 ? (
             <div className="py-16 text-center flex flex-col items-center gap-3">
               <div className="w-12 h-12 rounded-full bg-white/[0.06] flex items-center justify-center text-white/50">
@@ -227,7 +229,7 @@ export function StoryAllGridModal({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
               {filteredEntries.map((entry) => {
                 const slide = entry.story.slides[entry.slideIndex]
                 const canvasData = buildCanvasDataFromSlide(slide)
@@ -358,4 +360,9 @@ export function StoryAllGridModal({
       </motion.div>
     </motion.div>
   )
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modal, document.body)
+  }
+  return modal
 }

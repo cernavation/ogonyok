@@ -1,10 +1,38 @@
 import { NextResponse } from 'next/server'
-import { getAuthenticatedUser } from '@/lib/server/auth'
-import { getServerSupabase } from '@/lib/supabase/server'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
 
 const FOUNDER_USERNAME = 'cernavation'
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function normalizeFounderUsername(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/^[\s@]+/, '')
+    .trim()
+    .toLowerCase()
+}
+
+function isGenuineServiceRoleKey(serviceKey: string, anonKey: string): boolean {
+  if (!serviceKey || serviceKey === anonKey) return false
+  if (serviceKey.startsWith('sb_secret_')) return true
+  const parts = serviceKey.split('.')
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))
+      if (payload?.role && payload.role !== 'service_role') return false
+    } catch {
+      // Ignore malformed JWT check and rely on distinct non-anon key
+    }
+  }
+  return true
+}
+
+function extractBearerToken(request: Request): string | null {
+  const authHeader = request.headers.get('authorization') || ''
+  const match = authHeader.match(/^Bearer\s+(.+)$/i)
+  const token = match ? match[1].trim() : ''
+  return token || null
+}
 
 async function authorizeFounder(request: Request) {
   const ip = getClientIp(request)
@@ -16,29 +44,78 @@ async function authorizeFounder(request: Request) {
     }
   }
 
-  const user = await getAuthenticatedUser(request)
-  if (!user) {
+  const token = extractBearerToken(request)
+  if (!token) {
     return {
       ok: false as const,
       response: NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 }),
     }
   }
 
-  const supabase = getServerSupabase()
-  if (!supabase) {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim()
+  const anonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim()
+  const rawServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
+
+  if (!url || (!anonKey && !rawServiceKey)) {
     return {
       ok: false as const,
       response: NextResponse.json({ ok: false, error: 'Database unavailable' }, { status: 503 }),
     }
   }
 
-  const { data: profile, error: profErr } = await supabase
+  // Клиент с проброшенным Bearer JWT пользователя (гарантирует auth.uid() = user.id для RLS)
+  const userClient = createClient(url, anonKey || rawServiceKey, {
+    global: {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  })
+
+  const { data: userData, error: userErr } = await userClient.auth.getUser(token)
+  const user = userData?.user
+  if (userErr || !user) {
+    return {
+      ok: false as const,
+      response: NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 }),
+    }
+  }
+
+  const serviceClient = isGenuineServiceRoleKey(rawServiceKey, anonKey)
+    ? createClient(url, rawServiceKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      })
+    : null
+
+  let dbClient: SupabaseClient = serviceClient || userClient
+
+  let { data: profile, error: profErr } = await dbClient
     .from('profiles')
     .select('id, username')
-    .eq('id', user.userId)
+    .eq('id', user.id)
     .maybeSingle()
 
-  const normalizedUsername = String(profile?.username || '').trim().toLowerCase()
+  if (profErr && serviceClient) {
+    const fallbackRes = await userClient
+      .from('profiles')
+      .select('id, username')
+      .eq('id', user.id)
+      .maybeSingle()
+    if (!fallbackRes.error && fallbackRes.data) {
+      profile = fallbackRes.data
+      profErr = null
+      dbClient = userClient
+    }
+  }
+
+  const normalizedUsername = normalizeFounderUsername(profile?.username)
   if (profErr || !profile || normalizedUsername !== FOUNDER_USERNAME) {
     return {
       ok: false as const,
@@ -51,12 +128,14 @@ async function authorizeFounder(request: Request) {
 
   return {
     ok: true as const,
-    userId: user.userId,
-    supabase,
+    userId: user.id,
+    user,
+    supabase: dbClient,
+    userClient,
   }
 }
 
-async function countAllProfiles(supabase: NonNullable<ReturnType<typeof getServerSupabase>>): Promise<number> {
+async function countAllProfiles(supabase: SupabaseClient): Promise<number> {
   try {
     const { count } = await supabase
       .from('profiles')
@@ -112,7 +191,7 @@ export async function POST(request: Request) {
     )
   }
 
-  const { data: inserted, error: insertErr } = await auth.supabase
+  let { data: inserted, error: insertErr } = await auth.supabase
     .from('official_broadcasts')
     .insert({
       author_id: auth.userId,
@@ -121,6 +200,22 @@ export async function POST(request: Request) {
     })
     .select('id, author_id, text, media_url, created_at')
     .single()
+
+  if (insertErr && auth.supabase !== auth.userClient) {
+    const retryRes = await auth.userClient
+      .from('official_broadcasts')
+      .insert({
+        author_id: auth.userId,
+        text: cleanText,
+        media_url: cleanMediaUrl,
+      })
+      .select('id, author_id, text, media_url, created_at')
+      .single()
+    if (!retryRes.error && retryRes.data) {
+      inserted = retryRes.data
+      insertErr = null
+    }
+  }
 
   if (insertErr || !inserted) {
     return NextResponse.json(

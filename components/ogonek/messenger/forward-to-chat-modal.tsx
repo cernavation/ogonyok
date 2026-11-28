@@ -26,6 +26,7 @@ type Props = {
   initialFriendIds?: string[]
   /** Дополнительный текст к пересылке */
   initialNote?: string
+  backdropClassName?: string
 }
 
 /**
@@ -41,6 +42,7 @@ export function ForwardToChatModal({
   soundEnabled = true,
   initialFriendIds = [],
   initialNote = '',
+  backdropClassName = '',
 }: Props) {
   const { state, forwardToChat, sendChatMessage } = useOgonekStore()
   // Если карточку пересылают из уже открытого чата — этот друг выбран заранее,
@@ -175,7 +177,7 @@ export function ForwardToChatModal({
 
   return createPortal(
     <motion.div
-      className="modal-backdrop"
+      className={`modal-backdrop ${backdropClassName}`}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}

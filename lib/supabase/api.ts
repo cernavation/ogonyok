@@ -4811,13 +4811,29 @@ export interface OfficialBroadcastRecord {
   created_at: string
 }
 
-async function getBroadcastAuthHeaders(): Promise<Record<string, string>> {
+async function getBroadcastAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   const supabase = getSupabase()
   if (!supabase) return headers
   try {
-    const { data } = await supabase.auth.getSession()
-    const token = data?.session?.access_token
+    let token: string | null = null
+    if (!forceRefresh) {
+      const { data } = await supabase.auth.getSession()
+      const session = data?.session
+      const expiresAtMs = typeof session?.expires_at === 'number' ? session.expires_at * 1000 : 0
+      const isExpiringSoon = !expiresAtMs || expiresAtMs - Date.now() < 60_000
+      if (session?.access_token && !isExpiringSoon) {
+        token = session.access_token
+      }
+    }
+    if (!token) {
+      const { data: refreshed } = await supabase.auth.refreshSession()
+      token = refreshed?.session?.access_token || null
+    }
+    if (!token) {
+      const { data } = await supabase.auth.getSession()
+      token = data?.session?.access_token || null
+    }
     if (token) {
       headers.Authorization = `Bearer ${token}`
     }
@@ -4870,16 +4886,41 @@ export async function publishOfficialBroadcastApi(params: {
   error?: string
 }> {
   try {
-    const headers = await getBroadcastAuthHeaders()
-    const res = await fetch('/api/admin/broadcast', {
+    let headers = await getBroadcastAuthHeaders()
+    if (!headers.Authorization) {
+      headers = await getBroadcastAuthHeaders(true)
+    }
+    if (!headers.Authorization) {
+      return {
+        ok: false,
+        error: 'Не найдена активная сессия. Войдите в аккаунт основателя снова.',
+      }
+    }
+
+    const payloadBody = JSON.stringify({
+      text: params.text,
+      mediaUrl: params.mediaUrl || null,
+    })
+
+    let res = await fetch('/api/admin/broadcast', {
       method: 'POST',
       headers,
       credentials: 'include',
-      body: JSON.stringify({
-        text: params.text,
-        mediaUrl: params.mediaUrl || null,
-      }),
+      body: payloadBody,
     })
+
+    if (res.status === 401) {
+      const refreshedHeaders = await getBroadcastAuthHeaders(true)
+      if (refreshedHeaders.Authorization) {
+        res = await fetch('/api/admin/broadcast', {
+          method: 'POST',
+          headers: refreshedHeaders,
+          credentials: 'include',
+          body: payloadBody,
+        })
+      }
+    }
+
     const json = await res.json().catch(() => null)
     if (!res.ok || !json?.ok || !json?.broadcast) {
       return {

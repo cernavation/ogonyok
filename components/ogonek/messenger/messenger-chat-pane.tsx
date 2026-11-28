@@ -557,6 +557,7 @@ export function MessengerChatPane({
   // Загрузка и сверка сообщений из базы Supabase при открытии диалога или группы (источник истины)
   useEffect(() => {
     if (!friendId || !currentUserId || isSaved || isPriday) return
+    if (!getSupabase()) return
     let cancelled = false
 
     if (isGroup) {

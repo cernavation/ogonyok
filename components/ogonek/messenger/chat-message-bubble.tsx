@@ -470,6 +470,19 @@ export function ChatMessageBubble({
       !v.startsWith('[Translated')
   )
   const translatedText = translationMeta?.text || cachedValidTranslation || undefined
+  const isGifMedia =
+    message.media?.type === 'image' &&
+    (/gif/i.test(message.media.name || '') ||
+      /\.gif(\?|$|#)/i.test(message.media.url || '') ||
+      /giphy\.com|tenor\.com|klipy\.com|\/api\/giphy/i.test(message.media.url || ''))
+  const isStandaloneGif =
+    isGifMedia &&
+    !message.text?.trim() &&
+    !message.replyTo &&
+    !message.forwardFrom &&
+    !message.attachment &&
+    !message.poll &&
+    (!message.labels || message.labels.length === 0)
   const hasMedia = Boolean(message.media?.type === 'image' || message.media?.type === 'video')
   const isVoiceOnlyPlaceholder =
     message.media?.type === 'audio' &&
@@ -563,7 +576,15 @@ export function ChatMessageBubble({
           </button>
         )}
 
-        <div className={`relative min-w-0 max-w-full ${hasMedia ? 'max-w-[420px] w-full' : 'max-w-[82%] sm:max-w-[72%]'} flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+        <div
+          className={`relative min-w-0 flex flex-col ${
+            isGifMedia
+              ? `w-fit max-w-[236px] ${isMine ? 'items-end' : 'items-start'}`
+              : hasMedia
+                ? `w-fit max-w-[280px] sm:max-w-[380px] ${isMine ? 'items-end' : 'items-start'}`
+                : `max-w-[82%] sm:max-w-[72%] ${isMine ? 'items-end' : 'items-start'}`
+          }`}
+        >
           {/* Панель быстрых действий на hover (только десктоп >= md, на мобиле — компактная «⋯» и контекстное меню) */}
           {!isSelectionMode && (
             <div
@@ -598,7 +619,7 @@ export function ChatMessageBubble({
                   <Reply size={15} />
                 </button>
               )}
-              {isMine && onEdit && !isSticker && (
+              {isMine && onEdit && !isSticker && (!isGifMedia || Boolean(message.text?.trim())) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -670,6 +691,41 @@ export function ChatMessageBubble({
                         }
                         className="fixed z-[9999] min-w-[200px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-white/[0.16] bg-[#121317] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] text-[13px] font-medium text-white/90 select-none"
                       >
+                        <div className="md:hidden flex items-center justify-between gap-1 px-1.5 py-1.5 mb-1 border-b border-white/[0.08]">
+                          {(['fire', 'heart', 'clap', '100', 'rocket'] as const).map((eid) => (
+                            <button
+                              key={eid}
+                              type="button"
+                              onClick={() => {
+                                playClick(soundEnabled)
+                                onToggleReaction(eid)
+                                setMenuOpen(false)
+                              }}
+                              className={`w-8 h-8 rounded-full flex items-center justify-center text-base transition-transform active:scale-90 ${
+                                myReactionIds.includes(eid)
+                                  ? 'bg-[#d76737]/25 ring-1 ring-[#d76737]'
+                                  : 'hover:bg-white/[0.08]'
+                              }`}
+                              aria-label={`Реакция ${eid}`}
+                            >
+                              {resolveChar(eid)}
+                            </button>
+                          ))}
+                        </div>
+                        {onReply && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClick(soundEnabled)
+                              onReply(message)
+                              setMenuOpen(false)
+                            }}
+                            className="md:hidden flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
+                          >
+                            <Reply className="w-4 h-4 text-white/55 shrink-0" />
+                            <span>Ответить</span>
+                          </button>
+                        )}
                         {message.text && (
                           <button
                             type="button"
@@ -860,12 +916,88 @@ export function ChatMessageBubble({
                 )}
               </div>
             </div>
+          ) : isStandaloneGif ? (
+            /* Компактная квадратная GIF-ка: 200x200 на мобиле, 230x230 на десктопе */
+            <div
+              onDoubleClick={() => onToggleReaction('fire')}
+              data-testid="chat-gif-card"
+              className={`flex flex-col my-0.5 select-none w-fit max-w-[236px] ${
+                isMine ? 'ml-auto items-end' : 'mr-auto items-start'
+              }`}
+            >
+              {isGroup && !isMine && showAuthorHeader && (
+                <div className="mb-1 px-1 text-[12px] font-bold tracking-wide text-[var(--text)] dark:text-[var(--accent)]">
+                  {authorName}
+                </div>
+              )}
+              <div
+                className={`relative w-[200px] h-[200px] sm:w-[230px] sm:h-[230px] rounded-2xl overflow-hidden shadow-sm border ${
+                  isMine
+                    ? 'border-[#d76737]/40 bg-[#140d0a]'
+                    : 'border-[var(--border)] bg-[var(--bg-elev)]'
+                }`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={
+                    gifProxyFallback
+                      ? `/api/giphy?img=${encodeURIComponent(message.media!.url)}`
+                      : safeImageSrc(message.media!.url)
+                  }
+                  alt={message.media?.name || 'GIF-анимация'}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover cursor-pointer hover:opacity-95 transition-opacity block"
+                  onError={() => {
+                    if (!gifProxyFallback && /giphy\.com|tenor\.com|klipy\.com/i.test(message.media?.url || '')) {
+                      setGifProxyFallback(true)
+                    }
+                  }}
+                  onClick={() =>
+                    setLightboxUrl(
+                      gifProxyFallback
+                        ? `/api/giphy?img=${encodeURIComponent(message.media!.url)}`
+                        : message.media!.url
+                    )
+                  }
+                />
+                <span className="pointer-events-none absolute top-2 left-2 rounded-md bg-black/65 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/90">
+                  GIF
+                </span>
+                <div className="pointer-events-none absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded-full bg-black/70 backdrop-blur-sm px-2 py-0.5 text-[11px] text-white/90 [font-variant-numeric:tabular-nums] leading-none">
+                  {message.silent && <BellOff size={10} className="opacity-80" />}
+                  {message.pinned && <Pin size={10} className="rotate-45 text-[#ffd700]" />}
+                  <span suppressHydrationWarning>{formatChatTime(message.createdAtISO)}</span>
+                  {isMine && (
+                    <span className="shrink-0 inline-flex items-center gap-0.5">
+                      {message.status === 'sending' ? (
+                        <Clock size={11} className="opacity-80 animate-spin" />
+                      ) : message.read || message.status === 'read' || (message.readBy && message.readBy.length > 0) ? (
+                        <>
+                          <CheckCheck size={13} className="text-[#d76737]" />
+                          {isGroup && message.readBy && message.readBy.length > 0 && (
+                            <span className="text-[10px] font-bold text-[#d76737]">
+                              {message.readBy.length}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <Check size={12} className="opacity-85" />
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
           ) : (
             /* Пузырь сообщения: радиус 20px, хвост 6px */
             <div
               onDoubleClick={() => onToggleReaction('fire')}
-              className={`relative min-w-0 max-w-full overflow-hidden px-4 py-2.5 text-[14px] leading-relaxed shadow-sm transition-all select-text ${
-                hasMedia ? 'max-w-[420px] w-full' : ''
+              className={`relative min-w-0 overflow-hidden px-4 py-2.5 text-[14px] leading-relaxed shadow-sm transition-all select-text ${
+                isGifMedia
+                  ? `w-fit max-w-[236px] p-2 ${isMine ? 'ml-auto' : 'mr-auto'}`
+                  : hasMedia
+                    ? 'w-fit max-w-[280px] sm:max-w-[380px]'
+                    : 'max-w-full'
               } ${
                 isMine
                   ? 'rounded-[20px] rounded-br-[6px] bg-[#241611] border border-[#d76737]/35 text-white/95'
@@ -932,7 +1064,13 @@ export function ChatMessageBubble({
 
               {/* Фотография / GIF */}
               {message.media?.type === 'image' && (
-                <div className="mb-2 overflow-hidden rounded-xl">
+                <div
+                  className={
+                    isGifMedia
+                      ? 'mb-1.5 w-[200px] h-[200px] sm:w-[216px] sm:h-[216px] max-w-full overflow-hidden rounded-2xl'
+                      : 'mb-2 overflow-hidden rounded-xl'
+                  }
+                >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={
@@ -942,7 +1080,11 @@ export function ChatMessageBubble({
                     }
                     alt={message.media.name || 'Фотография'}
                     referrerPolicy="no-referrer"
-                    className="max-h-80 w-full object-cover rounded-xl cursor-pointer hover:opacity-95 transition-opacity"
+                    className={
+                      isGifMedia
+                        ? 'w-full h-full object-cover rounded-2xl cursor-pointer hover:opacity-95 transition-opacity block'
+                        : 'max-h-80 w-full object-cover rounded-xl cursor-pointer hover:opacity-95 transition-opacity'
+                    }
                     onError={() => {
                       if (!gifProxyFallback && /giphy\.com|tenor\.com|klipy\.com/i.test(message.media?.url || '')) {
                         setGifProxyFallback(true)
