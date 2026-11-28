@@ -170,19 +170,13 @@ function DayCardComponent({
 
   const displayName = isForeignDayAuthor
     ? dayAuthor?.displayName || `@${dayAuthor?.username || 'user'}`
-    : state.profile?.displayName || currentUser?.displayName || 'Alexei Cerna'
+    : state.profile?.displayName || currentUser?.displayName || 'Пользователь'
   const username = isForeignDayAuthor
     ? dayAuthor?.username || 'user'
-    : state.profile?.username || currentUser?.username || 'cernavation'
+    : state.profile?.username || currentUser?.username || 'user'
   const initials = getInitials(displayName, username)
 
-  const isAuthor =
-    !username ||
-    username.toLowerCase() === 'cernavation' ||
-    username.toLowerCase() === 'alex_cerna' ||
-    displayName.toLowerCase().includes('cerna') ||
-    displayName.toLowerCase().includes('церна') ||
-    displayName.toLowerCase().includes('черняк')
+  const isAuthor = username.toLowerCase() === 'cernavation'
 
   const rawAvatar = isForeignDayAuthor
     ? dayAuthor?.avatarImage || (isAuthor ? '/author-avatar.png' : null)
@@ -198,8 +192,8 @@ function DayCardComponent({
     ? dayAuthor?.avatarColor || '#FF5C00'
     : state.profile.avatarColor || '#FF5C00'
   const isAuthorVerified = isForeignDayAuthor
-    ? Boolean(dayAuthor?.verified)
-    : Boolean(state.profile?.verified || isAuthor)
+    ? dayAuthor?.verified === true
+    : state.profile?.verified === true
 
   const myAvatarSrc = usePhotoUrl(rawAvatar)
   const effectiveAvatarSrc =
@@ -500,14 +494,24 @@ function DayCardComponent({
                 >
                   @{username} · {dateStr}
                 </button>
-                {averageScore !== null && (
-                  <span
-                    className="inline-flex items-center gap-0.5 text-[12px] text-white/75 font-semibold bg-white/[0.06] border border-white/[0.1] px-2 py-0.5 rounded-full"
-                    title={`Балл дня: ${Number(day.score ?? averageScore).toFixed(1)}/10`}
-                  >
-                    ★ {Number(day.score ?? averageScore).toFixed(1)}
-                  </span>
-                )}
+                {(() => {
+                  const explicitScore =
+                    typeof day.score === 'number' && !isNaN(day.score) && day.score > 0
+                      ? Number(day.score.toFixed(1))
+                      : typeof day.aiScore === 'number' && !isNaN(day.aiScore) && day.aiScore > 0
+                      ? Number(day.aiScore.toFixed(1))
+                      : null
+                  const badgeScore = explicitScore ?? averageScore
+                  if (badgeScore === null || badgeScore <= 0) return null
+                  return (
+                    <span
+                      className="inline-flex items-center gap-0.5 text-[12px] text-white/75 font-semibold bg-white/[0.06] border border-white/[0.1] px-2 py-0.5 rounded-full"
+                      title={`Балл дня: ${badgeScore.toFixed(1)}/10`}
+                    >
+                      ★ {badgeScore.toFixed(1)}
+                    </span>
+                  )
+                })()}
                 <span
                   className="text-[12px] px-2 py-0.5 rounded-full font-semibold bg-white/[0.06] border border-white/[0.1] text-white/80"
                 >

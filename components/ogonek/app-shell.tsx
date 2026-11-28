@@ -1511,6 +1511,20 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
 
   const handleSaveComposer = useCallback(
     async (payload: ComposerPayload, editingDayId?: number, dateISO?: string): Promise<{ ok: boolean; error?: string }> => {
+      const ratedScores = Object.values(payload.ratings || {})
+        .map((r) => (typeof r?.score === 'number' && r.score > 0 ? r.score : r?.scale ?? 0))
+        .filter((s): s is number => typeof s === 'number' && !isNaN(s) && s > 0)
+      const computedRatingsAvg =
+        ratedScores.length > 0
+          ? Number((ratedScores.reduce((a, b) => a + b, 0) / ratedScores.length).toFixed(1))
+          : undefined
+      const resolvedDayScore =
+        typeof payload.score === 'number' && !isNaN(payload.score) && payload.score > 0
+          ? Number(payload.score.toFixed(1))
+          : typeof payload.aiScore === 'number' && !isNaN(payload.aiScore) && payload.aiScore > 0
+          ? Number(payload.aiScore.toFixed(1))
+          : computedRatingsAvg
+
       let dayToSave: Day
       let isSameDateOverwrite = false
       if (editingDayId != null) {
@@ -1525,19 +1539,32 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           groupId: payload.groupId ?? existing.groupId,
           groupName: payload.groupName ?? existing.groupName,
           targetGroupIds: payload.targetGroupIds || existing.targetGroupIds,
-          score: payload.score ?? payload.aiScore ?? existing.score,
-          aiScore: payload.aiScore ?? payload.score ?? existing.aiScore,
+          score:
+            resolvedDayScore ??
+            (typeof existing.score === 'number' && existing.score > 0 ? existing.score : undefined),
+          aiScore:
+            resolvedDayScore ??
+            (typeof existing.aiScore === 'number' && existing.aiScore > 0 ? existing.aiScore : undefined),
           aiVerdict: payload.aiVerdict ?? existing.aiVerdict,
-          prides: payload.prides.map((text, idx) => ({
-            num: String(idx + 1).padStart(2, '0'),
-            text,
-            scale: payload.ratings?.[idx]?.scale ?? 8,
-            score: payload.ratings?.[idx]?.score ?? 8,
-            overcome: payload.ratings?.[idx]?.overcome ?? 1,
-            visibility: payload.prideVisibilities?.[idx] ?? payload.visibility ?? 'private',
-            groupId: payload.prideGroupIds?.[idx] ?? payload.groupId ?? null,
-            targetGroupIds: payload.targetGroupIds,
-          })),
+          prides: payload.prides.map((text, idx) => {
+            const rawRating = payload.ratings?.[idx]
+            const rawSc =
+              typeof rawRating?.score === 'number' && rawRating.score > 0
+                ? rawRating.score
+                : typeof rawRating?.scale === 'number' && rawRating.scale > 0
+                ? rawRating.scale
+                : 0
+            return {
+              num: String(idx + 1).padStart(2, '0'),
+              text,
+              scale: rawSc > 0 ? Math.max(1, Math.min(10, Math.round(rawSc))) : 0,
+              score: rawSc > 0 ? rawSc : undefined,
+              overcome: rawRating?.overcome ?? (rawSc > 0 ? 1 : 0),
+              visibility: payload.prideVisibilities?.[idx] ?? payload.visibility ?? 'private',
+              groupId: payload.prideGroupIds?.[idx] ?? payload.groupId ?? null,
+              targetGroupIds: payload.targetGroupIds,
+            }
+          }),
           gratitudes: payload.gratitudes.map((text, idx) => ({
             num: String(idx + 1).padStart(2, '0'),
             text,
@@ -1560,6 +1587,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
         isSameDateOverwrite = Boolean(sameDateDay)
         const maxId = state.days.reduce((max, d) => Math.max(max, d.id), 0)
         const newId = sameDateDay ? sameDateDay.id : maxId + 1
+        const ownerUid = state.auth.activeAccountId || (state.profile as any)?.id || ''
         dayToSave = {
           id: newId,
           title: payload.prides[0] || payload.gratitudes[0] || 'Запись дня',
@@ -1572,21 +1600,30 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           targetGroupIds: payload.targetGroupIds || [],
           photos: payload.photo ? [payload.photo] : [],
           media_url: payload.photo || null,
-          score: payload.score ?? payload.aiScore,
-          aiScore: payload.aiScore ?? payload.score,
+          score: resolvedDayScore,
+          aiScore: resolvedDayScore,
           aiVerdict: payload.aiVerdict,
-          user_id: state.auth.activeAccountId || (state.profile as any)?.id || '94e9eaf7-ec74-4366-9ce3-7de1e670f52b',
-          userId: state.auth.activeAccountId || (state.profile as any)?.id || '94e9eaf7-ec74-4366-9ce3-7de1e670f52b',
-          prides: payload.prides.map((text, idx) => ({
-            num: String(idx + 1).padStart(2, '0'),
-            text,
-            scale: payload.ratings?.[idx]?.scale ?? 8,
-            score: payload.ratings?.[idx]?.score ?? 8,
-            overcome: payload.ratings?.[idx]?.overcome ?? 1,
-            visibility: payload.prideVisibilities?.[idx] ?? payload.visibility ?? 'private',
-            groupId: payload.prideGroupIds?.[idx] ?? payload.groupId ?? null,
-            targetGroupIds: payload.targetGroupIds,
-          })),
+          user_id: ownerUid,
+          userId: ownerUid,
+          prides: payload.prides.map((text, idx) => {
+            const rawRating = payload.ratings?.[idx]
+            const rawSc =
+              typeof rawRating?.score === 'number' && rawRating.score > 0
+                ? rawRating.score
+                : typeof rawRating?.scale === 'number' && rawRating.scale > 0
+                ? rawRating.scale
+                : 0
+            return {
+              num: String(idx + 1).padStart(2, '0'),
+              text,
+              scale: rawSc > 0 ? Math.max(1, Math.min(10, Math.round(rawSc))) : 0,
+              score: rawSc > 0 ? rawSc : undefined,
+              overcome: rawRating?.overcome ?? (rawSc > 0 ? 1 : 0),
+              visibility: payload.prideVisibilities?.[idx] ?? payload.visibility ?? 'private',
+              groupId: payload.prideGroupIds?.[idx] ?? payload.groupId ?? null,
+              targetGroupIds: payload.targetGroupIds,
+            }
+          }),
           gratitudes: payload.gratitudes.map((text, idx) => ({
             num: String(idx + 1).padStart(2, '0'),
             text,

@@ -462,29 +462,27 @@ export function ProfileView({
   const isMutualFriend = !isOwnProfile && isFollowingUser && targetFollowsMe
 
   // Единый профиль для рендера
-  const isAuthorUser =
-    (isOwnProfile && ((storeState.profile.username || '').toLowerCase() === 'cernavation' || (storeState.profile.displayName || '').toLowerCase().includes('cerna'))) ||
-    (foreignProfile?.username || '').toLowerCase() === 'cernavation' ||
-    (foreignProfile?.username || '').toLowerCase() === 'alex_cerna' ||
-    (foreignProfile?.display_name || '').toLowerCase().includes('cerna') ||
-    (foreignProfile?.display_name || '').toLowerCase().includes('церна')
+  const isAuthorUser = isOwnProfile
+    ? (storeState.profile.username || '').toLowerCase() === 'cernavation'
+    : (foreignProfile?.username || '').toLowerCase() === 'cernavation'
 
   const displayProfile: OgonekProfile = useMemo(() => {
     const rawStreak = isOwnProfile
-      ? Math.max(
-          (storeState.profile as any)?.streak_count ?? 0,
-          (storeState.profile as any)?.streak ?? 0,
-          storeState.days.length
-        )
+      ? storeState.days.length === 0
+        ? 0
+        : Math.max(
+            (storeState.profile as any)?.streak_count ?? 0,
+            (storeState.profile as any)?.streak ?? 0,
+            storeState.days.length
+          )
       : (foreignProfile?.streak_count ?? foreignProfile?.streak ?? foreignDays.length)
-    const finalStreak = isOwnProfile && isAuthorUser ? Math.max(rawStreak, 720) : rawStreak
 
     if (isOwnProfile) {
       return {
         ...storeState.profile,
-        streak_count: finalStreak,
-        streak: finalStreak,
-        verified: isAuthorUser ? true : storeState.profile.verified,
+        streak_count: rawStreak,
+        streak: rawStreak,
+        verified: storeState.profile.verified === true,
         subscription_tier: isAuthorUser ? 'ultra' : storeState.profile.subscription_tier,
       }
     }
@@ -503,58 +501,21 @@ export function ProfileView({
       socialLinks: [],
       monthlyGoal: '',
       monthlyGoalUpdatedAtISO: '',
-      verified: Boolean(foreignProfile?.verified) || isAuthorUser,
+      verified: foreignProfile?.verified === true,
       difficultyLevel: foreignProfile?.level || foreignProfile?.settings?.level || foreignProfile?.difficulty_level || (isAuthorUser ? 5 : 1),
       level: foreignProfile?.level || foreignProfile?.settings?.level || foreignProfile?.difficulty_level || (isAuthorUser ? 5 : 1),
       isAnonymous: Boolean(foreignProfile?.is_anonymous),
       age: foreignProfile?.age ?? null,
-      streak_count: finalStreak,
-      streak: finalStreak,
+      streak_count: rawStreak,
+      streak: rawStreak,
       subscription_tier: isAuthorUser ? 'ultra' : ((foreignProfile as any)?.subscription_tier || 'free'),
     }
-  }, [isOwnProfile, storeState.profile, storeState.days.length, foreignProfile, isAuthorUser])
+  }, [isOwnProfile, storeState.profile, storeState.days.length, foreignProfile, foreignDays.length, isAuthorUser])
 
   const effectiveDays: Day[] = useMemo(() => {
     const rawDays = isOwnProfile ? (Array.isArray(storeState?.days) ? storeState.days : []) : foreignDays
-    if (!isOwnProfile) {
-      return [...rawDays].sort((a, b) => b.id - a.id)
-    }
-
-    const streakTotal = isAuthorUser
-      ? Math.max(displayProfile.streak_count || 0, displayProfile.streak || 0, rawDays.length, 720)
-      : Math.max(displayProfile.streak_count || 0, displayProfile.streak || 0, rawDays.length)
-
-    if (rawDays.length >= streakTotal || streakTotal === 0) {
-      return rawDays
-    }
-
-    // Дополняем дни до полного стрика без обрезки (740 дней)
-    const existingIds = new Set(rawDays.map((d) => d.id))
-    const filled = [...rawDays]
-    const now = new Date()
-
-    for (let dayNum = streakTotal; dayNum >= 1; dayNum--) {
-      if (!existingIds.has(dayNum)) {
-        const d = new Date(now)
-        d.setDate(d.getDate() - (streakTotal - dayNum))
-        filled.push({
-          id: dayNum,
-          dateISO: d.toISOString(),
-          title: `День #${dayNum}`,
-          tags: ['#Winlog', '#Летопись'],
-          visibility: 'public',
-          prides: [
-            { num: '01', text: 'Зафиксировал победу дня в летописи', scale: 8, overcome: 1, visibility: 'public' },
-          ],
-          gratitudes: [
-            { text: 'Благодарность за путь и несгораемый огонь', rating: 9 },
-          ],
-        })
-      }
-    }
-
-    return filled.sort((a, b) => b.id - a.id)
-  }, [isOwnProfile, storeState?.days, foreignDays, displayProfile.streak_count, displayProfile.streak, isAuthorUser])
+    return [...rawDays].sort((a, b) => b.id - a.id)
+  }, [isOwnProfile, storeState?.days, foreignDays])
 
   const bannerPreset = getBannerPreset(displayProfile.bannerPreset)
   const avatarSrc = usePhotoUrl(displayProfile.avatarImage || (isAuthorUser ? '/author-avatar.png' : null))
@@ -628,24 +589,20 @@ export function ProfileView({
     [days, followingCount, displayProfile]
   )
 
-  // Число дней дневника (для чужого профиля строго реальное количество доступных дней)
+  // Число дней дневника (честно по реальным дням; 0 при пустой летописи)
   const profileDaysCount = useMemo(() => {
     if (!isOwnProfile) {
       return foreignDaysCount ?? days.length
     }
+    if (days.length === 0) return 0
     const fromProfile = displayProfile.streak_count || displayProfile.streak || 0
     return Math.max(fromProfile, days.length, stats.totalDays || 0)
   }, [isOwnProfile, foreignDaysCount, displayProfile.streak_count, displayProfile.streak, days.length, stats.totalDays])
 
   // Число записей
   const profileEntriesCount = useMemo(() => {
-    const calculated = stats.totalPrides + stats.totalGratitudes
-    if (!isOwnProfile) {
-      return calculated
-    }
-    const expected = profileDaysCount * 10
-    return Math.max(calculated, expected)
-  }, [isOwnProfile, stats.totalPrides, stats.totalGratitudes, profileDaysCount])
+    return stats.totalPrides + stats.totalGratitudes
+  }, [stats.totalPrides, stats.totalGratitudes])
 
   const recentDays = useMemo(() => {
     return [...days].sort((a, b) => b.id - a.id)

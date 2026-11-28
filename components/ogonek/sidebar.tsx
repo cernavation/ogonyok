@@ -18,7 +18,6 @@ import {
   Zap,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { CURRENT_DAY } from '@/lib/ogonek/data'
 import { getInitials } from '@/lib/ogonek/initials'
 import { totalUnread } from '@/lib/ogonek/messenger'
 import { playClick } from '@/lib/ogonek/sound'
@@ -301,7 +300,7 @@ export function Sidebar({
   onCompose,
   onOpenProfile,
   onNotify,
-  streak = CURRENT_DAY,
+  streak = 0,
   className,
   isCollapsed: propIsCollapsed,
 }: Props) {
@@ -333,13 +332,7 @@ export function Sidebar({
   const displayName = currentUser?.displayName || state.profile.displayName || 'Пользователь'
   const username = currentUser?.username || state.profile.username || 'user'
   const initials = getInitials(displayName, username)
-  const isAuthor =
-    !username ||
-    username.toLowerCase() === 'cernavation' ||
-    username.toLowerCase() === 'alex_cerna' ||
-    displayName.toLowerCase().includes('cerna') ||
-    displayName.toLowerCase().includes('церна') ||
-    displayName.toLowerCase().includes('черняк')
+  const isAuthor = username.toLowerCase() === 'cernavation'
   const avatarImage =
     currentUser?.avatarImage ||
     state.profile.avatarImage ||

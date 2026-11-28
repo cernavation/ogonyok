@@ -2,7 +2,6 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { BarChart3, CheckCircle2, Circle, Flame, Search, Sparkles, Target } from 'lucide-react'
-import { CURRENT_DAY } from '@/lib/ogonek/data'
 import { addDaysToLocalDay, computeWeeklyMilestoneProgress, TZ, toLocalDay, type StreakStatus } from '@/lib/ogonek/streak'
 import type { Day, ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
@@ -38,7 +37,7 @@ function dayScoreOf(day: Day): number | null {
 
 export function RightRail({
   onNavigate,
-  streak = CURRENT_DAY,
+  streak = 0,
   streakStatus = 'safe',
   hoursLeft,
   onNotify,

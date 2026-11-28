@@ -506,7 +506,7 @@ async function hydrateStateFromSupabaseSession(
         subscription_tier: dbSubscriptionTier,
         subscription_expires_at: dbSubscriptionExpiresAt,
         subscription_valid_until: dbSubscriptionExpiresAt,
-        verified: dbProfile?.verified ?? (isCerna ? true : existing.snapshot.verified),
+        verified: dbProfile?.verified === true,
       },
     }
   } else {
@@ -515,7 +515,7 @@ async function hydrateStateFromSupabaseSession(
       displayName,
       username,
       email: session.user.email,
-      verified: isCerna ? true : (dbProfile?.verified ?? true),
+      verified: dbProfile?.verified === true,
       now: new Date(nowISO),
     })
     account.id = userId
@@ -539,7 +539,7 @@ async function hydrateStateFromSupabaseSession(
       coverUrl: bannerImage,
       level: userLevel,
       difficultyLevel: userLevel,
-      verified: isCerna ? true : (dbProfile?.verified ?? cachedState.profile.verified),
+      verified: dbProfile?.verified === true,
       subscription_tier: dbSubscriptionTier,
       subscription_expires_at: dbSubscriptionExpiresAt,
       subscription_valid_until: dbSubscriptionExpiresAt,
@@ -579,6 +579,7 @@ async function hydrateStateFromSupabaseSession(
     lastViewedFollowingFeedAt:
       dbProfile?.last_viewed_following_feed_at || cachedState.lastViewedFollowingFeedAt || null,
   }
+  cachedState = purgeFakeSeedDaysFromState(cachedState)
   saveStore(cachedState, undefined, true)
   emitChange()
   if (typeof window !== 'undefined') {
@@ -765,6 +766,55 @@ function ensureSanitizedMessengerState(state: OgonekStoreState): OgonekStoreStat
   }
 }
 
+const FAKE_SEED_PRIDE_TEXT = 'Зафиксировал победу дня в летописи'
+
+function isFakeTemplateDay(day: Day | null | undefined): boolean {
+  if (!day || !Array.isArray(day.prides)) return false
+  return day.prides.some(
+    (p) => typeof p?.text === 'string' && p.text.includes(FAKE_SEED_PRIDE_TEXT)
+  )
+}
+
+/**
+ * Автоматически вычищает шаблонные демо-дни и устаревший локальный кеш для всех
+ * пользователей кроме @cernavation при старте и загрузке стора.
+ */
+function purgeFakeSeedDaysFromState(state: OgonekStoreState): OgonekStoreState {
+  const cleanUsername = (state.profile?.username || '').toLowerCase()
+  if (cleanUsername === 'cernavation') return state
+
+  const prevDays = Array.isArray(state.days) ? state.days : []
+  const filteredDays = prevDays.filter((d) => !isFakeTemplateDay(d))
+  const strippedDays = filteredDays.length !== prevDays.length
+
+  const hasFakeDemoAch =
+    Array.isArray(state.verifiedAchievements) &&
+    state.verifiedAchievements.some(
+      (a) =>
+        (typeof a?.title === 'string' && a.title.includes('719 дней')) ||
+        (typeof a?.topic === 'string' && a.topic.includes('719 дней'))
+    )
+
+  const nextStreak = filteredDays.length === 0 ? 0 : calculateStreak(filteredDays)
+  const curStreak = Number((state.profile as any)?.streak_count ?? state.profile?.streak ?? 0)
+  const needsStreakReset = strippedDays || (filteredDays.length === 0 && curStreak !== 0)
+
+  if (!strippedDays && !hasFakeDemoAch && !needsStreakReset) {
+    return state
+  }
+
+  return {
+    ...state,
+    days: filteredDays,
+    verifiedAchievements: hasFakeDemoAch ? [] : state.verifiedAchievements,
+    profile: {
+      ...state.profile,
+      streak: nextStreak,
+      streak_count: nextStreak,
+    },
+  }
+}
+
 export function getSnapshot(): OgonekStoreState {
   if (typeof window === 'undefined') {
     return DEFAULT_STORE_STATE
@@ -774,6 +824,11 @@ export function getSnapshot(): OgonekStoreState {
     cachedState = migrateSplitDays(cachedState)
     cachedState = ensureSanitizedMessengerState(cachedState)
     cachedState = stripLegacyDemoComments(cachedState)
+    const beforePurge = cachedState
+    cachedState = purgeFakeSeedDaysFromState(cachedState)
+    if (cachedState !== beforePurge) {
+      saveStoreImmediate(cachedState)
+    }
     isInitialized = true
     initSupabaseSessionSync()
   }
@@ -935,8 +990,8 @@ export function mapCloudDayToDay(row: any): Day {
     visibility: (row.visibility || 'public') as VisibilityLevel,
     groupId: row.group_id || null,
     targetGroupIds: Array.isArray(row.target_group_ids) ? row.target_group_ids : [],
-    aiScore: typeof row.ai_score === 'number' ? row.ai_score : undefined,
-    score: typeof row.ai_score === 'number' ? row.ai_score : undefined,
+    aiScore: typeof row.ai_score === 'number' && !isNaN(row.ai_score) && row.ai_score > 0 ? row.ai_score : undefined,
+    score: typeof row.ai_score === 'number' && !isNaN(row.ai_score) && row.ai_score > 0 ? row.ai_score : undefined,
     aiVerdict: row.ai_verdict || undefined,
     user_id: row.user_id,
     userId: row.user_id,
@@ -985,6 +1040,20 @@ export async function syncDayToSupabase(day: Day, overrideUid?: string): Promise
     const dayGroupUuid = dayVis === 'group' ? resolveGroupUuid(day.groupId) : null
     const dayTargetGroups = dayGroupUuid ? [dayGroupUuid] : []
 
+    const syncDayScore = (() => {
+      if (typeof day.aiScore === 'number' && !isNaN(day.aiScore) && day.aiScore > 0) {
+        return Number(day.aiScore.toFixed(1))
+      }
+      if (typeof day.score === 'number' && !isNaN(day.score) && day.score > 0) {
+        return Number(day.score.toFixed(1))
+      }
+      const prideScores = (day.prides || [])
+        .map((p) => (typeof p?.score === 'number' && p.score > 0 ? p.score : p?.scale))
+        .filter((s): s is number => typeof s === 'number' && !isNaN(s) && s > 0)
+      if (prideScores.length === 0) return null
+      return Number((prideScores.reduce((a, b) => a + b, 0) / prideScores.length).toFixed(1))
+    })()
+
     const dayRow = {
       user_id: uid,
       client_id: clientId,
@@ -1006,11 +1075,7 @@ export async function syncDayToSupabase(day: Day, overrideUid?: string): Promise
       visibility: dayVis,
       group_id: dayGroupUuid,
       target_group_ids: dayTargetGroups,
-      ...(typeof day.aiScore === 'number'
-        ? { ai_score: day.aiScore }
-        : typeof day.score === 'number'
-        ? { ai_score: day.score }
-        : {}),
+      ...(syncDayScore !== null ? { ai_score: syncDayScore } : {}),
       ...(day.aiVerdict ? { ai_verdict: day.aiVerdict } : {}),
       client_updated_at: nowISO,
     }
@@ -1025,7 +1090,7 @@ export async function syncDayToSupabase(day: Day, overrideUid?: string): Promise
         position: idx,
         num: String(p.num || idx + 1).padStart(2, '0'),
         text: p.text || '',
-        scale: typeof p.scale === 'number' && !isNaN(p.scale) ? p.scale : 7,
+        scale: typeof p.scale === 'number' && !isNaN(p.scale) && p.scale >= 0 ? p.scale : 0,
         overcome: typeof p.overcome === 'number' && !isNaN(p.overcome) ? p.overcome : 0,
         visibility: pVis,
         group_id: pGroupUuid,
@@ -1223,7 +1288,10 @@ export async function syncAllDaysToSupabase(days: Day[], overrideUid?: string) {
     }
 
     const maxDay = days.reduce((max, d) => Math.max(max, d.id), 0)
-    const finalStreak = Math.max(maxDay, days.length, 720)
+    const isFounder = (getSnapshot().profile?.username || '').toLowerCase() === 'cernavation'
+    const finalStreak = isFounder
+      ? Math.max(maxDay, days.length, 720)
+      : calculateStreak(days)
     await supabase
       .from('profiles')
       .update({
@@ -1499,13 +1567,19 @@ export function useOgonekStore() {
 
         const newPrideEntries: PrideEntry[] = payload.prides.map((text, idx) => {
           const r = payload.ratings?.[idx]
-          const sc = typeof r?.score === 'number' ? r.score : (r?.scale ?? 8)
+          const rawScore =
+            typeof r?.score === 'number' && !isNaN(r.score)
+              ? r.score
+              : typeof r?.scale === 'number' && !isNaN(r.scale)
+              ? r.scale
+              : 0
+          const hasRating = rawScore > 0
           return {
             num: String(idx + 1).padStart(2, '0'),
             text,
-            scale: Math.max(1, Math.min(10, Math.round(sc))),
-            score: sc,
-            overcome: r?.overcome ?? 1,
+            scale: hasRating ? Math.max(1, Math.min(10, Math.round(rawScore))) : 0,
+            score: hasRating ? rawScore : undefined,
+            overcome: r?.overcome ?? (hasRating ? 1 : 0),
             visibility: normalizeVisibility(
               payload.prideVisibilities?.[idx] ?? payload.visibility ?? DEFAULT_VISIBILITY
             ),
@@ -1526,11 +1600,16 @@ export function useOgonekStore() {
           targetGroupIds: payload.targetGroupIds,
         }))
 
-        // Расчёт или передача точного балла дня (например 8.8)
-        let exactDayScore = payload.score ?? payload.aiScore
-        if (typeof exactDayScore !== 'number' || isNaN(exactDayScore)) {
+        // Расчёт или передача точного балла дня (например 8.4 или 8.8)
+        let exactDayScore =
+          typeof payload.score === 'number' && !isNaN(payload.score) && payload.score > 0
+            ? payload.score
+            : typeof payload.aiScore === 'number' && !isNaN(payload.aiScore) && payload.aiScore > 0
+            ? payload.aiScore
+            : undefined
+        if (exactDayScore === undefined) {
           const validScores = newPrideEntries
-            .map((p) => p.score ?? p.scale)
+            .map((p) => (typeof p.score === 'number' && p.score > 0 ? p.score : p.scale))
             .filter((s): s is number => typeof s === 'number' && !isNaN(s) && s > 0)
           if (validScores.length > 0) {
             exactDayScore = Number((validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(1))
@@ -1687,32 +1766,39 @@ export function useOgonekStore() {
         const updatedPrides: PrideEntry[] = payload.prides.map((text, idx) => {
           const existingPride = targetDay.prides[idx]
           const customRating = payload.ratings?.[idx]
-          const heuristic = evaluatePrideItemHeuristic(text)
+
+          const hasCustomRating =
+            customRating !== undefined &&
+            ((typeof customRating.score === 'number' && !isNaN(customRating.score)) ||
+              (typeof customRating.scale === 'number' && !isNaN(customRating.scale)))
+          const rawCustomScore = hasCustomRating
+            ? (typeof customRating?.score === 'number' ? customRating.score : (customRating?.scale ?? 0))
+            : undefined
 
           const sc =
-            typeof customRating?.score === 'number'
-              ? customRating.score
-              : (typeof customRating?.scale === 'number'
-                  ? customRating.scale
-                  : (existingPride && typeof existingPride.score === 'number'
-                      ? existingPride.score
-                      : (existingPride && typeof existingPride.scale === 'number' && existingPride.scale > 0
-                          ? existingPride.scale
-                          : heuristic.scale)))
+            rawCustomScore !== undefined
+              ? rawCustomScore
+              : existingPride && typeof existingPride.score === 'number' && existingPride.score > 0
+              ? existingPride.score
+              : existingPride && typeof existingPride.scale === 'number' && existingPride.scale > 0
+              ? existingPride.scale
+              : 0
 
-          const scale = Math.max(1, Math.min(10, Math.round(sc)))
+          const scale = sc > 0 ? Math.max(1, Math.min(10, Math.round(sc))) : 0
 
           const overcome =
             customRating?.overcome ??
             (existingPride && typeof existingPride.overcome === 'number'
               ? existingPride.overcome
-              : heuristic.overcome)
+              : sc > 0
+              ? 1
+              : 0)
 
           return {
             num: String(idx + 1).padStart(2, '0'),
             text,
             scale,
-            score: sc,
+            score: sc > 0 ? sc : undefined,
             overcome,
             visibility: normalizeVisibility(
               payload.prideVisibilities?.[idx] ??
@@ -1744,13 +1830,22 @@ export function useOgonekStore() {
           }
         })
 
-        let exactDayScore = payload.score ?? payload.aiScore ?? targetDay.score ?? targetDay.aiScore
-        if (typeof exactDayScore !== 'number' || isNaN(exactDayScore)) {
+        let exactDayScore =
+          typeof payload.score === 'number' && !isNaN(payload.score) && payload.score > 0
+            ? payload.score
+            : typeof payload.aiScore === 'number' && !isNaN(payload.aiScore) && payload.aiScore > 0
+            ? payload.aiScore
+            : undefined
+        if (exactDayScore === undefined) {
           const validScores = updatedPrides
-            .map((p) => p.score ?? p.scale)
+            .map((p) => (typeof p.score === 'number' && p.score > 0 ? p.score : p.scale))
             .filter((s): s is number => typeof s === 'number' && !isNaN(s) && s > 0)
           if (validScores.length > 0) {
             exactDayScore = Number((validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(1))
+          } else if (typeof targetDay.score === 'number' && targetDay.score > 0) {
+            exactDayScore = targetDay.score
+          } else if (typeof targetDay.aiScore === 'number' && targetDay.aiScore > 0) {
+            exactDayScore = targetDay.aiScore
           }
         }
 
@@ -4377,8 +4472,17 @@ export function useOgonekStore() {
         ...prev,
         days: prev.days.map((d) => {
           if (d.id !== dayId) return d
-          const prides = d.prides.map((p, i) => (i === index ? { ...p, scale: clamped } : p))
-          return { ...d, prides }
+          const prides = d.prides.map((p, i) =>
+            i === index ? { ...p, scale: clamped, score: clamped } : p
+          )
+          const valid = prides
+            .map((p) => (typeof p.score === 'number' && p.score > 0 ? p.score : p.scale))
+            .filter((v): v is number => typeof v === 'number' && !isNaN(v) && v > 0)
+          const avg =
+            valid.length > 0
+              ? Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(1))
+              : undefined
+          return { ...d, prides, score: avg, aiScore: avg }
         }),
       }))
     },
@@ -4410,8 +4514,17 @@ export function useOgonekStore() {
         ...prev,
         days: prev.days.map((d) => {
           if (d.id !== dayId) return d
-          const prides = d.prides.map((p, i) => (i === index ? { ...p, scale: 0 } : p))
-          return { ...d, prides }
+          const prides = d.prides.map((p, i) =>
+            i === index ? { ...p, scale: 0, score: undefined } : p
+          )
+          const valid = prides
+            .map((p) => (typeof p.score === 'number' && p.score > 0 ? p.score : p.scale))
+            .filter((v): v is number => typeof v === 'number' && !isNaN(v) && v > 0)
+          const avg =
+            valid.length > 0
+              ? Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(1))
+              : undefined
+          return { ...d, prides, score: avg, aiScore: avg }
         }),
       }))
     },
@@ -7993,7 +8106,7 @@ export function useOgonekStore() {
               subscription_tier: effectiveTier,
               subscription_expires_at: effectiveExpiresAt,
               subscription_valid_until: effectiveExpiresAt,
-              verified: isOwner ? true : (dbVerified !== null ? dbVerified : existing.snapshot.verified),
+              verified: dbVerified === true,
             },
           }
         } else {
@@ -8002,7 +8115,7 @@ export function useOgonekStore() {
             displayName,
             username: cleanNick,
             email,
-            verified: isOwner ? true : (dbVerified ?? false),
+            verified: dbVerified === true,
             now: new Date(nowISO),
           })
           account.id = accountId
@@ -8028,7 +8141,7 @@ export function useOgonekStore() {
             avatarColor: avatarColor || baseProfile.avatarColor || '#FF5C00',
             bannerImage: account.snapshot.bannerImage,
             coverUrl: account.snapshot.bannerImage,
-            verified: isOwner ? true : (dbVerified !== null ? dbVerified : (existing ? baseProfile.verified : false)),
+            verified: dbVerified === true,
             level: effectiveLevel,
             difficultyLevel: effectiveLevel,
             subscription_tier: effectiveTier,
@@ -8049,7 +8162,7 @@ export function useOgonekStore() {
             : isOwner
               ? baseState.days
               : baseState.days.length > 0 && prev.auth.accounts.some((a) => a.id === accountId)
-                ? baseState.days
+                ? baseState.days.filter((d) => !isFakeTemplateDay(d))
                 : [],
           followingIds: remoteGraph.followingIds,
           exploreFollowingIds: remoteGraph.followingIds,
@@ -8102,13 +8215,14 @@ export function useOgonekStore() {
         } catch {}
       }
 
-      // Автозагрузка дней из облака Supabase для активного аккаунта, если локальный стейт пуст
+      // Автозагрузка и сверка дней из облака Supabase для активного аккаунта
       if (params.userId) {
         const uid = params.userId || accountId
         const supabase = getSupabase()
         if (supabase && uid) {
+          const isOwner = cleanNick === 'cernavation'
           const currentDays = getSnapshot().days
-          if (!currentDays || currentDays.length === 0) {
+          if (!isOwner || !currentDays || currentDays.length === 0) {
             try {
               const { data: cloudDays, error: daysErr } = await supabase
                 .from('days')
@@ -8116,13 +8230,27 @@ export function useOgonekStore() {
                 .eq('user_id', uid)
                 .order('date_iso', { ascending: false })
 
-              if (!daysErr && Array.isArray(cloudDays) && cloudDays.length > 0) {
-                const mappedDays = cloudDays.map(mapCloudDayToDay)
+              if (!daysErr && Array.isArray(cloudDays)) {
+                const mappedDays = cloudDays
+                  .map(mapCloudDayToDay)
+                  .filter((d) => isOwner || !isFakeTemplateDay(d))
                 updateStore((prev) => {
                   if (prev.auth.activeAccountId && prev.auth.activeAccountId !== accountId) {
                     return prev
                   }
-                  if (!prev.days || prev.days.length === 0) {
+                  if (!isOwner) {
+                    const nextStreak = mappedDays.length === 0 ? 0 : calculateStreak(mappedDays)
+                    return {
+                      ...prev,
+                      days: mappedDays,
+                      profile: {
+                        ...prev.profile,
+                        streak: nextStreak,
+                        streak_count: nextStreak,
+                      },
+                    }
+                  }
+                  if ((!prev.days || prev.days.length === 0) && mappedDays.length > 0) {
                     return { ...prev, days: mappedDays }
                   }
                   return prev
@@ -8204,13 +8332,21 @@ export function useOgonekStore() {
 
           let finalCount = mapped.length
           updateStore((prev) => {
-            const safeDays = mergePreservingPendingVisibility(
+            const isFounder = (prev.profile?.username || '').toLowerCase() === 'cernavation'
+            const cleanMapped = isFounder ? mapped : mapped.filter((d) => !isFakeTemplateDay(d))
+            const cloudIds = new Set(cleanMapped.map((d) => String(d.cloudId ?? d.id)))
+            const merged = mergePreservingPendingVisibility(
               prev.days,
-              mapped,
+              cleanMapped,
               mutSeqAtLoadStart
             )
+            // Для всех кроме @cernavation вычищаем шаблонные дни и любые локальные дни,
+            // которых нет в реальном ответе Supabase для этого user_id
+            const safeDays = isFounder
+              ? merged
+              : merged.filter((d) => !isFakeTemplateDay(d) && cloudIds.has(String(d.cloudId ?? d.id)))
             finalCount = safeDays.length
-            const nextStreak = calculateStreak(safeDays)
+            const nextStreak = safeDays.length === 0 ? 0 : calculateStreak(safeDays)
             return {
               ...prev,
               days: safeDays,
@@ -8258,9 +8394,12 @@ export function useOgonekStore() {
         const resolvedBanner = dbProfile.banner_image || dbProfile.cover_url || null
 
         updateStore((prev) => {
+          const cleanDays = isOwner ? prev.days : prev.days.filter((d) => !isFakeTemplateDay(d))
           const effectiveStreak = isOwner
-            ? Math.max(dbProfile.streak_count || 0, prev.days.length, 720)
-            : Math.max(dbProfile.streak_count || 0, prev.days.length)
+            ? Math.max(dbProfile.streak_count || 0, cleanDays.length, 720)
+            : cleanDays.length === 0
+            ? 0
+            : Math.max(dbProfile.streak_count || 0, cleanDays.length)
 
           const updatedProfile = sanitizeProfile({
             ...prev.profile,
@@ -8275,7 +8414,7 @@ export function useOgonekStore() {
             bio: dbProfile.bio ?? prev.profile.bio,
             city: dbProfile.city ?? prev.profile.city,
             website: dbProfile.website ?? prev.profile.website,
-            verified: typeof dbProfile.verified === 'boolean' ? dbProfile.verified : (isOwner ? true : prev.profile.verified),
+            verified: dbProfile.verified === true,
             level: effectiveLevel,
             difficultyLevel: effectiveLevel,
             streak_count: effectiveStreak,

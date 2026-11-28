@@ -12,7 +12,7 @@ import {
   isThemeId,
   readPersistedAppearance,
 } from './appearance.ts'
-import { EVIDENCE_ITEMS, INITIAL_DAYS } from './data.ts'
+import { EVIDENCE_ITEMS } from './data.ts'
 import {
   DEFAULT_FOLLOWING_IDS,
   DEFAULT_FRIEND_IDS,
@@ -501,7 +501,7 @@ export function sanitizeProfile(value: unknown): OgonekProfile {
       typeof p.monthlyGoal === 'string' ? p.monthlyGoal.slice(0, 200) : '',
     monthlyGoalUpdatedAtISO:
       typeof p.monthlyGoalUpdatedAtISO === 'string' ? p.monthlyGoalUpdatedAtISO.slice(0, 40) : '',
-    verified: typeof p.verified === 'boolean' ? p.verified : (cleanUsername.toLowerCase() === 'cernavation' ? true : false),
+    verified: p.verified === true,
     level: typeof p.level === 'number' && p.level >= 1 && p.level <= 5 ? p.level : 1,
     levelChangedAtISO: typeof p.levelChangedAtISO === 'string' ? p.levelChangedAtISO : null,
     showDifficultyLevel: typeof p.showDifficultyLevel === 'boolean' ? p.showDifficultyLevel : false,
@@ -789,7 +789,7 @@ function buildDemoAchievements(now: Date = new Date()): VerifiedAchievement[] {
   ]
 }
 
-export const DEFAULT_VERIFIED_ACHIEVEMENTS: VerifiedAchievement[] = buildDemoAchievements()
+export const DEFAULT_VERIFIED_ACHIEVEMENTS: VerifiedAchievement[] = []
 
 /** Друзья, чьи сторис уже «просмотрены» в демо — кружочки гаснут в серый */
 export const DEFAULT_VIEWED_STORY_IDS: string[] = ['fr-timofeev', 'fr-lanskaya']
@@ -808,7 +808,7 @@ const isDemoEnv = typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_DEM
 export const DEFAULT_STORE_STATE: OgonekStoreState = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
   days: [],
-  verifiedAchievements: DEFAULT_VERIFIED_ACHIEVEMENTS,
+  verifiedAchievements: isDemoEnv ? buildDemoAchievements() : [],
   morningIntentions: {},
   morningFocusHistory: {},
   composerDraft: null,

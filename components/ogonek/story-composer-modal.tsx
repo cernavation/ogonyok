@@ -22,6 +22,7 @@ type Props = {
   myAvatarSrc: string | null
   displayName: string
   username: string
+  verified?: boolean
   onPublish: (story: MyStory) => void
   onDelete: (id: string) => void
   onClose: () => void
@@ -41,6 +42,7 @@ export function StoryComposerModal({
   myAvatarSrc,
   displayName,
   username,
+  verified = false,
   onPublish,
   onDelete,
   onClose,
@@ -127,7 +129,7 @@ export function StoryComposerModal({
               <span className="story-composer__head-text">
                 <span className="story-composer__head-name flex items-center gap-1">
                   <span>{displayName}</span>
-                  <VerifiedBadge size="xs" />
+                  {verified === true && <VerifiedBadge size="xs" />}
                 </span>
                 <span className="story-composer__head-meta">@{username} · твоя история</span>
               </span>

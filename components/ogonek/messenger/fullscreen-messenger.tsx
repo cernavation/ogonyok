@@ -11,7 +11,6 @@ import {
   subscribeToUserGroups,
 } from '@/lib/supabase/api'
 import { Sidebar } from '../sidebar'
-import { CURRENT_DAY } from '@/lib/ogonek/data'
 import type { ViewId } from '@/lib/ogonek/types'
 import { MessengerDialogList } from './messenger-dialog-list'
 import { MessengerChatPane } from './messenger-chat-pane'
@@ -359,7 +358,7 @@ export function FullscreenMessenger({
             }}
             onOpenAuth={onOpenAuth || (() => {})}
             onNotify={notify}
-            streak={CURRENT_DAY}
+            streak={state?.profile?.streak_count ?? state?.profile?.streak ?? state?.days?.length ?? 0}
             isCollapsed={true}
           />
         )}

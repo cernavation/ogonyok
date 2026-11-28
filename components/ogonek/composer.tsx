@@ -288,12 +288,20 @@ export function Composer({
     if (editingDay && Array.isArray(editingDay.prides)) {
       const evMap: Record<number, PrideEvaluation> = {}
       editingDay.prides.forEach((p, idx) => {
-        evMap[idx] = {
-          scale: typeof p.scale === 'number' ? p.scale : 7,
-          score: typeof (p as any).score === 'number' ? (p as any).score : (typeof p.scale === 'number' ? p.scale : 7),
-          overcome: typeof p.overcome === 'number' ? p.overcome : 0,
-          tags: [],
-          verdict: 'Оригинальная оценка дня',
+        const sc =
+          typeof (p as any).score === 'number' && (p as any).score > 0
+            ? (p as any).score
+            : typeof p.scale === 'number' && p.scale > 0
+            ? p.scale
+            : 0
+        if (sc > 0) {
+          evMap[idx] = {
+            scale: Math.max(1, Math.min(10, Math.round(sc))),
+            score: sc,
+            overcome: typeof p.overcome === 'number' ? p.overcome : 0,
+            tags: [],
+            verdict: 'Оригинальная оценка дня',
+          }
         }
       })
       return evMap
@@ -706,9 +714,11 @@ export function Composer({
 
   const userTier = normalizeTier(
     storeState.profile?.subscription_tier,
-    storeState.profile?.subscription_expires_at
+    storeState.profile?.subscription_expires_at || (storeState.profile as any)?.subscription_valid_until,
+    storeState.profile?.username
   )
   const tierLimits = getTierLimits(userTier)
+  const hasAiEvaluation = tierLimits.aiEvaluationsPerDay > 0
   const maxChars = tierLimits.maxCharsPerEntry
 
   const didRunInitialActionRef = useRef(false)
@@ -861,8 +871,8 @@ export function Composer({
     prides.forEach((p, origIdx) => {
       if (p.trim().length === 0) return
       const ev = evalMap[origIdx]
-      if (ev) {
-        const sc = typeof ev.score === 'number' ? ev.score : ev.scale
+      if (ev && ((typeof ev.score === 'number' && ev.score > 0) || ev.scale > 0)) {
+        const sc = typeof ev.score === 'number' && ev.score > 0 ? ev.score : ev.scale
         ratings[filledIdx] = {
           scale: Math.max(1, Math.min(10, Math.round(sc))),
           score: sc,
@@ -963,8 +973,8 @@ export function Composer({
     const publishEnabled = editingDay ? totalFilled > 0 && !hasOverlongItem : canPublish
     if (!publishEnabled || isPublishing || isEvaluating) return
 
-    // Интерактивная AI-церемония торжественной оценки дня
-    if (filledPrides.length > 0) {
+    // Интерактивная AI-церемония оценки запускается только на тарифах с ИИ-оценкой (Pro / Ultra)
+    if (hasAiEvaluation && filledPrides.length > 0) {
       setShowCeremonyModal(true)
       return
     }
@@ -1060,6 +1070,26 @@ export function Composer({
   const isOverLimit = currentLength > maxChars
   const showCharCounter = charRatio > 0.7 || isOverLimit
   const isCharLimitDanger = isOverLimit || charRatio >= 0.95
+  const manualSlotRating =
+    evaluations[activeSlot] && evaluations[activeSlot].scale > 0
+      ? Math.max(1, Math.min(10, Math.round(evaluations[activeSlot].scale)))
+      : null
+
+  const handleSelectManualRating = (scoreVal: number) => {
+    playClick(soundEnabled)
+    setRatingsAreDefault(false)
+    setEvaluations((prev) => ({
+      ...prev,
+      [activeSlot]: {
+        scale: scoreVal,
+        score: scoreVal,
+        overcome: prev[activeSlot]?.overcome ?? (scoreVal >= 9 ? 2 : scoreVal >= 7 ? 1 : 0),
+        tags: prev[activeSlot]?.tags ?? [],
+        verdict: prev[activeSlot]?.verdict ?? 'Самооценка',
+      },
+    }))
+  }
+
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const cursorRef = useRef<number | null>(null)
   const pendingCursorPosRef = useRef<'start' | 'end' | null>(null)
@@ -1936,6 +1966,52 @@ export function Composer({
           >
             {formatCharCount(currentLength, maxChars)}
           </span>
+        </div>
+      )}
+
+      {/* Компактная ручная шкала оценки 1–10 для Базового тарифа (без ИИ-оценки) */}
+      {tab === 'pride' && !hasAiEvaluation && (
+        <div
+          id="composer-manual-rating"
+          className="mb-3 rounded-xl border border-white/[0.08] bg-white/[0.02] px-2.5 py-2"
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="text-[12px] font-medium text-white/65">
+              Оцени гордость:
+            </span>
+            <span
+              className={`text-[12px] font-bold font-mono tabular-nums ${
+                manualSlotRating !== null ? 'text-[#d76737]' : 'text-white/40'
+              }`}
+            >
+              {manualSlotRating !== null ? `${manualSlotRating} / 10` : '— / 10'}
+            </span>
+          </div>
+          <div
+            className="grid grid-cols-10 gap-1 w-full"
+            role="radiogroup"
+            aria-label={`Самооценка гордости ${activeSlot + 1} от 1 до 10`}
+          >
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((val) => {
+              const isSelected = manualSlotRating === val
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  onClick={() => handleSelectManualRating(val)}
+                  className={`h-7 sm:h-8 min-w-0 rounded-lg text-[12px] font-mono transition-all flex items-center justify-center cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#d76737] text-black font-bold border border-[#d76737]'
+                      : 'bg-white/[0.04] hover:bg-white/[0.09] text-white/75 border border-white/[0.08]'
+                  }`}
+                >
+                  {val}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 

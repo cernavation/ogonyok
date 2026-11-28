@@ -917,15 +917,6 @@ export function HomeView({
                   <span>Записать первый день</span>
                 </button>
               )}
-              {onNavigate && (
-                <button
-                  type="button"
-                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap h-11 px-6 rounded-full border border-[var(--line)] bg-transparent text-[var(--text)] text-[14px] font-semibold hover:bg-white/[0.06] active:scale-[0.98] transition-all shrink-0 cursor-pointer"
-                  onClick={() => onNavigate('settings')}
-                >
-                  <span>Импортировать архив</span>
-                </button>
-              )}
             </div>
           </div>
         ) : filteredDays.length > 0 ? (

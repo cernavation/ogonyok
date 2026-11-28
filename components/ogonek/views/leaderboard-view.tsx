@@ -54,17 +54,21 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
   )
   const isOwner = (state.profile.username || '').toLowerCase() === 'cernavation'
 
-  // Честный расчет стрика текущего пользователя (с гарантией не менее 720 для автора летописи)
-  const myStreak = Math.max(
-    Number(state.profile.streak_count) || 0,
-    Number(state.profile.streak) || 0,
-    state.days.reduce((max, d) => {
-      const parsedNum = typeof d.id === 'number' ? d.id : parseInt(String(d.id).replace(/\D/g, ''), 10)
-      return Number.isFinite(parsedNum) ? Math.max(max, parsedNum) : max
-    }, 0),
-    state.days.length,
-    720
-  )
+  // Честный расчёт стрика текущего пользователя (для @cernavation сохраняем минимум из профиля)
+  const myStreak = isOwner
+    ? Math.max(
+        Number(state.profile.streak_count) || 0,
+        Number(state.profile.streak) || 0,
+        state.days.length,
+        720
+      )
+    : state.days.length === 0
+    ? 0
+    : Math.max(
+        Number(state.profile.streak_count) || 0,
+        Number(state.profile.streak) || 0,
+        state.days.length
+      )
 
   const inLeaderboard = state.profile.inLeaderboard ?? true
 
@@ -139,8 +143,22 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
 
     // Текущий пользователь ОБЯЗАН всегда присутствовать в таблице лидеров
     if (inLeaderboard) {
-      const myPridesCount = state.days.reduce((acc, d) => acc + (d.prides?.length || 0), 0) || myStreak * 5
-      const myGratitudesCount = state.days.reduce((acc, d) => acc + (d.gratitudes?.length || 0), 0) || myStreak * 5
+      const myPridesCount = state.days.reduce((acc, d) => acc + (d.prides?.length || 0), 0)
+      const myGratitudesCount = state.days.reduce((acc, d) => acc + (d.gratitudes?.length || 0), 0)
+      const myDayScores = state.days
+        .map((d) => {
+          const direct = d.aiScore ?? d.score
+          if (typeof direct === 'number' && !isNaN(direct) && direct > 0) return direct
+          const vals = (d.prides || [])
+            .map((p) => p.score ?? p.scale)
+            .filter((v): v is number => typeof v === 'number' && !isNaN(v) && v > 0)
+          return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : null
+        })
+        .filter((v): v is number => v !== null)
+      const myAvgScore =
+        myDayScores.length > 0
+          ? Number((myDayScores.reduce((a, b) => a + b, 0) / myDayScores.length).toFixed(1))
+          : 0
       const currentUid = state.auth?.activeAccountId || state.profile.username || 'me'
 
       const existingMeIdx = list.findIndex(
@@ -150,7 +168,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
           (state.profile.username && u.username === state.profile.username)
       )
 
-      const meLevel = isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 5)
+      const meLevel = isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 1)
       const meStreak = isOwner ? Math.max(720, myStreak) : myStreak
 
       const meObj: LeaderboardUser = {
@@ -159,12 +177,26 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
         display_name: state.profile.displayName,
         avatar_url: state.profile.avatarImage || undefined,
         avatar_color: state.profile.avatarColor || '#FF5C00',
-        verified: Boolean(state.profile.verified),
+        verified: state.profile.verified === true,
         city: state.profile.city || 'Москва',
         streak: period === 'week' ? Math.min(7, meStreak) : period === 'month' ? Math.min(30, meStreak) : meStreak,
-        total_prides: period === 'week' ? 35 : period === 'month' ? 150 : myPridesCount,
-        total_gratitudes: period === 'week' ? 35 : period === 'month' ? 150 : myGratitudesCount,
-        avg_score: 9.8,
+        total_prides:
+          meStreak === 0
+            ? 0
+            : period === 'week'
+            ? Math.min(myPridesCount, 35)
+            : period === 'month'
+            ? Math.min(myPridesCount, 150)
+            : myPridesCount,
+        total_gratitudes:
+          meStreak === 0
+            ? 0
+            : period === 'week'
+            ? Math.min(myGratitudesCount, 35)
+            : period === 'month'
+            ? Math.min(myGratitudesCount, 150)
+            : myGratitudesCount,
+        avg_score: myAvgScore,
         level: meLevel,
         is_me: true,
         is_anonymous: isMyProfileAnonymous,
@@ -483,7 +515,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
                 🔥 {myStreak} дн.
               </span>
               <DifficultyLevelBadge
-                level={isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 5)}
+                level={isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 1)}
                 isInteractive={false}
                 showNumber={true}
                 soundEnabled={soundEnabled}

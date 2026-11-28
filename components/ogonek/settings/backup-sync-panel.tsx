@@ -32,7 +32,6 @@ import {
   type BackupStats,
   type StorageUsage,
 } from '@/lib/ogonek/backup'
-import { CURRENT_DAY } from '@/lib/ogonek/data'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 
@@ -98,7 +97,7 @@ export function BackupSyncPanel({ onNotify }: Props) {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `ogonok-full-backup-day-${CURRENT_DAY}-${new Date().toISOString().split('T')[0]}.json`
+    link.download = `ogonok-full-backup-day-${state.days.length}-${new Date().toISOString().split('T')[0]}.json`
     link.click()
     URL.revokeObjectURL(url)
     playSuccess(sound)
@@ -403,7 +402,7 @@ export function BackupSyncPanel({ onNotify }: Props) {
       {/* ── Мини-сводка ─────────────────────────────────────────────────── */}
       <div className="backup-meta">
         <span>
-          <Layers size={12} /> Схема v{state.schemaVersion} · день #{CURRENT_DAY}
+          <Layers size={12} /> Схема v{state.schemaVersion} · дн. {state.days.length}
         </span>
         <span>
           <BarChart3 size={12} /> {stats.totalRecords.toLocaleString('ru-RU')} записей

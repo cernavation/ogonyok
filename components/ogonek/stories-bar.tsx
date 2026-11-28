@@ -485,6 +485,7 @@ export function StoriesBar({
             myAvatarSrc={myAvatarSrc}
             displayName={profile.displayName}
             username={profile.username}
+            verified={profile.verified === true}
             onPublish={postMyStory}
             onDelete={removeMyStory}
             onClose={() => setComposerOpen(false)}
