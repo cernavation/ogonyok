@@ -128,8 +128,13 @@ export function mapProfileRecord(row: any): ProfileRecord {
     default_day_visibility: row.default_visibility || row.default_day_visibility || row.privacy?.defaultDayVisibility || 'public',
     default_group_id: row.default_group_id ?? row.privacy?.defaultGroupId ?? null,
     last_seen_at: row.last_seen_at || null,
-    tour_completed: row.tour_completed === true || row.settings?.tour_completed === true || row.onboarding_completed === true,
-    onboarding_completed: row.tour_completed === true || row.settings?.tour_completed === true || row.onboarding_completed === true,
+    tour_completed: row.tour_completed === true || row.settings?.tour_completed === true,
+    onboarding_completed:
+      row.onboarding_completed === true ||
+      row.settings?.onboarding_completed === true ||
+      row.privacy?.onboarding_completed === true ||
+      row.tour_completed === true ||
+      row.settings?.tour_completed === true,
   } as ProfileRecord
 }
 
@@ -2020,6 +2025,13 @@ export async function updateProfileInDb(
         tour_completed: patch.tour_completed,
       }
     }
+    if (patch.onboarding_completed !== undefined) {
+      updates.onboarding_completed = patch.onboarding_completed
+      updates.settings = {
+        ...(patch.settings ?? updates.settings ?? {}),
+        onboarding_completed: patch.onboarding_completed,
+      }
+    }
     if (patch.is_anonymous !== undefined) updates.is_anonymous = patch.is_anonymous
     if (patch.privacy !== undefined) updates.privacy = patch.privacy
     if (patch.who_can_find !== undefined) updates.who_can_find = patch.who_can_find
@@ -2042,18 +2054,26 @@ export async function updateProfileInDb(
     if (patch.is_hidden_from_search !== undefined) updates.is_hidden_from_search = Boolean(patch.is_hidden_from_search)
     if (patch.allow_messages_from !== undefined) updates.allow_messages_from = patch.allow_messages_from
     if (patch.allow_group_invites_from !== undefined) updates.allow_group_invites_from = patch.allow_group_invites_from
-    if (patch.settings !== undefined) updates.settings = patch.settings
+    if (patch.settings !== undefined) {
+      updates.settings = {
+        ...(updates.settings ?? {}),
+        ...patch.settings,
+      }
+    }
 
     // Если обновляется уровень, дублируем в settings.level для 100% совместимости
     if (updates.level) {
       updates.settings = {
-        ...(patch.settings ?? {}),
+        ...(updates.settings ?? patch.settings ?? {}),
         level: updates.level,
         ...(updates.level_changes_used !== undefined ? { level_changes_used: updates.level_changes_used } : {}),
       }
     }
 
     const OPTIONAL_COLUMNS = [
+      'onboarding_completed',
+      'cover_url',
+      'banner_image',
       'username_changed_at',
       'country',
       'phone',

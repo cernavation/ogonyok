@@ -570,12 +570,16 @@ async function hydrateStateFromSupabaseSession(
       tour_completed:
         typeof dbProfile?.tour_completed === 'boolean'
           ? dbProfile.tour_completed
-          : typeof dbProfile?.onboarding_completed === 'boolean'
-          ? dbProfile.onboarding_completed
+          : typeof dbProfile?.settings?.tour_completed === 'boolean'
+          ? dbProfile.settings.tour_completed
           : cachedState.profile.tour_completed,
       onboarding_completed:
         typeof dbProfile?.onboarding_completed === 'boolean'
           ? dbProfile.onboarding_completed
+          : typeof dbProfile?.settings?.onboarding_completed === 'boolean'
+          ? dbProfile.settings.onboarding_completed
+          : typeof dbProfile?.privacy?.onboarding_completed === 'boolean'
+          ? dbProfile.privacy.onboarding_completed
           : typeof dbProfile?.tour_completed === 'boolean'
           ? dbProfile.tour_completed
           : cachedState.profile.onboarding_completed,
@@ -3295,6 +3299,7 @@ export function useOgonekStore() {
           try {
             const userLevel = nextProfile.difficultyLevel || nextProfile.level || 1
             const privacyPayload = {
+              ...(prev.privacy ?? {}),
               ...(nextProfile.privacy ?? {}),
               is_anonymous: Boolean(nextProfile.isAnonymous),
               ...(nextProfile.country ? { country: nextProfile.country } : {}),
@@ -3303,6 +3308,9 @@ export function useOgonekStore() {
               ...(nextProfile.telegramReminderTime ? { telegram_reminder_time: nextProfile.telegramReminderTime } : {}),
               ...(nextProfile.telegramReminderEnabled !== undefined
                 ? { telegram_reminder_enabled: Boolean(nextProfile.telegramReminderEnabled) }
+                : {}),
+              ...(nextProfile.onboarding_completed !== undefined
+                ? { onboarding_completed: Boolean(nextProfile.onboarding_completed) }
                 : {}),
             }
             const payload: Record<string, any> = {
@@ -3353,6 +3361,10 @@ export function useOgonekStore() {
             if (nextProfile.tour_completed !== undefined) {
               payload.tour_completed = nextProfile.tour_completed
               payload.settings.tour_completed = nextProfile.tour_completed
+            }
+            if (nextProfile.onboarding_completed !== undefined) {
+              payload.onboarding_completed = nextProfile.onboarding_completed
+              payload.settings.onboarding_completed = nextProfile.onboarding_completed
             }
             updateProfileInDb(activeId, payload).catch((err: any) => {
               console.warn('[Ogonek] Upsert profile error:', err)
@@ -7977,6 +7989,7 @@ export function useOgonekStore() {
       let dbAge: number | null = null
       let dbIsAnon: boolean | null = null
       let dbTourCompleted: boolean | null = null
+      let dbOnboardingCompleted: boolean | null = null
       let dbTelegramChatId: string | null = null
       let dbTelegramReminderTime: string | null = null
       let dbTelegramReminderEnabled: boolean | null = null
@@ -8070,8 +8083,15 @@ export function useOgonekStore() {
               dbTourCompleted = dbProfile.tour_completed
             } else if (typeof dbProfile.settings?.tour_completed === 'boolean') {
               dbTourCompleted = dbProfile.settings.tour_completed
-            } else if (typeof dbProfile.onboarding_completed === 'boolean') {
-              dbTourCompleted = dbProfile.onboarding_completed
+            }
+            if (typeof dbProfile.onboarding_completed === 'boolean') {
+              dbOnboardingCompleted = dbProfile.onboarding_completed
+            } else if (typeof dbProfile.settings?.onboarding_completed === 'boolean') {
+              dbOnboardingCompleted = dbProfile.settings.onboarding_completed
+            } else if (typeof dbProfile.privacy?.onboarding_completed === 'boolean') {
+              dbOnboardingCompleted = dbProfile.privacy.onboarding_completed
+            } else if (dbTourCompleted === true) {
+              dbOnboardingCompleted = true
             }
           }
         }
@@ -8181,7 +8201,12 @@ export function useOgonekStore() {
             age: dbAge !== null ? dbAge : (existing && !isSwitchingAccount ? baseProfile.age : null),
             isAnonymous: dbIsAnon !== null ? dbIsAnon : (existing && !isSwitchingAccount ? baseProfile.isAnonymous : false),
             tour_completed: dbTourCompleted !== null ? dbTourCompleted : (existing && !isSwitchingAccount ? Boolean(baseProfile.tour_completed) : false),
-            onboarding_completed: dbTourCompleted !== null ? dbTourCompleted : (existing && !isSwitchingAccount ? Boolean(baseProfile.onboarding_completed) : false),
+            onboarding_completed:
+              dbOnboardingCompleted !== null
+                ? dbOnboardingCompleted
+                : dbTourCompleted === true
+                ? true
+                : (existing && !isSwitchingAccount ? Boolean(baseProfile.onboarding_completed) : false),
           }),
           privacy: dbPrivacy ? sanitizePrivacySettings(dbPrivacy) : baseState.privacy,
           days: isSwitchingAccount
@@ -8444,6 +8469,22 @@ export function useOgonekStore() {
             subscription_tier: effectiveTier,
             subscription_expires_at: effectiveValidUntil,
             subscription_valid_until: effectiveValidUntil,
+            tour_completed:
+              typeof dbProfile.tour_completed === 'boolean'
+                ? dbProfile.tour_completed
+                : typeof dbProfile.settings?.tour_completed === 'boolean'
+                ? dbProfile.settings.tour_completed
+                : prev.profile.tour_completed,
+            onboarding_completed:
+              typeof dbProfile.onboarding_completed === 'boolean'
+                ? dbProfile.onboarding_completed
+                : typeof dbProfile.settings?.onboarding_completed === 'boolean'
+                ? dbProfile.settings.onboarding_completed
+                : typeof dbProfile.privacy?.onboarding_completed === 'boolean'
+                ? dbProfile.privacy.onboarding_completed
+                : dbProfile.tour_completed === true
+                ? true
+                : prev.profile.onboarding_completed,
           })
 
           const nextPrivacy = sanitizePrivacySettings({

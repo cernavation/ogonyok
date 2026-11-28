@@ -77,6 +77,10 @@ const HotkeysModal = dynamic(() => import('./hotkeys-modal').then((m) => m.Hotke
 const Lightbox = dynamic(() => import('./lightbox').then((m) => m.Lightbox), { ssr: false })
 const ProfileModal = dynamic(() => import('./profile-modal').then((m) => m.ProfileModal), { ssr: false })
 const OnboardingModal = dynamic(() => import('./onboarding-modal').then((m) => m.OnboardingModal), { ssr: false })
+const ProfileSetupWizard = dynamic(
+  () => import('./onboarding/profile-setup-wizard').then((m) => m.ProfileSetupWizard),
+  { ssr: false }
+)
 const OnboardingTour = dynamic(() => import('./tour/onboarding-tour').then((m) => m.OnboardingTour), { ssr: false })
 const PremiumModal = dynamic(() => import('./premium-modal').then((m) => m.PremiumModal), { ssr: false })
 const UpgradeModal = dynamic(() => import('./upgrade-modal').then((m) => m.UpgradeModal), { ssr: false })
@@ -97,6 +101,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
   const [friendsModalOpen, setFriendsModalOpen] = useState(false)
   const [friendsModalTab, setFriendsModalTab] = useState<'friends' | 'groups'>('friends')
   const [onboardingOpen, setOnboardingOpen] = useState(false)
+  const [wizardOpen, setWizardOpen] = useState(false)
   const [tourOpen, setTourOpen] = useState(false)
   const [premiumModalOpen, setPremiumModalOpen] = useState(false)
   const [upgradeModal, setUpgradeModal] = useState<{
@@ -181,6 +186,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     setFeedDensity,
     resetAppearance,
     updateProfile,
+    updatePrivacy,
     resetProfile,
     toggleFollow,
     importState,
@@ -216,6 +222,20 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     removeDeletedChatMessage,
   } = useOgonekStore()
 
+  const [isInitialLoadingDays, setIsInitialLoadingDays] = useState(() => state.days.length === 0)
+  const [isCloudOnboardingChecked, setIsCloudOnboardingChecked] = useState(() => {
+    const uid = state.auth?.activeAccountId
+    return !uid || uid.startsWith('anon-') || uid.startsWith('acct-guest')
+  })
+
+  const hasPendingWizardFlag = useCallback((uid?: string | null) => {
+    if (typeof window === 'undefined') return false
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('wizard') === '1') return true
+    const justReg = sessionStorage.getItem('winlog:just-registered')
+    return Boolean(justReg && (!uid || justReg === uid))
+  }, [])
+
   const viewRef = useRef(view)
   viewRef.current = view
 
@@ -245,6 +265,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       hotkeysModal ||
       lightbox ||
       onboardingOpen ||
+      wizardOpen ||
       tourOpen ||
       incomingCall ||
       premiumModalOpen ||
@@ -1410,6 +1431,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
   // Auto-launch interactive tour for new users or when explicitly requested via ?tour=1
   useEffect(() => {
     if (typeof window === 'undefined') return
+    if (wizardOpen || !isCloudOnboardingChecked || hasPendingWizardFlag(state.auth?.activeAccountId)) return
     const params = new URLSearchParams(window.location.search)
     if (params.get('tour') === '1') {
       setTourOpen(true)
@@ -1426,7 +1448,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       }, 500)
       return () => clearTimeout(timer)
     }
-  }, [state.auth.signedIn, state.profile.tour_completed])
+  }, [state.auth.signedIn, state.auth?.activeAccountId, state.profile.tour_completed, wizardOpen, isCloudOnboardingChecked, hasPendingWizardFlag])
 
   // Key 'p' to open profile modal (legacy — keep for hotkey compat)
   useEffect(() => {
@@ -1501,20 +1523,97 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     }
   }, [view])
 
-  const [isInitialLoadingDays, setIsInitialLoadingDays] = useState(() => state.days.length === 0)
-
   // Всегда загружаем актуальные дни, профиль и граф подписок/друзей напрямую из Supabase
   useEffect(() => {
     let active = true
-    loadDaysFromCloud().finally(() => {
-      if (active) setIsInitialLoadingDays(false)
+    Promise.allSettled([
+      loadDaysFromCloud().finally(() => {
+        if (active) setIsInitialLoadingDays(false)
+      }),
+      loadProfileFromCloud(),
+    ]).finally(() => {
+      if (active) setIsCloudOnboardingChecked(true)
     })
-    loadProfileFromCloud()
+    const safetyTimer = setTimeout(() => {
+      if (active) setIsCloudOnboardingChecked(true)
+    }, 3000)
     syncSocialGraphFromCloud()
     return () => {
       active = false
+      clearTimeout(safetyTimer)
     }
   }, [loadDaysFromCloud, loadProfileFromCloud, syncSocialGraphFromCloud])
+
+  // Показ 3-шагового мастера настройки профиля ДО входа в ленту (только новым пользователям)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (!state.auth.signedIn || !currentUser) return
+    const uid = state.auth.activeAccountId || currentUser.id || ''
+    if (!uid || uid.startsWith('anon-') || uid.startsWith('acct-guest')) return
+    if (!isCloudOnboardingChecked) return
+
+    const localDone = localStorage.getItem(`winlog:onboarding-completed:${uid}`) === 'true'
+    if (localDone) return
+
+    const cleanNick = (state.profile.username || '').trim().toLowerCase()
+    const isKnownExisting =
+      cleanNick === 'cernavation' ||
+      cleanNick === 'elonmusk' ||
+      cleanNick === 'ilonmusk'
+
+    if (isKnownExisting || state.profile.onboarding_completed === true || state.profile.tour_completed === true) {
+      return
+    }
+
+    const pendingFlag = hasPendingWizardFlag(uid)
+    if (pendingFlag) {
+      setWizardOpen(true)
+      return
+    }
+
+    const hasExistingContent =
+      state.days.length > 0 ||
+      Boolean((state.profile.bio || '').trim()) ||
+      Boolean((state.profile.avatarImage || '').trim()) ||
+      Boolean((state.profile.city || '').trim()) ||
+      Boolean((state.profile.country || '').trim())
+
+    if (!hasExistingContent && state.profile.onboarding_completed === false) {
+      setWizardOpen(true)
+    }
+  }, [
+    state.auth.signedIn,
+    state.auth.activeAccountId,
+    currentUser,
+    isCloudOnboardingChecked,
+    state.days.length,
+    state.profile.username,
+    state.profile.bio,
+    state.profile.avatarImage,
+    state.profile.city,
+    state.profile.country,
+    state.profile.tour_completed,
+    state.profile.onboarding_completed,
+    hasPendingWizardFlag,
+  ])
+
+  const handleWizardComplete = useCallback(() => {
+    setWizardOpen(false)
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href)
+        if (url.searchParams.has('wizard')) {
+          url.searchParams.delete('wizard')
+          window.history.replaceState({}, '', url.pathname + url.search)
+        }
+      } catch {}
+    }
+    if (state.days.length === 0 && !state.profile.tour_completed) {
+      setTimeout(() => {
+        setTourOpen(true)
+      }, 420)
+    }
+  }, [state.days.length, state.profile.tour_completed])
 
   // Realtime-синхронизация таблицы `follows` для текущего пользователя
   useEffect(() => {
@@ -1898,6 +1997,51 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
         }}
         onNotify={notify}
       />
+    )
+  }
+
+  const activeUid = currentUser?.id || state.auth?.activeAccountId || ''
+  const showInitialWizardGate =
+    hasPendingWizardFlag(activeUid) &&
+    !isCloudOnboardingChecked &&
+    typeof window !== 'undefined' &&
+    localStorage.getItem(`winlog:onboarding-completed:${activeUid}`) !== 'true'
+
+  if (showInitialWizardGate) {
+    return (
+      <div className="w-full min-h-screen bg-[#060608] flex items-center justify-center select-none">
+        <div className="w-8 h-8 rounded-full border-2 border-white/20 border-t-[#d76737] animate-spin" />
+      </div>
+    )
+  }
+
+  if (wizardOpen) {
+    return (
+      <TooltipProvider>
+        <SupabaseSyncBootstrap />
+        <AppearanceProvider
+          theme={state.theme}
+          accent={state.accent}
+          fontScale={state.fontScale}
+          feedDensity={state.feedDensity}
+          subscriptionTier={state.profile.subscription_tier}
+          subscriptionExpiresAt={
+            state.profile.subscription_expires_at || (state.profile as any)?.subscription_valid_until
+          }
+          username={state.profile.username}
+        />
+        <ProfileSetupWizard
+          userId={activeUid || undefined}
+          profile={state.profile}
+          privacy={state.privacy}
+          soundEnabled={state.soundEnabled}
+          onUpdateProfile={updateProfile}
+          onUpdatePrivacy={updatePrivacy}
+          onComplete={handleWizardComplete}
+          onNotify={notify}
+        />
+        <Toast message={toast} toastKey={toastSeq} onClose={() => setToast('')} />
+      </TooltipProvider>
     )
   }
 

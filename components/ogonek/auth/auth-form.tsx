@@ -1,20 +1,15 @@
 'use client'
 
-import { motion } from 'framer-motion'
+import { AnimatePresence, motion } from 'motion/react'
 import {
-  ArrowLeft,
+  ArrowRight,
   Check,
-  ChevronRight,
   Eye,
   EyeOff,
-  Flame,
-  KeyRound,
   Loader2,
   Lock,
   ShieldCheck,
-  Sparkles,
   UserRound,
-  ArrowRight,
   X,
 } from 'lucide-react'
 import Link from 'next/link'
@@ -22,13 +17,11 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import {
-  isSupabaseConfigured,
+  getSupabase,
   isUsernameAvailable,
   signInWithUsername,
   signUpWithUsername,
-  validatePassword,
   validateUsername,
-  getSupabase,
 } from '@/lib/ogonek/supabase-client'
 
 export type AuthMode = 'signin' | 'register'
@@ -38,20 +31,27 @@ type Props = {
   initialMode?: AuthMode
   mode?: AuthMode
   onModeChange?: (mode: AuthMode) => void
-  onAuthenticated?: (accountId: string) => void
+  onAuthenticated?: (accountId: string, meta?: { isNewUser?: boolean }) => void
   onNotify?: (message: string) => void
 }
 
-const AVATAR_PALETTE = [
-  { name: 'Огонь', color: '#FF6A1A' },
-  { name: 'Янтарь', color: '#F59E0B' },
-  { name: 'Сапфир', color: '#3B82F6' },
-  { name: 'Изумруд', color: '#10B981' },
-  { name: 'Аметист', color: '#8B5CF6' },
-  { name: 'Роза', color: '#EC4899' },
-  { name: 'Бирюза', color: '#06B6D4' },
-  { name: 'Графит', color: '#64748B' },
-]
+const PROGRESSIVE_EASE = [0.22, 1, 0.36, 1] as const
+
+const progressiveVariants = {
+  initial: { height: 0, opacity: 0, y: -8 },
+  animate: {
+    height: 'auto',
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.28, ease: PROGRESSIVE_EASE },
+  },
+  exit: {
+    height: 0,
+    opacity: 0,
+    y: -8,
+    transition: { duration: 0.2, ease: PROGRESSIVE_EASE },
+  },
+}
 
 export function AuthForm({
   variant = 'screen',
@@ -61,7 +61,7 @@ export function AuthForm({
   onAuthenticated,
   onNotify,
 }: Props) {
-  const { state, continueAsGuest, applyUserSession } = useOgonekStore()
+  const { state, applyUserSession } = useOgonekStore()
   const sound = state.soundEnabled
 
   const [internalMode, setInternalMode] = useState<AuthMode>(initialMode)
@@ -76,60 +76,56 @@ export function AuthForm({
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [agreedToTerms, setAgreedToTerms] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Registration 2-step flow
-  const [registrationStep, setRegistrationStep] = useState<1 | 2>(1)
-  const [selectedAvatarColor, setSelectedAvatarColor] = useState<string>('#FF6A1A')
-  const [agreedToTerms, setAgreedToTerms] = useState<boolean>(true)
+  // Progressive step reveal triggers (once opened on valid step, stay smoothly revealed)
+  const [nameStepOpened, setNameStepOpened] = useState(false)
+  const [passwordStepOpened, setPasswordStepOpened] = useState(false)
 
-  // Live debounced username validation (300ms)
+  // Live debounced username availability check
   const [checkingUsername, setCheckingUsername] = useState(false)
   const [isAvailable, setIsAvailable] = useState<boolean | null>(null)
   const [usernameReason, setUsernameReason] = useState<string | null>(null)
-  const checkTimerRef = useRef<NodeJS.Timeout | null>(null)
+  const checkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const latestCheckedNickRef = useRef<string>('')
 
-  // Honeypot & timing security protection
+  // Honeypot & timing guard
   const [honeypot, setHoneypot] = useState('')
   const formStartTimeRef = useRef<number>(Date.now())
-
   const isDemo = process.env.NEXT_PUBLIC_DEMO_MODE === '1'
 
-  // Live validation
+  const isRegister = mode === 'register'
   const usernameCheck = validateUsername(username)
-  const passwordCheck = validatePassword(password)
 
-  // Password strength classification
-  const passwordStrength = (() => {
-    if (!password) return { level: 0, label: '', color: 'bg-zinc-800' }
-    if (password.length < 8) {
-      return { level: 1, label: 'Слабый пароль (мин. 8 симв.)', color: 'bg-rose-500' }
-    }
-    const hasLetters = /[a-zA-Zа-яА-Я]/.test(password)
-    const hasDigits = /[0-9]/.test(password)
-    const hasSpecial = /[^a-zA-Zа-яА-Я0-9]/.test(password)
-    const hasUpperAndLower = /[a-zа-я]/.test(password) && /[A-ZА-Я]/.test(password)
+  // Strictly 3 password rules (NO Symbol requirement!)
+  const hasMinLen = password.length >= 8
+  const hasDigit = /\d/.test(password)
+  const hasMixedCase = /[a-zа-яё]/.test(password) && /[A-ZА-ЯЁ]/.test(password)
+  const allPasswordRulesMet = hasMinLen && hasDigit && hasMixedCase
 
-    if (password.length >= 10 && hasLetters && hasDigits && (hasSpecial || hasUpperAndLower)) {
-      return { level: 3, label: 'Надёжный пароль', color: 'bg-emerald-500' }
-    }
-    if (hasLetters && hasDigits) {
-      return { level: 2, label: 'Хороший пароль', color: 'bg-amber-500' }
-    }
-    return { level: 1, label: 'Слабый пароль (добавь цифры)', color: 'bg-rose-500' }
-  })()
+  const passwordRules = [
+    { id: 'len', label: '8+ символов', met: hasMinLen },
+    { id: 'digit', label: 'Цифра (0-9)', met: hasDigit },
+    { id: 'case', label: 'Разный регистр (Aa)', met: hasMixedCase },
+  ]
 
-  // Reset state when switching mode
+  // Reset form state when switching modes
   useEffect(() => {
-    setRegistrationStep(1)
     setError(null)
+    setNameStepOpened(false)
+    setPasswordStepOpened(false)
+    setAgreedToTerms(false)
     formStartTimeRef.current = Date.now()
   }, [mode])
 
-  // Debounced check of username availability via /api/auth/check-username (300ms)
+  // Debounced live username availability check
   useEffect(() => {
-    if (mode !== 'register' || registrationStep !== 1 || !usernameCheck.valid) {
+    const clean = usernameCheck.clean
+    latestCheckedNickRef.current = clean
+
+    if (!isRegister || !usernameCheck.valid) {
       setCheckingUsername(false)
       setIsAvailable(null)
       setUsernameReason(null)
@@ -140,94 +136,114 @@ export function AuthForm({
     setIsAvailable(null)
     setUsernameReason(null)
 
-    if (checkTimerRef.current) {
-      clearTimeout(checkTimerRef.current)
-    }
+    if (checkTimerRef.current) clearTimeout(checkTimerRef.current)
 
     checkTimerRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/auth/check-username?username=${encodeURIComponent(usernameCheck.clean)}`)
+        const res = await fetch(`/api/auth/check-username?username=${encodeURIComponent(clean)}`)
         const data = await res.json()
+        if (latestCheckedNickRef.current !== clean) return
         if (data.ok && data.available) {
           setIsAvailable(true)
           setUsernameReason(null)
+          setNameStepOpened(true)
         } else {
           setIsAvailable(false)
-          setUsernameReason(data.reason || 'Этот никнейм уже занят')
+          setUsernameReason(data.reason || 'Уже занят')
         }
       } catch {
-        const avail = await isUsernameAvailable(usernameCheck.clean)
+        const avail = await isUsernameAvailable(clean)
+        if (latestCheckedNickRef.current !== clean) return
         setIsAvailable(avail)
-        setUsernameReason(avail ? null : 'Этот никнейм уже занят')
+        setUsernameReason(avail ? null : 'Уже занят')
+        if (avail) setNameStepOpened(true)
       } finally {
-        setCheckingUsername(false)
+        if (latestCheckedNickRef.current === clean) {
+          setCheckingUsername(false)
+        }
       }
-    }, 300)
+    }, 280)
 
     return () => {
       if (checkTimerRef.current) clearTimeout(checkTimerRef.current)
     }
-  }, [username, mode, registrationStep, usernameCheck.valid, usernameCheck.clean])
+  }, [isRegister, usernameCheck.valid, usernameCheck.clean])
 
-  const finish = (accountId: string, message: string) => {
-    playSuccess(sound)
-    onNotify?.(message)
-    onAuthenticated?.(accountId)
-  }
+  // Reveal Password smoothly once Full Name has 2+ characters
+  useEffect(() => {
+    if (isRegister && nameStepOpened && displayName.trim().length >= 2) {
+      setPasswordStepOpened(true)
+    }
+  }, [isRegister, nameStepOpened, displayName])
 
-  const handleGuest = () => {
+  const showNameField = isRegister && nameStepOpened
+  const showPasswordField = isRegister && showNameField && passwordStepOpened
+  const showTermsAndSubmit = isRegister && showPasswordField && allPasswordRulesMet
+
+  const handleContinueProgression = () => {
     playClick(sound)
-    const result = continueAsGuest()
-    if (result.ok && result.accountId) {
-      finish(result.accountId, 'Включён гостевой режим')
-    } else {
-      setError('Не удалось войти как гость')
+    setError(null)
+
+    if (!showNameField) {
+      if (!usernameCheck.valid) {
+        setError(usernameCheck.error || 'Укажи корректный никнейм (от 3 символов: a-z, 0-9, _)')
+        return
+      }
+      if (checkingUsername) return
+      if (isAvailable === false) {
+        setError(usernameReason || 'Этот никнейм уже занят')
+        return
+      }
+      setNameStepOpened(true)
+      return
+    }
+
+    if (!showPasswordField) {
+      if (displayName.trim().length < 2) {
+        setError('Введи имя и фамилию (минимум 2 символа)')
+        return
+      }
+      setPasswordStepOpened(true)
     }
   }
 
-  // Step 1: validate nickname & password, advance to Step 2
-  const handleStep1Advance = (e: FormEvent) => {
+  const handleRegisterSubmit = async (e: FormEvent) => {
     e.preventDefault()
     if (busy) return
 
-    // Honeypot check
-    if (honeypot && honeypot.trim() !== '') {
-      setError('Автоматическая регистрация отклонена')
+    if (!showPasswordField) {
+      handleContinueProgression()
       return
     }
 
-    if (!usernameCheck.valid) {
-      setError(usernameCheck.error || 'Укажи корректный никнейм')
+    if (honeypot.trim() !== '') {
+      setError('Автоматическая регистрация отклонена')
       return
     }
-    if (!passwordCheck.valid) {
-      setError(passwordCheck.error || 'Пароль должен содержать минимум 8 символов')
+    if (!usernameCheck.valid) {
+      setError(usernameCheck.error || 'Укажи корректный никнейм')
       return
     }
     if (isAvailable === false) {
       setError(usernameReason || 'Этот никнейм уже занят')
       return
     }
-
-    playClick(sound)
-    setError(null)
-    setRegistrationStep(2)
-  }
-
-  // Step 2: finalize registration
-  const handleStep2Submit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (busy) return
-
+    if (displayName.trim().length < 2) {
+      setError('Укажи полное имя')
+      return
+    }
+    if (!allPasswordRulesMet) {
+      setError('Выполни все 3 требования к паролю')
+      return
+    }
     if (!agreedToTerms) {
-      setError('Необходимо принять условия использования и политику приватности')
+      setError('Прими Условия использования и Политику конфиденциальности')
       return
     }
 
-    // Minimum form filling duration check (≥ 2.5 seconds)
     const elapsed = Date.now() - formStartTimeRef.current
-    if (elapsed < 2500 && !isDemo) {
-      setError('Пожалуйста, заполняйте форму без спешки (защита от ботов)')
+    if (elapsed < 1500 && !isDemo) {
+      setError('Подожди секунду перед отправкой формы')
       return
     }
 
@@ -235,15 +251,15 @@ export function AuthForm({
     setBusy(true)
     setError(null)
 
-    const cleanNick = username.replace(/^@+/, '').trim().toLowerCase()
-    const nameToUse = (displayName || cleanNick).trim()
+    const cleanNick = usernameCheck.clean
+    const fullName = displayName.trim()
 
     try {
       const res = await signUpWithUsername({
         username: cleanNick,
-        password: password,
-        displayName: nameToUse,
-        avatarColor: selectedAvatarColor,
+        password,
+        displayName: fullName,
+        avatarColor: '#d76737',
       })
 
       if (!res.ok) {
@@ -251,61 +267,71 @@ export function AuthForm({
         setError(
           typeof authError === 'object' && authError !== null
             ? authError.message || JSON.stringify(authError)
-            : authError || 'Ошибка при регистрации'
+            : authError || 'Ошибка при создании аккаунта'
         )
         return
       }
 
       const userId = res.user?.id || `user-${cleanNick}`
 
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem('winlog:just-registered', userId)
+          localStorage.removeItem(`winlog:onboarding-completed:${userId}`)
+          localStorage.removeItem('ogonek:tour-completed')
+        } catch {}
+      }
+
       await applyUserSession({
         userId,
         username: cleanNick,
-        displayName: nameToUse,
+        displayName: fullName,
         email: `${cleanNick}@ogonek.app`,
       })
 
       const supabase = getSupabase()
       if (supabase) {
         try {
-          await supabase.from('profiles').upsert(
-            {
-              id: userId,
-              username: cleanNick,
-              display_name: nameToUse,
-              avatar_color: selectedAvatarColor,
-              subscription_tier: 'free',
-              tour_completed: false,
-              onboarding_completed: false,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'id' }
-          )
-        } catch {
-          // Profile sync will be handled by background synchronization if network drops
-        }
+          const payload: Record<string, any> = {
+            id: userId,
+            username: cleanNick,
+            display_name: fullName,
+            avatar_color: '#d76737',
+            subscription_tier: 'free',
+            tour_completed: false,
+            onboarding_completed: false,
+            settings: { level: 3, onboarding_completed: false, tour_completed: false },
+            privacy: { onboarding_completed: false },
+            updated_at: new Date().toISOString(),
+          }
+          const { error: upErr } = await supabase.from('profiles').upsert(payload, { onConflict: 'id' })
+          if (upErr && /onboarding_completed/i.test(upErr.message || '')) {
+            delete payload.onboarding_completed
+            await supabase.from('profiles').upsert(payload, { onConflict: 'id' })
+          }
+        } catch {}
       }
 
-      finish(userId, `Добро пожаловать в Winlog, @${cleanNick}!`)
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('ogonek:open-tour'))
-      }
+      playSuccess(sound)
+      onNotify?.(`Аккаунт @${cleanNick} создан!`)
+      onAuthenticated?.(userId, { isNewUser: true })
     } catch (err: any) {
-      setError(err?.message || 'Ошибка при регистрации аккаунта')
+      setError(err?.message || 'Ошибка при создании аккаунта')
     } finally {
       setBusy(false)
     }
   }
 
-  // Signin handler
-  const handleSignin = async (e: FormEvent) => {
+  const handleSigninSubmit = async (e: FormEvent) => {
     e.preventDefault()
     if (busy) return
 
-    const cleanNick = username.replace(/^@+/, '').trim().toLowerCase()
+    const rawIdentifier = username.trim().toLowerCase()
+    const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawIdentifier)
+    const cleanNick = rawIdentifier.replace(/^@+/, '').replace(/[^a-z0-9_-]/g, '')
 
-    if (!usernameCheck.valid) {
-      setError(usernameCheck.error || 'Укажи корректный никнейм')
+    if (!looksLikeEmail && !usernameCheck.valid) {
+      setError(usernameCheck.error || 'Укажи корректный никнейм или email')
       return
     }
     if (!password) {
@@ -318,26 +344,48 @@ export function AuthForm({
     setError(null)
 
     try {
-      const res = await signInWithUsername({ username: cleanNick, password })
+      const res = await signInWithUsername({ username: rawIdentifier, password })
       if (!res.ok) {
         const authError = (res as any).error
         setError(
           typeof authError === 'object' && authError !== null
             ? authError.message || JSON.stringify(authError)
-            : authError || 'Неверный никнейм или пароль'
+            : authError || 'Неверный логин или пароль'
         )
         return
       }
 
-      const userId = res.user?.id || `user-${cleanNick}`
+      const resolvedNick =
+        (res.user?.user_metadata?.username as string | undefined)?.toLowerCase() ||
+        cleanNick ||
+        rawIdentifier.split('@')[0]
+      const userId = res.user?.id || `user-${resolvedNick}`
+
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.removeItem('winlog:just-registered')
+          const createdMs = res.user?.created_at ? Date.parse(res.user.created_at) : NaN
+          const isExistingOlderAccount =
+            resolvedNick === 'cernavation' ||
+            resolvedNick === 'elonmusk' ||
+            resolvedNick === 'ilonmusk' ||
+            (Number.isFinite(createdMs) && Date.now() - createdMs > 5 * 60 * 1000)
+          if (isExistingOlderAccount) {
+            localStorage.setItem(`winlog:onboarding-completed:${userId}`, 'true')
+          }
+        } catch {}
+      }
+
       await applyUserSession({
         userId,
-        username: cleanNick,
-        displayName: res.user?.user_metadata?.display_name || cleanNick,
-        email: `${cleanNick}@ogonek.app`,
+        username: resolvedNick,
+        displayName: res.user?.user_metadata?.display_name || resolvedNick,
+        email: res.user?.email || `${resolvedNick}@ogonek.app`,
       })
 
-      finish(userId, `С возвращением, @${cleanNick}!`)
+      playSuccess(sound)
+      onNotify?.(`С возвращением, @${resolvedNick}!`)
+      onAuthenticated?.(userId, { isNewUser: false })
     } catch (err: any) {
       setError(err?.message || 'Ошибка при входе в аккаунт')
     } finally {
@@ -345,224 +393,122 @@ export function AuthForm({
     }
   }
 
-  const isRegister = mode === 'register'
-
   return (
-    <div className={`auth-form auth-form--${variant} max-w-md mx-auto w-full text-white`}>
-      {/* Honeypot поле для ботов */}
+    <div
+      className={`auth-form auth-form--${variant} max-w-[440px] w-full mx-auto rounded-3xl bg-[#08080a] border border-white/[0.12] p-7 sm:p-8 shadow-[0_32px_90px_rgba(0,0,0,0.95)] text-white`}
+    >
+      {/* Honeypot */}
       <input
         type="text"
         name="website"
         tabIndex={-1}
         autoComplete="off"
         aria-hidden="true"
-        style={{ display: 'none' }}
+        className="hidden"
         value={honeypot}
         onChange={(e) => setHoneypot(e.target.value)}
       />
 
-      {/* Фирменный логотип 🔥 и название WINLOG */}
-      <div className="flex flex-col items-center justify-center gap-1.5 mb-6 text-center">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.06] border border-white/10">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-            <path
-              d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"
-              fill="#d76737"
-            />
-          </svg>
-          <span className="text-[13px] font-semibold tracking-wider text-[#f5f5f7] uppercase font-mono">
-            WINLOG · 2026
-          </span>
+      {/* Шапка карточки: логотип Winlog слева + переключатель справа */}
+      <div className="flex items-center justify-between gap-3 mb-6">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"
+                fill="#d76737"
+              />
+            </svg>
+          </div>
+          <span className="text-[15px] font-bold tracking-tight text-white">Winlog</span>
         </div>
-        <p className="text-[13px] text-[#86868b] font-normal">
-          {isRegister ? 'Создай личный дневник силы и побед' : 'Личный вход в зашифрованную летопись'}
+
+        <button
+          type="button"
+          onClick={() => {
+            playClick(sound)
+            setMode(isRegister ? 'signin' : 'register')
+          }}
+          className="text-[12px] text-white/65 hover:text-white transition-colors cursor-pointer bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] rounded-full px-3 py-1.5 whitespace-nowrap"
+        >
+          {isRegister ? (
+            <>
+              Уже есть аккаунт? <span className="text-[#d76737] font-semibold">Войти</span>
+            </>
+          ) : (
+            <>
+              Нет аккаунта? <span className="text-[#d76737] font-semibold">Создать</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* Заголовок режима */}
+      <div className="mb-6">
+        <h2 className="text-[22px] sm:text-[24px] font-bold tracking-tight text-white leading-tight">
+          {isRegister ? 'Создать аккаунт Winlog' : 'Вход в Winlog'}
+        </h2>
+        <p className="text-[13px] text-white/55 mt-1">
+          {isRegister
+            ? 'Заполняй по шагам — профиль откроется сразу после создания'
+            : 'Войди по своему никнейму и паролю'}
         </p>
       </div>
 
-      {/* Вкладки в стиле Apple Segmented Control */}
-      <div
-        className="flex p-1 rounded-full bg-white/[0.06] border border-white/[0.08] mb-6 max-w-[280px] mx-auto w-full"
-        role="tablist"
-        aria-label="Вход или регистрация"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-label="Вход"
-          aria-selected={!isRegister}
-          onClick={() => {
-            playClick(sound)
-            setMode('signin')
-            setError(null)
-          }}
-          className={`flex-1 py-2 min-h-[36px] text-[13px] font-medium text-center rounded-full transition-all cursor-pointer border-none ${
-            !isRegister
-              ? 'bg-[#2c2c2e] text-[#f5f5f7] shadow-sm font-semibold'
-              : 'text-[#86868b] hover:text-[#f5f5f7]'
-          }`}
-        >
-          Вход
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-label="Регистрация"
-          aria-selected={isRegister}
-          onClick={() => {
-            playClick(sound)
-            setMode('register')
-            setError(null)
-          }}
-          className={`flex-1 py-2 min-h-[36px] text-[13px] font-medium text-center rounded-full transition-all cursor-pointer border-none ${
-            isRegister
-              ? 'bg-[#0071e3] text-white shadow-[0_2px_12px_rgba(0,113,227,0.4)] font-semibold'
-              : 'text-[#86868b] hover:text-[#f5f5f7]'
-          }`}
-        >
-          Регистрация
-        </button>
-      </div>
-
       {/* Сообщение об ошибке */}
-      {error && (
-        <motion.div
-          className="mb-4 p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-[13px] flex items-center gap-2"
-          initial={{ opacity: 0, y: -4 }}
-          animate={{ opacity: 1, y: 0 }}
-          role="alert"
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
-          <span>{error}</span>
-        </motion.div>
-      )}
-
-      {/* ── ФОРМА ВХОДА (SIGN IN) ── */}
-      {!isRegister && (
-        <form onSubmit={handleSignin} noValidate className="flex flex-col gap-4">
-          {/* Поле @никнейм */}
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="signin-username" className="text-[12px] font-semibold text-[#86868b] uppercase tracking-wider flex items-center gap-1.5">
-              <UserRound size={13} /> Никнейм
-            </label>
-            <div className="relative flex items-center">
-              <span className="absolute left-3.5 text-[#86868b] font-mono text-[14px] select-none pointer-events-none">
-                @
-              </span>
-              <input
-                id="signin-username"
-                type="text"
-                name="username"
-                aria-label="Никнейм"
-                autoComplete="username"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={username}
-                placeholder="alex_cerna"
-                onChange={(e) => {
-                  const cleanUsername = e.target.value.replace(/^@+/, '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '')
-                  setUsername(cleanUsername)
-                  if (error) setError(null)
-                }}
-                className="w-full pl-8 pr-4 py-3 rounded-2xl bg-[#1c1c1f] border border-white/[0.08] text-[#f5f5f7] text-[14px] outline-none focus:border-[#f56900] focus:ring-1 focus:ring-[#f56900]/30 transition-all font-mono"
-              />
+      <AnimatePresence initial={false}>
+        {error && (
+          <motion.div
+            key="auth-error"
+            initial={{ height: 0, opacity: 0, y: -4 }}
+            animate={{ height: 'auto', opacity: 1, y: 0 }}
+            exit={{ height: 0, opacity: 0, y: -4 }}
+            className="overflow-hidden"
+          >
+            <div
+              className="mb-4 p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-[13px] flex items-center gap-2"
+              role="alert"
+            >
+              <X size={14} className="shrink-0 text-rose-400" />
+              <span>{error}</span>
             </div>
-          </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-          {/* Поле «Пароль» */}
+      {/* ── РЕЖИМ «СОЗДАТЬ АККАУНТ WINLOG» — ПРОГРЕССИВНОЕ ПОЯВЛЕНИЕ ПОЛЕЙ ── */}
+      {isRegister ? (
+        <form onSubmit={handleRegisterSubmit} noValidate className="flex flex-col gap-4">
+          {/* Поле 1: @username */}
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="signin-password" className="text-[12px] font-semibold text-[#86868b] uppercase tracking-wider flex items-center gap-1.5">
-              <Lock size={13} /> Мастер-пароль
-            </label>
-            <div className="relative flex items-center">
-              <input
-                id="signin-password"
-                type={showPassword ? 'text' : 'password'}
-                name="password"
-                aria-label="Пароль"
-                autoComplete="current-password"
-                value={password}
-                placeholder="Минимум 8 символов"
-                onChange={(e) => {
-                  setPassword(e.target.value)
-                  if (error) setError(null)
-                }}
-                className="w-full pl-4 pr-11 py-3 rounded-2xl bg-[#1c1c1f] border border-white/[0.08] text-[#f5f5f7] text-[14px] outline-none focus:border-[#f56900] focus:ring-1 focus:ring-[#f56900]/30 transition-all font-mono"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-2 text-[#86868b] hover:text-[#f5f5f7] p-2 min-w-[36px] min-h-[36px] flex items-center justify-center cursor-pointer transition-colors"
-                aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="reg-username"
+                className="text-[12px] font-semibold text-white/65 tracking-wide flex items-center gap-1.5"
               >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
-          </div>
-
-          {/* Кнопка входа */}
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full py-3.5 px-6 min-h-[44px] rounded-full text-[14px] font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer border-none shadow-lg active:scale-[0.98] bg-[#0071e3] hover:bg-[#0077ed] text-white shadow-[0_4px_20px_rgba(0,113,227,0.35)]"
-            >
-              {busy ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" />
-                  <span>Подождите...</span>
-                </>
-              ) : (
-                <>
-                  <span>Войти в летопись</span>
-                  <ArrowRight size={15} />
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Гостевой вход */}
-          <div className="text-center pt-2">
-            <button
-              type="button"
-              onClick={handleGuest}
-              className="text-[12px] text-[#86868b] hover:text-[#f5f5f7] transition-colors cursor-pointer bg-transparent border-none py-2 min-h-[36px] hover:underline"
-            >
-              Или войти как гость (быстрый демо-режим без пароля)
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* ── РЕГИСТРАЦИЯ: ШАГ 1 (registrationStep === 1) ── */}
-      {isRegister && registrationStep === 1 && (
-        <form onSubmit={handleStep1Advance} noValidate className="flex flex-col gap-4">
-          <div className="flex items-center justify-between text-xs text-[#86868b] mb-1">
-            <span className="font-mono text-[#f56900]">Шаг 1 из 2 · Мастер-ключ</span>
-            <span>Local-first</span>
-          </div>
-
-          {/* Поле @никнейм */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="reg-username" className="text-[12px] font-semibold text-[#86868b] uppercase tracking-wider flex items-center gap-1.5">
-                <UserRound size={13} /> Никнейм
+                <UserRound size={13} className="text-white/50" />
+                <span>Никнейм</span>
               </label>
               <div className="text-[11px] font-mono">
-                {checkingUsername && <span className="text-[#86868b]">проверяем...</span>}
-                {!checkingUsername && isAvailable === true && (
-                  <span className="text-emerald-400 flex items-center gap-1">
-                    <Check size={11} /> свободен
+                {checkingUsername && <span className="text-white/45">проверка...</span>}
+                {!checkingUsername && usernameCheck.valid && isAvailable === true && (
+                  <span className="text-emerald-400 inline-flex items-center gap-1 font-semibold">
+                    Свободен <Check size={11} strokeWidth={3} />
                   </span>
                 )}
                 {!checkingUsername && isAvailable === false && (
-                  <span className="text-rose-400">
-                    {usernameReason?.includes('зарезервирован') ? 'зарезервирован' : 'занят'}
+                  <span className="text-rose-400 font-semibold">
+                    {usernameReason || 'Уже занят'}
                   </span>
+                )}
+                {username.length > 0 && !usernameCheck.valid && (
+                  <span className="text-amber-400/90">{usernameCheck.error}</span>
                 )}
               </div>
             </div>
+
             <div className="relative flex items-center">
-              <span className="absolute left-3.5 text-[#86868b] font-mono text-[14px] select-none pointer-events-none">
+              <span className="absolute left-3.5 text-white/40 font-mono text-[15px] select-none pointer-events-none">
                 @
               </span>
               <input
@@ -574,215 +520,309 @@ export function AuthForm({
                 autoCapitalize="none"
                 spellCheck={false}
                 value={username}
-                placeholder="alex_cerna"
+                placeholder="cernavation"
                 onChange={(e) => {
-                  const cleanUsername = e.target.value.replace(/^@+/, '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '')
-                  setUsername(cleanUsername)
+                  const cleanVal = e.target.value
+                    .replace(/^@+/, '')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9_]/g, '')
+                    .slice(0, 20)
+                  setUsername(cleanVal)
                   if (error) setError(null)
                 }}
-                className="w-full pl-8 pr-4 py-3 rounded-2xl bg-[#1c1c1f] border border-white/[0.08] text-[#f5f5f7] text-[14px] outline-none focus:border-[#f56900] focus:ring-1 focus:ring-[#f56900]/30 transition-all font-mono"
+                className={`w-full pl-8 pr-4 py-3 rounded-2xl bg-[#0e0e12] border text-white text-[16px] sm:text-[15px] font-mono outline-none transition-colors placeholder:text-white/25 ${
+                  usernameCheck.valid && isAvailable === true
+                    ? 'border-emerald-500/45 focus:border-emerald-400'
+                    : isAvailable === false
+                    ? 'border-rose-500/50 focus:border-rose-400'
+                    : 'border-white/[0.12] focus:border-[#d76737]'
+                }`}
               />
             </div>
           </div>
 
-          {/* Поле «Имя» */}
+          {/* Поле 2: Имя и фамилия */}
+          <AnimatePresence initial={false}>
+            {showNameField && (
+              <motion.div
+                key="field-fullname"
+                variants={progressiveVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="overflow-hidden"
+              >
+                <div className="flex flex-col gap-1.5 pt-0.5">
+                  <label
+                    htmlFor="reg-displayName"
+                    className="text-[12px] font-semibold text-white/65 tracking-wide"
+                  >
+                    Имя и фамилия
+                  </label>
+                  <input
+                    id="reg-displayName"
+                    type="text"
+                    name="displayName"
+                    aria-label="Полное имя"
+                    autoComplete="name"
+                    value={displayName}
+                    placeholder="Полное имя"
+                    onChange={(e) => {
+                      setDisplayName(e.target.value)
+                      if (error) setError(null)
+                    }}
+                    className="w-full px-4 py-3 rounded-2xl bg-[#0e0e12] border border-white/[0.12] focus:border-[#d76737] text-white text-[16px] sm:text-[15px] outline-none transition-colors placeholder:text-white/25"
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Поле 3: Пароль + ровно 3 живых индикатора без Symbol */}
+          <AnimatePresence initial={false}>
+            {showPasswordField && (
+              <motion.div
+                key="field-password"
+                variants={progressiveVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="overflow-hidden"
+              >
+                <div className="flex flex-col gap-2 pt-0.5">
+                  <label
+                    htmlFor="reg-password"
+                    className="text-[12px] font-semibold text-white/65 tracking-wide flex items-center gap-1.5"
+                  >
+                    <Lock size={13} className="text-white/50" />
+                    <span>Пароль</span>
+                  </label>
+
+                  <div className="relative flex items-center">
+                    <input
+                      id="reg-password"
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      aria-label="Пароль"
+                      autoComplete="new-password"
+                      value={password}
+                      placeholder="Создай надёжный пароль"
+                      onChange={(e) => {
+                        setPassword(e.target.value)
+                        if (error) setError(null)
+                      }}
+                      className={`w-full pl-4 pr-11 py-3 rounded-2xl bg-[#0e0e12] border text-white text-[16px] sm:text-[15px] outline-none transition-colors placeholder:text-white/25 ${
+                        allPasswordRulesMet
+                          ? 'border-emerald-500/45 focus:border-emerald-400'
+                          : 'border-white/[0.12] focus:border-[#d76737]'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-2 text-white/50 hover:text-white p-2 min-w-[36px] min-h-[36px] flex items-center justify-center cursor-pointer transition-colors"
+                      aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+
+                  {/* 3 живых индикатора пароля (без Symbol!) */}
+                  <div
+                    className="flex flex-wrap gap-1.5 pt-1"
+                    aria-label="Требования к паролю"
+                  >
+                    {passwordRules.map((rule) => (
+                      <div
+                        key={rule.id}
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                          rule.met
+                            ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300 font-medium'
+                            : 'bg-white/[0.03] border-white/[0.08] text-white/45'
+                        }`}
+                      >
+                        <span
+                          className={`w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                            rule.met ? 'bg-emerald-500 text-black' : 'bg-white/10 text-transparent'
+                          }`}
+                        >
+                          <Check size={9} strokeWidth={3} />
+                        </span>
+                        <span>{rule.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Поле 4: Согласие + кнопка создания аккаунта */}
+          <AnimatePresence initial={false}>
+            {showTermsAndSubmit && (
+              <motion.div
+                key="field-terms-submit"
+                variants={progressiveVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="overflow-hidden"
+              >
+                <div className="flex flex-col gap-4 pt-1">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={agreedToTerms}
+                      onChange={(e) => {
+                        setAgreedToTerms(e.target.checked)
+                        if (error) setError(null)
+                      }}
+                      className="mt-0.5 w-4 h-4 rounded bg-[#0e0e12] border border-white/25 accent-[#d76737] cursor-pointer shrink-0"
+                    />
+                    <span className="text-[12px] text-white/65 leading-snug">
+                      Я принимаю{' '}
+                      <Link href="/legal#terms" className="text-[#d76737] hover:underline font-medium">
+                        Условия использования
+                      </Link>{' '}
+                      и{' '}
+                      <Link href="/legal#privacy" className="text-[#d76737] hover:underline font-medium">
+                        Политику конфиденциальности
+                      </Link>
+                    </span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full h-12 px-6 rounded-2xl bg-[#d76737] hover:bg-[#e0784b] disabled:opacity-60 text-black text-[15px] font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer border-none active:scale-[0.99]"
+                  >
+                    {busy ? (
+                      <>
+                        <Loader2 size={16} className="animate-spin text-black" />
+                        <span>Создаём аккаунт...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Создать аккаунт</span>
+                        <ArrowRight size={16} />
+                      </>
+                    )}
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Кнопка «Продолжить →» пока не раскрыты финальные поля */}
+          {!showTermsAndSubmit && (
+            <button
+              type="button"
+              onClick={handleContinueProgression}
+              disabled={checkingUsername || (showNameField && showPasswordField && !allPasswordRulesMet)}
+              className={`w-full h-11 px-5 rounded-2xl text-[14px] font-semibold flex items-center justify-center gap-2 transition-all border ${
+                showPasswordField
+                  ? 'bg-white/[0.04] border-white/[0.1] text-white/45 cursor-not-allowed'
+                  : 'bg-[#d76737] hover:bg-[#e0784b] border-[#d76737] text-black cursor-pointer active:scale-[0.99]'
+              }`}
+            >
+              <span>Продолжить</span>
+              <ArrowRight size={15} />
+            </button>
+          )}
+        </form>
+      ) : (
+        /* ── РЕЖИМ «ВОЙТИ» ── */
+        <form onSubmit={handleSigninSubmit} noValidate className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="reg-displayName" className="text-[12px] font-semibold text-[#86868b] uppercase tracking-wider">
-              Имя летописца (необязательно)
+            <label
+              htmlFor="signin-username"
+              className="text-[12px] font-semibold text-white/65 tracking-wide flex items-center gap-1.5"
+            >
+              <UserRound size={13} className="text-white/50" />
+              <span>Никнейм или email</span>
             </label>
-            <input
-              id="reg-displayName"
-              type="text"
-              name="displayName"
-              aria-label="Имя летописца"
-              autoComplete="name"
-              value={displayName}
-              placeholder="Алексей"
-              onChange={(e) => {
-                setDisplayName(e.target.value)
-                if (error) setError(null)
-              }}
-              className="w-full px-4 py-3 rounded-2xl bg-[#1c1c1f] border border-white/[0.08] text-[#f5f5f7] text-[14px] outline-none focus:border-[#f56900] focus:ring-1 focus:ring-[#f56900]/30 transition-all"
-            />
+            <div className="relative flex items-center">
+              <span className="absolute left-3.5 text-white/40 font-mono text-[15px] select-none pointer-events-none">
+                @
+              </span>
+              <input
+                id="signin-username"
+                type="text"
+                name="username"
+                aria-label="Никнейм"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={username}
+                placeholder="cernavation"
+                onChange={(e) => {
+                  const val = e.target.value.replace(/^@+/, '')
+                  setUsername(val)
+                  if (error) setError(null)
+                }}
+                className="w-full pl-8 pr-4 py-3 rounded-2xl bg-[#0e0e12] border border-white/[0.12] focus:border-[#d76737] text-white text-[16px] sm:text-[15px] font-mono outline-none transition-colors placeholder:text-white/25"
+              />
+            </div>
           </div>
 
-          {/* Поле «Пароль» */}
           <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="reg-password" className="text-[12px] font-semibold text-[#86868b] uppercase tracking-wider flex items-center gap-1.5">
-                <Lock size={13} /> Мастер-пароль
-              </label>
-              {password && (
-                <span className={`text-[11px] font-mono ${passwordStrength.color.replace('bg-', 'text-')}`}>
-                  {passwordStrength.label}
-                </span>
-              )}
-            </div>
+            <label
+              htmlFor="signin-password"
+              className="text-[12px] font-semibold text-white/65 tracking-wide flex items-center gap-1.5"
+            >
+              <Lock size={13} className="text-white/50" />
+              <span>Пароль</span>
+            </label>
             <div className="relative flex items-center">
               <input
-                id="reg-password"
+                id="signin-password"
                 type={showPassword ? 'text' : 'password'}
                 name="password"
                 aria-label="Пароль"
-                autoComplete="new-password"
+                autoComplete="current-password"
                 value={password}
-                placeholder="Минимум 8 символов"
+                placeholder="Твой пароль"
                 onChange={(e) => {
                   setPassword(e.target.value)
                   if (error) setError(null)
                 }}
-                className="w-full pl-4 pr-11 py-3 rounded-2xl bg-[#1c1c1f] border border-white/[0.08] text-[#f5f5f7] text-[14px] outline-none focus:border-[#f56900] focus:ring-1 focus:ring-[#f56900]/30 transition-all font-mono"
+                className="w-full pl-4 pr-11 py-3 rounded-2xl bg-[#0e0e12] border border-white/[0.12] focus:border-[#d76737] text-white text-[16px] sm:text-[15px] outline-none transition-colors placeholder:text-white/25"
               />
               <button
                 type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-2 text-[#86868b] hover:text-[#f5f5f7] p-2 min-w-[36px] min-h-[36px] flex items-center justify-center cursor-pointer transition-colors"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-2 text-white/50 hover:text-white p-2 min-w-[36px] min-h-[36px] flex items-center justify-center cursor-pointer transition-colors"
                 aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
               >
                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
+          </div>
 
-            {/* Индикатор надёжности */}
-            {password && (
-              <div className="flex items-center gap-1.5 mt-1.5">
-                <div
-                  className={`h-1 flex-1 rounded-full transition-all duration-300 ${
-                    passwordStrength.level >= 1 ? passwordStrength.color : 'bg-white/10'
-                  }`}
-                />
-                <div
-                  className={`h-1 flex-1 rounded-full transition-all duration-300 ${
-                    passwordStrength.level >= 2 ? passwordStrength.color : 'bg-white/10'
-                  }`}
-                />
-                <div
-                  className={`h-1 flex-1 rounded-full transition-all duration-300 ${
-                    passwordStrength.level >= 3 ? passwordStrength.color : 'bg-white/10'
-                  }`}
-                />
-              </div>
+          <button
+            type="submit"
+            disabled={busy}
+            className="mt-1 w-full h-12 px-6 rounded-2xl bg-[#d76737] hover:bg-[#e0784b] disabled:opacity-60 text-black text-[15px] font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer border-none active:scale-[0.99]"
+          >
+            {busy ? (
+              <>
+                <Loader2 size={16} className="animate-spin text-black" />
+                <span>Входим...</span>
+              </>
+            ) : (
+              <>
+                <span>Войти</span>
+                <ArrowRight size={16} />
+              </>
             )}
-          </div>
-
-          {/* Кнопка шага 1 */}
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={busy}
-              aria-label="Далее: выбор аватара"
-              className="w-full py-3.5 px-6 min-h-[44px] rounded-full text-[14px] font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer border-none shadow-lg active:scale-[0.98] bg-[#f56900] hover:bg-[#ff7b1a] text-white shadow-[0_4px_24px_rgba(245,105,0,0.35)]"
-            >
-              <span>Далее: выбор аватара</span>
-              <ChevronRight size={16} />
-            </button>
-          </div>
-
-          <div className="text-center pt-1">
-            <button
-              type="button"
-              onClick={handleGuest}
-              className="text-[12px] text-[#86868b] hover:text-[#f5f5f7] transition-colors cursor-pointer bg-transparent border-none py-2 min-h-[36px] hover:underline"
-            >
-              Или войти как гость (быстрый демо-режим без пароля)
-            </button>
-          </div>
+          </button>
         </form>
       )}
 
-      {/* ── РЕГИСТРАЦИЯ: ШАГ 2 (registrationStep === 2) ── */}
-      {isRegister && registrationStep === 2 && (
-        <form onSubmit={handleStep2Submit} noValidate className="flex flex-col gap-4">
-          <div className="flex items-center justify-between text-xs text-[#86868b] mb-1">
-            <button
-              type="button"
-              onClick={() => setRegistrationStep(1)}
-              aria-label="Вернуться к шагу 1"
-              className="text-[#2997ff] hover:underline flex items-center gap-1 cursor-pointer border-none bg-transparent min-h-[36px]"
-            >
-              <ArrowLeft size={12} /> Вернуться к шагу 1
-            </button>
-            <span className="font-mono text-[#f56900]">Шаг 2 из 2</span>
-          </div>
-
-          <h3 className="text-[15px] font-semibold text-[#f5f5f7]">
-            Шаг 2 из 2 · Выбери цвет профиля
-          </h3>
-
-          {/* Выбор цвета аватара */}
-          <div className="flex flex-col gap-1.5 pt-1">
-            <label className="text-[12px] font-semibold text-[#86868b] uppercase tracking-wider">
-              Цвет персонального пламени
-            </label>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {AVATAR_PALETTE.map((item) => {
-                const isSelected = selectedAvatarColor === item.color
-                return (
-                  <button
-                    key={item.color}
-                    type="button"
-                    onClick={() => setSelectedAvatarColor(item.color)}
-                    className={`w-9 h-9 min-w-[36px] min-h-[36px] rounded-full transition-transform cursor-pointer relative flex items-center justify-center border-none ${
-                      isSelected ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#121214]' : 'hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: item.color }}
-                    title={item.name}
-                    aria-label={`Выбрать цвет: ${item.name}`}
-                  >
-                    {isSelected && <Check size={14} className="text-white drop-shadow" />}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Согласие с правилами */}
-          <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={agreedToTerms}
-              onChange={(e) => setAgreedToTerms(e.target.checked)}
-              className="mt-0.5 w-4 h-4 rounded bg-[#1c1c1f] border border-white/20 accent-[#f56900] cursor-pointer"
-            />
-            <span className="text-[12px] text-[#86868b] leading-tight">
-              Согласен с{' '}
-              <Link href="/legal#terms" className="text-[#2997ff] hover:underline">
-                Условиями сервиса
-              </Link>{' '}
-              и{' '}
-              <Link href="/legal#privacy" className="text-[#2997ff] hover:underline">
-                Политикой конфиденциальности
-              </Link>
-            </span>
-          </label>
-
-          {/* Кнопка завершения регистрации */}
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full py-3.5 px-6 min-h-[44px] rounded-full text-[14px] font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer border-none shadow-lg active:scale-[0.98] bg-[#f56900] hover:bg-[#ff7b1a] text-white shadow-[0_4px_24px_rgba(245,105,0,0.35)]"
-            >
-              {busy ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" />
-                  <span>Создание профиля...</span>
-                </>
-              ) : (
-                <>
-                  <span>Зажечь свой стрик и начать</span>
-                  <ArrowRight size={15} />
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Безопасность */}
-      <div className="mt-6 pt-4 border-t border-white/[0.06] flex items-center gap-2 text-[11px] font-mono text-[#86868b]">
+      {/* Чистая подпись приватности */}
+      <div className="mt-6 pt-4 border-t border-white/[0.08] flex items-center gap-2 text-[11px] text-white/45">
         <ShieldCheck size={14} className="text-emerald-400 shrink-0" />
-        <span>Local-first: Web Crypto API на твоём чипе. Мы не читаем твои записи.</span>
+        <span>Приватный контур Supabase Auth · Без рекламы и сторонних трекеров</span>
       </div>
     </div>
   )
