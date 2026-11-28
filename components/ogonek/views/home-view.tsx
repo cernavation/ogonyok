@@ -24,7 +24,11 @@ import {
   type FriendFeedPost,
 } from '@/lib/ogonek/social'
 import { scopedDayCommentTarget } from '@/lib/ogonek/comments'
-import { subscribeToCommentsRealtime } from '@/lib/supabase/api'
+import {
+  fetchSocialFeedWithFallback,
+  subscribeToCommentsRealtime,
+  subscribeToReactionsRealtime,
+} from '@/lib/supabase/api'
 import { NotificationsPopover } from '../notifications'
 
 const FocusHistoryModal = dynamic(
@@ -95,6 +99,7 @@ export function HomeView({
     currentUser,
     loadDaysFromCloud,
     loadCommentsForTargets,
+    loadReactionsForTargets,
     markAllNotificationsRead,
     markNotificationRead,
     markFeedTabViewed,
@@ -340,6 +345,21 @@ export function HomeView({
     state.lastViewedFollowingFeedAt,
   ])
 
+  // Обновляем ленту после гидрации Supabase-сессии или социального графа
+  const socialGraphSig = `${(state.friendIds ?? []).length}:${(state.followingIds ?? []).length}`
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onHydrated = () => setFeedReloadNonce((n) => n + 1)
+    window.addEventListener('ogonek:auth-hydrated', onHydrated)
+    return () => window.removeEventListener('ogonek:auth-hydrated', onHydrated)
+  }, [])
+
+  useEffect(() => {
+    if (filter === 'Друзья' || filter === 'Подписки') {
+      setFeedReloadNonce((n) => n + 1)
+    }
+  }, [socialGraphSig])
+
   // Загрузка реальной хронологической ленты «Друзья» из Supabase (public + friends + group участника)
   useEffect(() => {
     if (filter !== 'Друзья') return
@@ -352,11 +372,11 @@ export function HomeView({
     const fetchFriendsFeed = async () => {
       setLoadingFriendFeed(true)
       try {
-        const posts = await getFriendFeedPosts({
+        const posts = await fetchSocialFeedWithFallback({
           viewerId: currentUserId,
           tab: 'friends',
           groupId: selectedGroupFilter || undefined,
-          limit: 50,
+          limit: 30,
         })
         if (cancelled) return
         setServerFriendDays(Array.isArray(posts) ? posts.map(mapFeedPostToDay) : [])
@@ -385,9 +405,10 @@ export function HomeView({
     const fetchFollowingFeed = async () => {
       setLoadingFollowingFeed(true)
       try {
-        const posts = await getFollowingFeedPosts({
+        const posts = await fetchSocialFeedWithFallback({
           viewerId: currentUserId,
-          limit: 40,
+          tab: 'following',
+          limit: 30,
         })
         if (cancelled) return
         setServerFollowingDays(Array.isArray(posts) ? posts.map(mapFeedPostToDay) : [])
@@ -552,16 +573,31 @@ export function HomeView({
     return filteredDays.slice(0, visibleCount)
   }, [filteredDays, visibleCount])
 
-  // Гидрация реальных комментариев и счётчиков 💬 для видимых дней + Realtime-обновление
+  // Гидрация реальных комментариев (💬) и реакций (🔥) для видимых дней + Realtime-обновление
   const visibleCommentTargetHints = useMemo(() => {
     const hints: Record<string, string | null> = {}
     for (const d of visibleDays) {
-      const ownerId = d.user_id || d.userId || (d as any).author?.id || currentUserId || null
+      const candidates = [
+        d.user_id,
+        d.userId,
+        (d as any).author?.id,
+        currentUserId,
+        currentUser?.id,
+        state.auth.activeAccountId,
+      ]
+      const ownerId =
+        candidates.find(
+          (v) =>
+            typeof v === 'string' &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+        ) ||
+        candidates.find((v) => typeof v === 'string' && v.trim().length > 0) ||
+        null
       const targetKey = scopedDayCommentTarget(d.id, ownerId)
       hints[targetKey] = ownerId
     }
     return hints
-  }, [visibleDays, currentUserId])
+  }, [visibleDays, currentUserId, currentUser?.id, state.auth.activeAccountId])
 
   const visibleCommentTargetsKey = useMemo(
     () => Object.keys(visibleCommentTargetHints).sort().join('|'),
@@ -576,36 +612,62 @@ export function HomeView({
     if (targets.length === 0) return
 
     let cancelled = false
-    void loadCommentsForTargets(targets, visibleCommentTargetHints).catch(() => {})
+    const hydrateTargets = () => {
+      if (cancelled) return
+      void loadCommentsForTargets(targets, visibleCommentTargetHints).catch(() => {})
+      void loadReactionsForTargets(targets).catch(() => {})
+    }
+    hydrateTargets()
 
     let rtTimer: ReturnType<typeof setTimeout> | null = null
-    const unsubscribe = subscribeToCommentsRealtime(() => {
+    const unsubscribeComments = subscribeToCommentsRealtime(() => {
       if (rtTimer) clearTimeout(rtTimer)
       rtTimer = setTimeout(() => {
         if (!cancelled) {
           void loadCommentsForTargets(targets, visibleCommentTargetHints).catch(() => {})
         }
-      }, 260)
+      }, 240)
     })
 
-    const onAuthHydrated = () => {
-      if (!cancelled) {
-        void loadCommentsForTargets(targets, visibleCommentTargetHints).catch(() => {})
+    let rtReactTimer: ReturnType<typeof setTimeout> | null = null
+    const unsubscribeReactions = subscribeToReactionsRealtime(() => {
+      if (rtReactTimer) clearTimeout(rtReactTimer)
+      rtReactTimer = setTimeout(() => {
+        if (!cancelled) {
+          void loadReactionsForTargets(targets).catch(() => {})
+        }
+      }, 180)
+    })
+
+    const onAuthHydrated = () => hydrateTargets()
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        hydrateTargets()
       }
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('ogonek:auth-hydrated', onAuthHydrated)
+      document.addEventListener('visibilitychange', onVisibilityChange)
     }
 
     return () => {
       cancelled = true
       if (rtTimer) clearTimeout(rtTimer)
+      if (rtReactTimer) clearTimeout(rtReactTimer)
       if (typeof window !== 'undefined') {
         window.removeEventListener('ogonek:auth-hydrated', onAuthHydrated)
+        document.removeEventListener('visibilitychange', onVisibilityChange)
       }
-      unsubscribe()
+      unsubscribeComments()
+      unsubscribeReactions()
     }
-  }, [visibleCommentTargetsKey, currentUserId, loadCommentsForTargets, visibleCommentTargetHints])
+  }, [
+    visibleCommentTargetsKey,
+    currentUserId,
+    loadCommentsForTargets,
+    loadReactionsForTargets,
+    visibleCommentTargetHints,
+  ])
 
   // Infinite scroll chunk loading sentinel
   useEffect(() => {
@@ -656,13 +718,19 @@ export function HomeView({
     setFilter(tab)
     setVisibleCount(CHUNK_SIZE)
     if (tab === 'Друзья') {
+      setSelectedGroupFilter(null)
+      if (serverFriendDays.length === 0) setLoadingFriendFeed(true)
       setFriendsUnread(0)
       markFeedTabViewed?.('friends')
       setFeedReloadNonce((n) => n + 1)
     } else if (tab === 'Подписки') {
+      setSelectedGroupFilter(null)
+      if (serverFollowingDays.length === 0) setLoadingFollowingFeed(true)
       setFollowingUnread(0)
       markFeedTabViewed?.('following')
       setFeedReloadNonce((n) => n + 1)
+    } else {
+      setSelectedGroupFilter(null)
     }
   }
 

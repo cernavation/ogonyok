@@ -56,6 +56,8 @@ import {
   toggleCommentLikeInDb,
   toggleCommentReactionInDb,
   deleteCommentInDb,
+  fetchReactionsForTargets,
+  toggleDayReactionInDb,
   type DirectMessageRecord,
   type OfficialBroadcastRecord,
 } from '../supabase/api.ts'
@@ -308,6 +310,14 @@ let visibilityMutationSeq = 0
 let cloudDaysLoadSeq = 0
 const pendingVisibilityUpdates = new Map<number, PendingVisibilityEntry>()
 const VISIBILITY_GUARD_WINDOW_MS = 15_000
+
+let reactionMutationSeq = 0
+const pendingReactionTargets = new Map<string, number>()
+const UUID_TARGET_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function isDayReactionTarget(target: string): boolean {
+  return /^(?:u:[^:]+:)?day:\d+(?::(?:pride|grat):\d+)?$/i.test((target || '').trim())
+}
 
 function markPendingVisibilityMutation(dayId: number): number {
   const seq = ++visibilityMutationSeq
@@ -564,6 +574,18 @@ async function hydrateStateFromSupabaseSession(
           ? dbProfile.in_leaderboard
           : cachedState.profile.inLeaderboard,
       verified: isCerna ? true : (dbProfile?.verified ?? cachedState.profile.verified),
+      streak: Math.max(
+        Number(dbProfile?.streak_count ?? 0) || 0,
+        Number(dbProfile?.streak ?? 0) || 0,
+        Number(cachedState.profile?.streak_count ?? 0) || 0,
+        Number(cachedState.profile?.streak ?? 0) || 0
+      ),
+      streak_count: Math.max(
+        Number(dbProfile?.streak_count ?? 0) || 0,
+        Number(dbProfile?.streak ?? 0) || 0,
+        Number(cachedState.profile?.streak_count ?? 0) || 0,
+        Number(cachedState.profile?.streak ?? 0) || 0
+      ),
       subscription_tier: dbSubscriptionTier,
       subscription_expires_at: dbSubscriptionExpiresAt,
       subscription_valid_until: dbSubscriptionExpiresAt,
@@ -935,7 +957,11 @@ function stripLegacyDemoComments(state: OgonekStoreState): OgonekStoreState {
  * Преобразование карточки дня из базы Supabase в модель Day стора
  */
 export function mapCloudDayToDay(row: any): Day {
-  const dayId = Number(row.client_id || row.day_number || row.id)
+  const parsedClient = row.client_id != null ? Number(row.client_id) : NaN
+  const dayId =
+    Number.isFinite(parsedClient) && parsedClient > 0
+      ? parsedClient
+      : Number(row.day_number) || Number(row.id) || 1
   const sortEntries = (a: any, b: any) => {
     const posA = typeof a?.position === 'number' && !Number.isNaN(a.position) ? a.position : Number.MAX_SAFE_INTEGER
     const posB = typeof b?.position === 'number' && !Number.isNaN(b.position) ? b.position : Number.MAX_SAFE_INTEGER
@@ -1623,7 +1649,8 @@ export function useOgonekStore() {
             new Date(b.dateISO!).getTime() - new Date(a.dateISO!).getTime()
         )
 
-        const newStreak = calculateStreak(nextDays)
+        const maxDayNum = nextDays.reduce((max, d) => Math.max(max, d.id), 0)
+        const newStreak = Math.max(calculateStreak(nextDays), maxDayNum, nextDays.length)
 
         return {
           ...prev,
@@ -1711,10 +1738,16 @@ export function useOgonekStore() {
 
       if (supabase && uid) {
         try {
-          const currentStreak = calculateStreak(getSnapshot().days)
+          const currentDays = getSnapshot().days
+          const maxDayNum = currentDays.reduce((max, d) => Math.max(max, d.id), 0)
+          const currentStreak = Math.max(calculateStreak(currentDays), maxDayNum, currentDays.length)
           await supabase
             .from('profiles')
-            .update({ streak_count: currentStreak, updated_at: new Date().toISOString() })
+            .update({
+              streak_count: currentStreak,
+              streak: currentStreak,
+              updated_at: new Date().toISOString(),
+            })
             .eq('id', uid)
         } catch {}
       }
@@ -3945,17 +3978,90 @@ export function useOgonekStore() {
   }, [updateStore])
 
   /**
+   * Батч-гидрация реакций из `public.reactions` для видимых карточек дней.
+   */
+  const loadReactionsForTargets = useCallback(
+    async (targets: string[]): Promise<{ ok: boolean; error?: string }> => {
+      const cleanTargets = Array.from(
+        new Set(targets.filter((t) => typeof t === 'string' && t.trim().length > 0))
+      )
+      if (cleanTargets.length === 0) return { ok: true }
+
+      const seqBeforeByTarget = new Map<string, number>()
+      for (const t of cleanTargets) {
+        seqBeforeByTarget.set(t, pendingReactionTargets.get(t) ?? 0)
+      }
+
+      const snap = getSnapshot()
+      const uid = snap.auth?.activeAccountId || null
+      const res = await fetchReactionsForTargets(cleanTargets, uid)
+      if (!res.ok) {
+        return { ok: false, error: res.error }
+      }
+
+      updateStore((prev) => {
+        const nextDayReactions: ReactionCounts = { ...(prev.dayReactions ?? {}) }
+        const nextMyReactions: MyReactions = { ...(prev.myReactions ?? {}) }
+        let changed = false
+
+        for (const t of cleanTargets) {
+          if ((pendingReactionTargets.get(t) ?? 0) !== (seqBeforeByTarget.get(t) ?? 0)) {
+            continue
+          }
+          const fetchedCounts = res.countsByTarget[t] ?? {}
+          const fetchedMine = res.myReactionsByTarget[t] ?? []
+
+          const prevCounts = nextDayReactions[t] ?? {}
+          const prevMine = nextMyReactions[t] ?? []
+
+          if (JSON.stringify(prevCounts) !== JSON.stringify(fetchedCounts)) {
+            if (Object.keys(fetchedCounts).length > 0) {
+              nextDayReactions[t] = fetchedCounts
+            } else {
+              delete nextDayReactions[t]
+            }
+            changed = true
+          }
+
+          if (JSON.stringify(prevMine) !== JSON.stringify(fetchedMine)) {
+            if (fetchedMine.length > 0) {
+              nextMyReactions[t] = fetchedMine
+            } else {
+              delete nextMyReactions[t]
+            }
+            changed = true
+          }
+        }
+
+        if (!changed) return prev
+        return {
+          ...prev,
+          dayReactions: nextDayReactions,
+          myReactions: nextMyReactions,
+        }
+      })
+
+      return { ok: true }
+    },
+    [updateStore]
+  )
+
+  /**
    * ЖИВЫЕ РЕАКЦИИ:
-   * Переключает реакцию пользователя на цель (день или отдельную запись).
-   * target: "day:12" | "day:12:pride:0" | "day:12:grat:2"
+   * Переключает реакцию пользователя на цель (день или отдельную запись)
+   * и синхронизирует INSERT/DELETE с `public.reactions` в Supabase (с откатом при ошибке).
+   * target: "u:<ownerUuid>:day:<dayClientId>" | "day:12" | "day:12:pride:0" | "day:12:grat:2"
    * Возвращает true, если реакция теперь активна.
    */
   const toggleReaction = useCallback(
-    (target: string, emojiId: string): boolean => {
+    (target: string, emojiId: string, onError?: (error: string) => void): boolean => {
       if (!target || !emojiId) return false
       const current = getSnapshot()
-      const mineBefore = current.myReactions[target] ?? []
-      const willBeActive = !mineBefore.includes(emojiId)
+      const prevCountsSnapshot: Record<string, number> = { ...(current.dayReactions[target] ?? {}) }
+      const prevMineSnapshot: string[] = [...(current.myReactions[target] ?? [])]
+      const willBeActive = !prevMineSnapshot.includes(emojiId)
+      const seq = ++reactionMutationSeq
+      pendingReactionTargets.set(target, seq)
 
       updateStore((prev) => {
         const countsForTarget: Record<string, number> = { ...(prev.dayReactions[target] ?? {}) }
@@ -3992,6 +4098,57 @@ export function useOgonekStore() {
 
         return { ...prev, dayReactions, myReactions }
       })
+
+      if (isDayReactionTarget(target)) {
+        const uid = current.auth?.activeAccountId || null
+        const isGuest = !uid || uid.startsWith('anon-') || uid.startsWith('acct-guest')
+        if (!isGuest && (UUID_TARGET_RE.test(uid) || typeof window !== 'undefined')) {
+          void toggleDayReactionInDb({
+            userId: uid,
+            targetKey: target,
+            emojiId,
+            willReact: willBeActive,
+          }).then((res) => {
+            if (pendingReactionTargets.get(target) !== seq) return
+            if (!res.ok) {
+              updateStore((prev) => {
+                const dayReactions: ReactionCounts = { ...prev.dayReactions }
+                const myReactions: MyReactions = { ...prev.myReactions }
+                if (Object.keys(prevCountsSnapshot).length > 0) {
+                  dayReactions[target] = prevCountsSnapshot
+                } else {
+                  delete dayReactions[target]
+                }
+                if (prevMineSnapshot.length > 0) {
+                  myReactions[target] = prevMineSnapshot
+                } else {
+                  delete myReactions[target]
+                }
+                return { ...prev, dayReactions, myReactions }
+              })
+              onError?.(res.error || 'Не удалось сохранить реакцию')
+              return
+            }
+            if (res.counts !== undefined && res.myReactions !== undefined) {
+              updateStore((prev) => {
+                const dayReactions: ReactionCounts = { ...prev.dayReactions }
+                const myReactions: MyReactions = { ...prev.myReactions }
+                if (Object.keys(res.counts!).length > 0) {
+                  dayReactions[target] = res.counts!
+                } else {
+                  delete dayReactions[target]
+                }
+                if (res.myReactions!.length > 0) {
+                  myReactions[target] = res.myReactions!
+                } else {
+                  delete myReactions[target]
+                }
+                return { ...prev, dayReactions, myReactions }
+              })
+            }
+          })
+        }
+      }
 
       return willBeActive
     },
@@ -8380,6 +8537,7 @@ export function useOgonekStore() {
           }
 
           let finalCount = mapped.length
+          let syncedStreak = 0
           updateStore((prev) => {
             const safeDays = mergePreservingPendingVisibility(
               prev.days,
@@ -8387,7 +8545,9 @@ export function useOgonekStore() {
               mutSeqAtLoadStart
             )
             finalCount = safeDays.length
-            const nextStreak = calculateStreak(safeDays)
+            const maxDayNum = safeDays.reduce((max, d) => Math.max(max, d.id), 0)
+            const nextStreak = Math.max(calculateStreak(safeDays), maxDayNum, safeDays.length)
+            syncedStreak = nextStreak
             return {
               ...prev,
               days: safeDays,
@@ -8398,6 +8558,24 @@ export function useOgonekStore() {
               },
             }
           }, true)
+          if (
+            syncedStreak > 0 &&
+            UUID_TARGET_RE.test(uid) &&
+            syncedStreak >
+              Math.max(
+                Number((snap.profile as any)?.streak_count ?? 0) || 0,
+                Number((snap.profile as any)?.streak ?? 0) || 0
+              )
+          ) {
+            void supabase
+              .from('profiles')
+              .update({
+                streak_count: syncedStreak,
+                streak: syncedStreak,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', uid)
+          }
           return { ok: true, count: finalCount }
         }
         return { ok: false, count: 0, error: daysRes.error }
@@ -9005,6 +9183,7 @@ export function useOgonekStore() {
     updateChatSettings,
     deliverScheduledMessages,
     setDifficultyLevel,
+    loadReactionsForTargets,
     toggleReaction,
     getReactionsFor,
     getMyReactionsFor,
