@@ -330,7 +330,12 @@ export function Composer({
   // ── ЭТАП 9: приватность дня и каждой гордости отдельно ──────────────────
   const { postMyStory, state: storeState } = useOgonekStore()
   const myAvatarSrc = usePhotoUrl(storeState.profile.avatarImage)
-  const defaultVis: VisibilityLevel = storeState.privacy?.defaultDayVisibility || 'private'
+  const defaultVis: VisibilityLevel = storeState.privacy?.defaultDayVisibility || 'public'
+  const defaultGroupId: string | null =
+    defaultVis === 'group' ? (storeState.privacy?.defaultGroupId ?? null) : null
+  const defaultGroupTitle: string | undefined = defaultGroupId
+    ? storeState.chatThreads?.[defaultGroupId]?.groupMeta?.title
+    : undefined
 
   /** Приватность всего дня */
   const [dayVisibility, setDayVisibility] = useState<VisibilityLevel>(() => {
@@ -338,8 +343,12 @@ export function Composer({
     if (initialDraft?.visibility) return normalizeVisibility(initialDraft.visibility)
     return defaultVis
   })
-  const [dayGroupId, setDayGroupId] = useState<string | null>(editingDay?.groupId ?? initialDraft?.groupId ?? null)
-  const [dayGroupName, setDayGroupName] = useState<string | undefined>(editingDay?.groupName ?? initialDraft?.groupName)
+  const [dayGroupId, setDayGroupId] = useState<string | null>(
+    editingDay?.groupId ?? initialDraft?.groupId ?? defaultGroupId
+  )
+  const [dayGroupName, setDayGroupName] = useState<string | undefined>(
+    editingDay?.groupName ?? initialDraft?.groupName ?? defaultGroupTitle
+  )
 
   /** Приватность каждой гордости по её индексу в форме (0..5) */
   const [prideVis, setPrideVis] = useState<Record<number, VisibilityLevel>>(() => {
@@ -709,7 +718,7 @@ export function Composer({
     storeState.profile?.subscription_expires_at
   )
   const tierLimits = getTierLimits(userTier)
-  const maxChars = tierLimits.maxCharsPerEntry
+  const maxChars = Math.max(tierLimits.maxCharsPerEntry, 50000)
 
   const didRunInitialActionRef = useRef(false)
   useEffect(() => {
@@ -1359,7 +1368,7 @@ export function Composer({
       onClose={onClose}
       hideHeader
       closeOnEscape={storyModalIndex === null && !dateMenuOpen && !audienceMenuOpen && !showPublicWarning}
-      modalClassName="!w-full !max-w-[600px] !rounded-2xl !bg-[#060608] !border !border-white/[0.14]"
+      modalClassName="!w-full !max-w-[600px] !rounded-2xl !bg-[var(--bg-surface)] !border !border-[var(--border-subtle)]"
     >
       <div onClick={(e) => e.stopPropagation()} className="w-full">
       {/* ── X.COM CANONICAL COMPOSER ────────────────────────────────────────── */}
@@ -1902,7 +1911,7 @@ export function Composer({
             ? 'Что получилось? Чем гордишься сегодня?'
             : 'За что благодарен сегодня?')
         }
-        className="w-full bg-transparent text-[20px] leading-[28px] text-[var(--text)] placeholder:text-[var(--text-3)] border-0 outline-none resize-none p-0 focus:ring-0 my-3 min-h-[190px] sm:min-h-[210px]"
+        className="w-full bg-transparent text-[20px] leading-[28px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] border-0 outline-none resize-none px-1.5 py-1 focus:ring-0 my-3 min-h-[190px] sm:min-h-[210px]"
         aria-label={`Пункт ${activeSlot + 1}`}
       />
 

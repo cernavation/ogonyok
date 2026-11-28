@@ -67,7 +67,7 @@ import {
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { useUserPresenceStatus } from '@/lib/supabase/presence'
 import { registerFriendProfile } from '@/lib/ogonek/friends'
-import { canMessageUser } from '@/lib/ogonek/privacy'
+import { canMessageUser, resolveWhoCanSeeOnline } from '@/lib/ogonek/privacy'
 import { DayCard } from '../day-card'
 import { EditProfileModal } from '../edit-profile-modal'
 import { FriendsManager } from '../friends-manager'
@@ -151,9 +151,15 @@ export function ProfileView({
   const [mutualFriendsCount, setMutualFriendsCount] = useState(0)
   const [loadingForeign, setLoadingForeign] = useState(false)
   const { ensureMutualFriendshipChat, syncSocialGraphFromCloud, startChatWithFriend } = useOgonekStore()
+  const isMutualWithForeign = Boolean(!isOwnProfile && foreignProfile?.id && ((storeState.friendIds ?? []).includes(foreignProfile.id) || (isFollowingUser && targetFollowsMe)))
   const foreignStatus = useUserPresenceStatus(
     !isOwnProfile ? (foreignProfile?.id || targetUserId || null) : null,
-    foreignProfile?.last_seen_at || null
+    foreignProfile?.last_seen_at || null,
+    {
+      viewerId: storeState.auth?.activeAccountId ?? null,
+      isMutualFriend: isMutualWithForeign,
+      whoCanSeeOnline: resolveWhoCanSeeOnline(foreignProfile),
+    }
   )
 
   // Свой профиль: всегда тянем честные счётчики подписок/читателей напрямую из Supabase `follows`
@@ -1068,7 +1074,7 @@ export function ProfileView({
                       }}
                       className={`px-4 py-1.5 rounded-full text-[14px] font-bold transition-all min-h-[36px] inline-flex items-center gap-1.5 ${
                         dmPerm.allowed
-                          ? 'bg-[#FF5C00] text-white hover:opacity-90 shadow-sm'
+                          ? 'bg-[#d76737] text-black hover:opacity-90 shadow-sm'
                           : 'border border-[var(--line)] bg-[var(--bg-elev)] text-[var(--text-3)] opacity-60 cursor-not-allowed'
                       }`}
                     >
@@ -1098,7 +1104,10 @@ export function ProfileView({
             <h2 className="text-[20px] font-[800] text-[var(--text)] tracking-tight">
               {displayProfile.displayName || (displayProfile.username ? `@${displayProfile.username}` : 'Пользователь')}
             </h2>
-            {displayProfile.verified && <VerifiedBadge size="sm" />}
+            {displayProfile.verified &&
+              (isOwnProfile || foreignProfile?.privacy?.showBadgesPublicly !== false) && (
+                <VerifiedBadge size="sm" />
+              )}
             {isMutualFriend && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-[#10b981]/15 text-[#10b981] border border-[#10b981]/30 flex-none shadow-sm">
                 🤝 Друзья
@@ -1207,13 +1216,17 @@ export function ProfileView({
               </span>
             </>
           )}
-          <span>·</span>
-          <DifficultyLevelBadge
-            level={displayProfile.difficultyLevel || displayProfile.level || 1}
-            isInteractive={isOwnProfile}
-            soundEnabled={soundEnabled}
-            onNotify={onNotify}
-          />
+          {(isOwnProfile || foreignProfile?.privacy?.showDifficultyLevelPublicly !== false) && (
+            <>
+              <span>·</span>
+              <DifficultyLevelBadge
+                level={displayProfile.difficultyLevel || displayProfile.level || 1}
+                isInteractive={isOwnProfile}
+                soundEnabled={soundEnabled}
+                onNotify={onNotify}
+              />
+            </>
+          )}
         </div>
 
         {/* Вкладки на всю ширину (Записи | Благодарности | Календарь | Друзья) */}
@@ -1428,7 +1441,7 @@ export function ProfileView({
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h3 className="font-bold text-base text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-                    <Flame className="w-5 h-5 text-[#FF5C00]" />
+                    <Flame className="w-5 h-5 text-[#d76737]" />
                     Карта огня (2+ года, 730 дней)
                   </h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
@@ -1465,14 +1478,14 @@ export function ProfileView({
                   {heatmapData.map((cell) => {
                     const bgClass =
                       cell.level === 4
-                        ? 'bg-[#FF5C00] shadow-[0_0_6px_rgba(255,92,0,0.5)]'
+                        ? 'bg-[#d76737] shadow-[0_0_6px_rgba(215,103,55,0.45)]'
                         : cell.level === 3
-                        ? 'bg-[#FF7A18]/80'
+                        ? 'bg-[#d76737]/75'
                         : cell.level === 2
-                        ? 'bg-[#FF5C00]/40'
+                        ? 'bg-[#d76737]/45'
                         : cell.level === 1
-                        ? 'bg-[#FF5C00]/20'
-                        : 'bg-zinc-200 dark:bg-zinc-800/80'
+                        ? 'bg-[#d76737]/20'
+                        : 'bg-[var(--bg-elevated)]'
 
                     return (
                       <span
@@ -1504,11 +1517,11 @@ export function ProfileView({
               <div className="flex items-center justify-between pt-3 border-t border-zinc-100 dark:border-zinc-800 text-xs text-zinc-500">
                 <span>Меньше огня</span>
                 <div className="flex items-center gap-1.5">
-                  <div className="w-3 h-3 rounded-sm bg-zinc-200 dark:bg-zinc-800" />
-                  <div className="w-3 h-3 rounded-sm bg-[#FF5C00]/20" />
-                  <div className="w-3 h-3 rounded-sm bg-[#FF5C00]/40" />
-                  <div className="w-3 h-3 rounded-sm bg-[#FF7A18]/80" />
-                  <div className="w-3 h-3 rounded-sm bg-[#FF5C00]" />
+                  <div className="w-3 h-3 rounded-sm bg-[var(--bg-elevated)]" />
+                  <div className="w-3 h-3 rounded-sm bg-[#d76737]/20" />
+                  <div className="w-3 h-3 rounded-sm bg-[#d76737]/45" />
+                  <div className="w-3 h-3 rounded-sm bg-[#d76737]/75" />
+                  <div className="w-3 h-3 rounded-sm bg-[#d76737]" />
                 </div>
                 <span>Больше огня</span>
               </div>
@@ -1545,7 +1558,7 @@ export function ProfileView({
                     День #{selectedDayModal.id}
                   </h3>
                   {dayAvgScale(selectedDayModal) !== null && (
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-[#FF5C00] text-white">
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-[#d76737] text-black">
                       ★ {dayAvgScale(selectedDayModal)}/10
                     </span>
                   )}

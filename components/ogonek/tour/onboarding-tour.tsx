@@ -1,20 +1,11 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowLeft, ArrowRight, Check, Sparkles, X } from 'lucide-react'
-import { playClick, playSuccess } from '@/lib/ogonek/sound'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowLeft, ArrowRight, X } from 'lucide-react'
+import { TOUR_STEPS } from '@/lib/ogonek/tour-data'
 import type { ViewId } from '@/lib/ogonek/types'
-import { TOUR_STEPS, type TourStep } from '@/lib/ogonek/tour-data'
-
-export { TOUR_STEPS, type TourStep }
-
-type TargetRect = {
-  x: number
-  y: number
-  width: number
-  height: number
-}
+import { playClick, playSuccess } from '@/lib/ogonek/sound'
 
 type Props = {
   isOpen: boolean
@@ -26,62 +17,23 @@ type Props = {
   onRequestDrawer?: (open: boolean) => void
 }
 
-/**
- * Улыбающийся Priday-маскот (SVG)
- */
-function SmilingFlameMascot({ size = 44 }: { size?: number }) {
-  return (
-    <motion.div
-      animate={{ y: [0, -4, 0] }}
-      transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-      className="shrink-0 select-none pointer-events-none drop-shadow-[0_4px_12px_rgba(255,106,26,0.35)]"
-      style={{ width: size, height: size }}
-    >
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 48 48"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id="flame-body-grad" x1="24" y1="4" x2="24" y2="44" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#FFA439" />
-            <stop offset="55%" stopColor="var(--accent, #FF6A1A)" />
-            <stop offset="100%" stopColor="#D93800" />
-          </linearGradient>
-          <radialGradient id="flame-glow-core" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#FFF275" stopOpacity="0.9" />
-            <stop offset="100%" stopColor="#FF7A00" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        {/* Тело пламени */}
-        <path
-          d="M24 4C24 4 14 15 14 26C14 34.8 19.5 41 24 41C28.5 41 34 34.8 34 26C34 15 24 4 24 4Z"
-          fill="url(#flame-body-grad)"
-        />
-        {/* Внутреннее свечение */}
-        <circle cx="24" cy="27" r="9.5" fill="url(#flame-glow-core)" />
-        {/* Глазки */}
-        <ellipse cx="20.5" cy="24" rx="2" ry="2.6" fill="#14171A" />
-        <ellipse cx="27.5" cy="24" rx="2" ry="2.6" fill="#14171A" />
-        {/* Блики в глазах */}
-        <circle cx="21.2" cy="23.2" r="0.8" fill="#FFFFFF" />
-        <circle cx="28.2" cy="23.2" r="0.8" fill="#FFFFFF" />
-        {/* Румяные щёчки */}
-        <ellipse cx="17.2" cy="27.5" rx="2.2" ry="1.3" fill="#FF4757" opacity="0.6" />
-        <ellipse cx="30.8" cy="27.5" rx="2.2" ry="1.3" fill="#FF4757" opacity="0.6" />
-        {/* Улыбка */}
-        <path
-          d="M21 28.2C21.8 30.6 26.2 30.6 27 28.2"
-          stroke="#14171A"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-        />
-      </svg>
-    </motion.div>
-  )
+type Rect = { x: number; y: number; width: number; height: number }
+
+function findVisibleTourElement(target: string, fallbackTarget?: string): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  const selectors = [target, ...(fallbackTarget ? [fallbackTarget] : [])]
+  for (const attr of selectors) {
+    const candidates = Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${attr}"]`))
+    for (const el of candidates) {
+      const style = window.getComputedStyle(el)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
+      const r = el.getBoundingClientRect()
+      if (r.width > 2 && r.height > 2) {
+        return el
+      }
+    }
+  }
+  return null
 }
 
 export function OnboardingTour({
@@ -93,161 +45,125 @@ export function OnboardingTour({
   onRequestNavigate,
   onRequestDrawer,
 }: Props) {
-  const [stepIndex, setStepIndex] = useState(0)
-  const [targetRect, setTargetRect] = useState<TargetRect | null>(null)
-  const [measuredBubbleHeight, setMeasuredBubbleHeight] = useState(250)
-  const bubbleRef = useRef<HTMLDivElement>(null)
-  const currentStep = TOUR_STEPS[stepIndex]
-  const retryTimerRef = useRef<NodeJS.Timeout | null>(null)
-  const retryCountRef = useRef(0)
+  const [stepIdx, setStepIdx] = useState(0)
+  const [rect, setRect] = useState<Rect | null>(null)
+  const [vp, setVp] = useState({ width: 1280, height: 800 })
+  const [mounted, setMounted] = useState(false)
 
-  // Замер фактической высоты пузыря для надёжного позиционирования
+  const currentStep = TOUR_STEPS[stepIdx] ?? TOUR_STEPS[0]
+  const totalSteps = TOUR_STEPS.length
+  const isFirst = stepIdx === 0
+  const isLast = stepIdx === totalSteps - 1
+
+  const reqComposerRef = useRef(onRequestComposer)
+  const reqNavRef = useRef(onRequestNavigate)
+  const reqDrawerRef = useRef(onRequestDrawer)
+  reqComposerRef.current = onRequestComposer
+  reqNavRef.current = onRequestNavigate
+  reqDrawerRef.current = onRequestDrawer
+
   useEffect(() => {
-    if (bubbleRef.current) {
-      const rect = bubbleRef.current.getBoundingClientRect()
-      if (rect.height > 0 && Math.abs(rect.height - measuredBubbleHeight) > 2) {
-        setMeasuredBubbleHeight(rect.height)
-      }
+    setMounted(true)
+  }, [])
+
+  const measureTarget = useCallback(() => {
+    if (typeof window === 'undefined' || !isOpen) return
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    setVp({ width: vw, height: vh })
+
+    const el = findVisibleTourElement(currentStep.target, currentStep.fallbackTarget)
+    if (!el) {
+      setRect(null)
+      return
     }
-  })
 
-  // Обеспечиваем открытие нужных контейнеров (Composer, Drawer, Home view) для текущего шага
-  const syncContainersForStep = useCallback(
-    (step: TourStep) => {
-      if (step.requiresComposer) {
-        onRequestComposer?.(true)
-      } else {
-        onRequestComposer?.(false)
-      }
+    const r = el.getBoundingClientRect()
+    const padX = currentStep.target === 'composer-pride' ? 14 : 10
+    const padY = currentStep.target === 'composer-pride' ? 12 : 8
+    const left = Math.max(4, r.left - padX)
+    const top = Math.max(4, r.top - padY)
+    const right = Math.min(vw - 4, r.right + padX)
+    const bottom = Math.min(vh - 4, r.bottom + padY)
+    const nextWidth = Math.max(0, right - left)
+    const nextHeight = Math.max(0, bottom - top)
 
-      if (step.requiredView) {
-        onRequestNavigate?.(step.requiredView)
-      }
+    if (nextWidth > 4 && nextHeight > 4) {
+      setRect({ x: left, y: top, width: nextWidth, height: nextHeight })
+    } else {
+      setRect(null)
+    }
+  }, [isOpen, currentStep.target, currentStep.fallbackTarget])
 
-      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768
-      if (isMobile && step.requiresDrawer) {
-        onRequestDrawer?.(true)
-      } else if (isMobile && !step.requiresDrawer) {
-        onRequestDrawer?.(false)
-      }
-    },
-    [onRequestComposer, onRequestNavigate, onRequestDrawer]
-  )
-
-  // Замер геометрии целевого элемента с точностью до 4px и ожиданием завершения анимаций
   useEffect(() => {
     if (!isOpen) return
-    syncContainersForStep(currentStep)
 
-    let cancelled = false
-    let attempts = 0
-    let ro: ResizeObserver | null = null
-
-    const updateRect = (el: HTMLElement) => {
-      const r = el.getBoundingClientRect()
-      if (r.width > 0 && r.height > 0) {
-        const padding = 4
-        setTargetRect({
-          x: Math.max(0, r.left - padding),
-          y: Math.max(0, r.top - padding),
-          width: r.width + padding * 2,
-          height: r.height + padding * 2,
-        })
-      }
+    reqDrawerRef.current?.(false)
+    if (currentStep.requiredView) {
+      reqNavRef.current?.(currentStep.requiredView)
     }
+    reqComposerRef.current?.(Boolean(currentStep.requiresComposer))
 
-    const findVisibleTarget = (): HTMLElement | null => {
-      const els = Array.from(
-        document.querySelectorAll(`[data-tour="${currentStep.target}"]`)
-      ) as HTMLElement[]
-      return (
-        els.find((e) => {
-          const r = e.getBoundingClientRect()
-          return r.width > 0 && r.height > 0
-        }) ||
-        els[0] ||
-        null
+    const timers: number[] = []
+    ;[50, 180, 380, 650].forEach((ms) => {
+      timers.push(
+        window.setTimeout(() => {
+          const el = findVisibleTourElement(currentStep.target, currentStep.fallbackTarget)
+          if (el && ms <= 180) {
+            try {
+              el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+            } catch {}
+          }
+          measureTarget()
+        }, ms)
       )
-    }
+    })
 
-    const check = () => {
-      if (cancelled) return
-      const el = findVisibleTarget()
-      if (el) {
-        updateRect(el)
-        if (!ro && typeof ResizeObserver !== 'undefined') {
-          ro = new ResizeObserver(() => {
-            if (!cancelled) updateRect(el)
-          })
-          ro.observe(el)
-        }
-      }
-
-      attempts++
-      // Продолжаем периодически калибровать координаты во время завершения анимаций (~450ms)
-      if (attempts < 9) {
-        setTimeout(check, 50)
-      } else if (!el) {
-        console.warn(
-          `[OnboardingTour] Target "${currentStep.target}" for step ${currentStep.id} (${currentStep.title}) not found on screen. Skipping step.`
-        )
-        if (stepIndex < TOUR_STEPS.length - 1) {
-          setStepIndex((i) => i + 1)
-        } else {
-          onComplete()
-        }
-      }
-    }
-
-    const timer = setTimeout(check, 40)
+    window.addEventListener('resize', measureTarget)
+    window.addEventListener('scroll', measureTarget, true)
     return () => {
-      cancelled = true
-      clearTimeout(timer)
-      if (ro) ro.disconnect()
+      timers.forEach((id) => clearTimeout(id))
+      window.removeEventListener('resize', measureTarget)
+      window.removeEventListener('scroll', measureTarget, true)
     }
-  }, [isOpen, stepIndex, currentStep, syncContainersForStep, onComplete])
+  }, [isOpen, stepIdx, currentStep.requiredView, currentStep.requiresComposer, currentStep.target, currentStep.fallbackTarget, measureTarget])
 
-  // Слушаем изменение размеров окна и скролл
+  const handleCloseClean = useCallback(() => {
+    playClick(soundEnabled)
+    reqDrawerRef.current?.(false)
+    reqComposerRef.current?.(false)
+    onClose()
+  }, [soundEnabled, onClose])
+
+  const handleCompleteClean = useCallback(() => {
+    playSuccess(soundEnabled)
+    reqDrawerRef.current?.(false)
+    reqComposerRef.current?.(false)
+    onComplete()
+  }, [soundEnabled, onComplete])
+
+  const handleNext = useCallback(() => {
+    if (isLast) {
+      handleCompleteClean()
+    } else {
+      playClick(soundEnabled)
+      setStepIdx((prev) => Math.min(totalSteps - 1, prev + 1))
+    }
+  }, [isLast, totalSteps, soundEnabled, handleCompleteClean])
+
+  const handlePrev = useCallback(() => {
+    if (!isFirst) {
+      playClick(soundEnabled)
+      setStepIdx((prev) => Math.max(0, prev - 1))
+    }
+  }, [isFirst, soundEnabled])
+
   useEffect(() => {
     if (!isOpen) return
-    const handleUpdate = () => {
-      if (!currentStep) return
-      const els = Array.from(
-        document.querySelectorAll(`[data-tour="${currentStep.target}"]`)
-      ) as HTMLElement[]
-      const el =
-        els.find((e) => {
-          const r = e.getBoundingClientRect()
-          return r.width > 0 && r.height > 0
-        }) || els[0]
-      if (el) {
-        const r = el.getBoundingClientRect()
-        if (r.width > 0 && r.height > 0) {
-          const padding = 4
-          setTargetRect({
-            x: Math.max(0, r.left - padding),
-            y: Math.max(0, r.top - padding),
-            width: r.width + padding * 2,
-            height: r.height + padding * 2,
-          })
-        }
-      }
-    }
-    window.addEventListener('resize', handleUpdate, { passive: true })
-    window.addEventListener('scroll', handleUpdate, { passive: true })
-    return () => {
-      window.removeEventListener('resize', handleUpdate)
-      window.removeEventListener('scroll', handleUpdate)
-    }
-  }, [isOpen, currentStep])
-
-  // Управление клавишами
-  useEffect(() => {
-    if (!isOpen) return
-    const handleKey = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        playClick(soundEnabled)
-        onClose()
+        e.preventDefault()
+        handleCloseClean()
       } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
         e.preventDefault()
         handleNext()
@@ -256,255 +172,213 @@ export function OnboardingTour({
         handlePrev()
       }
     }
-    window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
-  })
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOpen, handleCloseClean, handleNext, handlePrev])
 
-  if (!isOpen) return null
+  if (!isOpen || !mounted || typeof document === 'undefined') return null
 
-  const handleNext = () => {
-    playClick(soundEnabled)
-    if (stepIndex < TOUR_STEPS.length - 1) {
-      setStepIndex((i) => i + 1)
+  const cardWidth = Math.min(372, vp.width - 24)
+  const estCardHeight = currentStep.previewPills ? 228 : 188
+
+  let cardLeft = (vp.width - cardWidth) / 2
+  let cardTop = (vp.height - estCardHeight) / 2
+
+  if (rect) {
+    const spaceBelow = vp.height - (rect.y + rect.height)
+    const spaceAbove = rect.y
+    const spaceRight = vp.width - (rect.x + rect.width)
+    const spaceLeft = rect.x
+
+    if (spaceBelow >= estCardHeight + 24) {
+      cardTop = rect.y + rect.height + 16
+      cardLeft = rect.x + rect.width / 2 - cardWidth / 2
+    } else if (spaceAbove >= estCardHeight + 24) {
+      cardTop = rect.y - estCardHeight - 16
+      cardLeft = rect.x + rect.width / 2 - cardWidth / 2
+    } else if (spaceRight >= cardWidth + 24) {
+      cardLeft = rect.x + rect.width + 16
+      cardTop = rect.y + rect.height / 2 - estCardHeight / 2
+    } else if (spaceLeft >= cardWidth + 24) {
+      cardLeft = rect.x - cardWidth - 16
+      cardTop = rect.y + rect.height / 2 - estCardHeight / 2
     } else {
-      playSuccess(soundEnabled)
-      onComplete()
-    }
-  }
-
-  const handlePrev = () => {
-    playClick(soundEnabled)
-    if (stepIndex > 0) {
-      setStepIndex((i) => i - 1)
-    }
-  }
-
-  const handleSkip = () => {
-    playClick(soundEnabled)
-    onClose()
-  }
-
-  // Расчёт позиции тултипа с защитой от вылезания за пределы экрана
-  const winW = typeof window !== 'undefined' ? window.innerWidth : 1210
-  const winH = typeof window !== 'undefined' ? window.innerHeight : 756
-  const isMobile = winW < 600
-
-  // Ширина пузыря: на десктопе 380px, на мобильном в пределах экрана
-  const bubbleWidth = isMobile ? Math.min(366, winW - 24) : 380
-  const bubbleHeight = Math.max(measuredBubbleHeight, 250)
-
-  let bubbleX = 12
-  let bubbleY = 80
-  let arrowPlacement: 'top' | 'bottom' = 'top'
-
-  if (targetRect) {
-    // Горизонталь
-    if (isMobile) {
-      bubbleX = 12
-    } else {
-      const centerX = targetRect.x + targetRect.width / 2
-      bubbleX = Math.max(16, Math.min(winW - bubbleWidth - 16, centerX - bubbleWidth / 2))
+      cardLeft = (vp.width - cardWidth) / 2
+      cardTop = Math.max(16, vp.height - estCardHeight - 20)
     }
 
-    // Вертикаль: если снизу места достаточно, ставим под элементом, иначе над ним
-    const spaceBelow = winH - (targetRect.y + targetRect.height)
-    if (spaceBelow >= bubbleHeight + 20) {
-      bubbleY = targetRect.y + targetRect.height + 14
-      arrowPlacement = 'top'
-    } else {
-      bubbleY = Math.max(12, targetRect.y - bubbleHeight - 14)
-      arrowPlacement = 'bottom'
-    }
-
-    // Финальный clamp по высоте с учётом реальной высоты (не вылезает за экран)
-    bubbleY = Math.max(12, Math.min(winH - bubbleHeight - 16, bubbleY))
+    cardLeft = Math.max(12, Math.min(vp.width - cardWidth - 12, cardLeft))
+    cardTop = Math.max(12, Math.min(vp.height - estCardHeight - 12, cardTop))
   }
 
-  const arrowLeft = targetRect
-    ? Math.max(24, Math.min(bubbleWidth - 28, targetRect.x + targetRect.width / 2 - bubbleX))
-    : 40
-
-  return (
+  return createPortal(
     <div
-      id="onboarding-tour-root"
-      data-step={currentStep.id}
-      className="fixed inset-0 z-[9990] select-none"
+      className="fixed inset-0 z-[9990] select-none pointer-events-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Знакомство с Winlog — шаг ${stepIdx + 1} из ${totalSteps}`}
     >
-      {/* 1. Затемнение экрана с SVG-маской «прожектора» */}
+      {/* Затемнение фона вокруг выделенного элемента */}
       <svg
-        className="fixed inset-0 w-full h-full pointer-events-none"
-        xmlns="http://www.w3.org/2000/svg"
+        className="fixed inset-0 w-full h-full pointer-events-none transition-all duration-300"
         aria-hidden="true"
       >
         <defs>
-          <mask id="tour-spotlight-mask">
-            {/* Белый фон = непрозрачная часть маски */}
+          <mask id="winlog-tour-mask">
             <rect x="0" y="0" width="100%" height="100%" fill="white" />
-            {/* Чёрный вырез = прозрачный прожектор на целевом элементе */}
-            {targetRect && (
+            {rect && (
               <rect
-                x={targetRect.x}
-                y={targetRect.y}
-                width={targetRect.width}
-                height={targetRect.height}
-                rx={12}
+                x={rect.x}
+                y={rect.y}
+                width={rect.width}
+                height={rect.height}
+                rx="14"
+                ry="14"
                 fill="black"
+                className="transition-all duration-300 ease-out"
               />
             )}
           </mask>
         </defs>
-
-        {/* Тёмная вуаль поверх всего экрана */}
         <rect
           x="0"
           y="0"
           width="100%"
           height="100%"
           fill="rgba(0, 0, 0, 0.78)"
-          mask="url(#tour-spotlight-mask)"
-          className="pointer-events-auto"
-          onClick={handleNext}
+          mask="url(#winlog-tour-mask)"
         />
       </svg>
 
-      {/* 2. Рамка подсветки вокруг элемента с акцентным свечением */}
-      {targetRect && (
-        <motion.div
-          id="tour-spotlight-highlight"
-          initial={false}
-          animate={{
-            x: targetRect.x,
-            y: targetRect.y,
-            width: targetRect.width,
-            height: targetRect.height,
-          }}
-          transition={{ duration: 0.15, ease: 'easeOut' }}
-          className="fixed pointer-events-none rounded-xl z-[9992]"
+      {/* Подсветка выделенного элемента фирменным #d76737 без обрезания */}
+      {rect && (
+        <div
+          className="fixed pointer-events-none rounded-[14px] border-2 border-[#d76737] shadow-[0_0_24px_rgba(215,103,55,0.28)] transition-all duration-300 ease-out"
           style={{
-            border: '2px solid var(--accent, #FF6A1A)',
-            boxShadow:
-              '0 0 0 1px rgba(0,0,0,0.5), 0 0 24px rgba(255, 106, 26, 0.45), inset 0 0 12px rgba(255, 106, 26, 0.25)',
+            left: rect.x,
+            top: rect.y,
+            width: rect.width,
+            height: rect.height,
           }}
         />
       )}
 
-      {/* 3. Пузырь с текстом, стрелкой и плавно переезжающим маскотом */}
-      <motion.div
-        ref={bubbleRef}
-        id="tour-tooltip-bubble"
-        initial={{ opacity: 0, scale: 0.94 }}
-        animate={{
-          opacity: 1,
-          scale: 1,
-          x: bubbleX,
-          y: bubbleY,
-        }}
-        transition={{ duration: 0.2, ease: 'easeOut' }}
-        style={{
-          width: bubbleWidth,
-          maxWidth: 'calc(100vw - 24px)',
-        }}
-        className="fixed z-[9995] rounded-3xl p-5 bg-[var(--surface,#16181c)] border border-[var(--border,#2f3336)] shadow-[0_20px_50px_rgba(0,0,0,0.85)] text-[var(--text,#ffffff)] pointer-events-auto backdrop-blur-xl"
-        role="dialog"
-        aria-labelledby="tour-step-title"
-        aria-describedby="tour-step-desc"
-      >
-        {/* Стрелочка к элементу */}
-        {targetRect && (
-          <div
-            className={`absolute w-3 h-3 bg-[var(--surface,#16181c)] border-t border-l border-[var(--border,#2f3336)] rotate-45 pointer-events-none ${
-              arrowPlacement === 'top'
-                ? '-top-1.5'
-                : '-bottom-1.5 rotate-[225deg]'
-            }`}
-            style={{ left: `${arrowLeft}px` }}
-          />
-        )}
+      {/* Перехватчик клика по фону */}
+      <div className="fixed inset-0" onClick={handleCloseClean} aria-hidden="true" />
 
-        {/* Хедер карточки: Маскот + Шаг + Кнопка «Пропустить» */}
-        <div className="flex items-center justify-between gap-3 mb-2.5">
-          <div className="flex items-center gap-2.5">
-            <SmilingFlameMascot size={36} />
-            <div>
-              <span className="text-[11px] font-mono font-bold tracking-wider uppercase text-[var(--accent,#FF6A1A)]">
-                Шаг {currentStep.id} из {TOUR_STEPS.length}
-              </span>
-              <div className="flex items-center gap-1 mt-0.5">
-                {TOUR_STEPS.map((s, idx) => (
-                  <div
-                    key={s.id}
-                    className={`h-1 rounded-full transition-all duration-200 ${
-                      idx === stepIndex
-                        ? 'w-4 bg-[var(--accent,#FF6A1A)]'
-                        : idx < stepIndex
-                        ? 'w-1.5 bg-[var(--accent,#FF6A1A)]/60'
-                        : 'w-1.5 bg-white/15'
-                    }`}
-                  />
-                ))}
-              </div>
+      {/* Чистая карточка гайда: pure black #08080a + border-white/[0.14] */}
+      <div
+        data-tour-bubble="true"
+        data-keep-dark="true"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          left: cardLeft,
+          top: cardTop,
+          width: cardWidth,
+        }}
+        className="fixed z-[9995] rounded-2xl bg-[#08080a] border border-white/[0.14] shadow-[0_24px_80px_rgba(0,0,0,0.95)] p-5 text-white transition-all duration-300 ease-out"
+      >
+        {/* Верхняя строка: индикатор шага и кнопка закрытия */}
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-white/55">
+              Шаг {stepIdx + 1} из {totalSteps}
+            </span>
+            <div className="flex items-center gap-1" aria-hidden="true">
+              {TOUR_STEPS.map((s, idx) => (
+                <span
+                  key={s.id}
+                  className={`h-1 rounded-full transition-all ${
+                    idx === stepIdx
+                      ? 'w-5 bg-[#d76737]'
+                      : idx < stepIdx
+                      ? 'w-2 bg-white/40'
+                      : 'w-2 bg-white/15'
+                  }`}
+                />
+              ))}
             </div>
           </div>
 
           <button
             type="button"
-            id="tour-skip-btn"
-            onClick={handleSkip}
-            className="text-[12px] text-[var(--muted,#71767b)] hover:text-[var(--text,#ffffff)] transition-colors px-2 py-1 rounded-full hover:bg-white/5 active:scale-95"
-            title="Пропустить обучение"
+            onClick={handleCloseClean}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+            title="Закрыть гайд"
+            aria-label="Закрыть гайд"
           >
-            Пропустить
+            <X size={15} />
           </button>
         </div>
 
-        {/* Заголовок шага */}
-        <h3
-          id="tour-step-title"
-          className="text-[17px] font-bold tracking-tight text-[var(--text,#ffffff)] leading-snug mb-1.5"
-        >
+        <h3 className="text-[16px] font-bold text-white leading-snug mb-1.5">
           {currentStep.title}
         </h3>
-
-        {/* Текст шага (не режется, ширина строго >= 28 символов) */}
-        <p
-          id="tour-step-desc"
-          className="text-[13px] text-[var(--text-2,#cfd9de)] leading-relaxed mb-4 break-words"
-        >
+        <p className="text-[13px] text-white/70 leading-relaxed">
           {currentStep.description}
         </p>
 
-        {/* Кнопки навигации */}
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--line,#2f3336)]/40">
+        {/* Наглядный переключатель аудитории для шага приватности */}
+        {currentStep.previewPills && currentStep.previewPills.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {currentStep.previewPills.map((pill, i) => (
+              <span
+                key={pill}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                  i === 0
+                    ? 'bg-[#d76737] text-black border-[#d76737]'
+                    : 'bg-white/[0.05] text-white/75 border-white/[0.12]'
+                }`}
+              >
+                {pill}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Навигация */}
+        <div className="mt-5 flex items-center justify-between gap-2 pt-3 border-t border-white/[0.08]">
           <button
             type="button"
-            id="tour-prev-btn"
-            onClick={handlePrev}
-            disabled={stepIndex === 0}
-            className="px-3.5 py-1.5 rounded-full text-[13px] font-medium text-[var(--muted,#71767b)] hover:text-[var(--text,#ffffff)] disabled:opacity-30 disabled:pointer-events-none hover:bg-white/5 transition-colors flex items-center gap-1.5 min-h-[34px]"
+            onClick={handleCloseClean}
+            className="text-[12px] font-medium text-white/45 hover:text-white/80 transition-colors px-1 py-1 cursor-pointer"
           >
-            <ArrowLeft size={14} /> Назад
+            Пропустить
           </button>
 
-          <button
-            type="button"
-            id="tour-next-btn"
-            onClick={handleNext}
-            className="x-primary-btn px-4 py-1.5 rounded-full text-[13px] font-bold flex items-center gap-1.5 min-h-[34px] shadow-sm hover:opacity-95 active:scale-95 transition-transform"
-          >
-            {stepIndex === TOUR_STEPS.length - 1 ? (
-              <>
-                <span>Начать путь!</span>
-                <Sparkles size={14} />
-              </>
+          <div className="flex items-center gap-2">
+            {!isFirst && (
+              <button
+                type="button"
+                onClick={handlePrev}
+                className="h-9 px-3.5 rounded-full border border-white/[0.14] text-white/80 hover:text-white hover:bg-white/[0.06] text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={13} /> Назад
+              </button>
+            )}
+
+            {isLast ? (
+              <button
+                type="button"
+                onClick={handleCompleteClean}
+                className="h-9 px-4 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                Начать путь →
+              </button>
             ) : (
-              <>
+              <button
+                type="button"
+                onClick={handleNext}
+                className="h-9 px-4 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
                 <span>Далее</span>
                 <ArrowRight size={14} />
-              </>
+              </button>
             )}
-          </button>
+          </div>
         </div>
-      </motion.div>
-    </div>
+      </div>
+    </div>,
+    document.body
   )
 }

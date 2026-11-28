@@ -204,7 +204,9 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
 
   // Подключаем честный Supabase Realtime Presence и периодическое обновление last_seen_at
   const presenceUserId = state.auth?.activeAccountId || currentUser?.id || null
-  usePresenceTracker(presenceUserId)
+  usePresenceTracker(presenceUserId, {
+    whoCanSeeOnline: state.privacy?.whoCanSeeOnline,
+  })
   const activeChatFriendRef = useRef(state.chatActiveFriendId)
   activeChatFriendRef.current = state.chatActiveFriendId
   const soundVolumeRef = useRef(state.soundVolume)
@@ -1927,6 +1929,13 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
                   onFocusIntentions={handleFocusIntentions}
                 />
               </div>
+            ) : view === 'premium' ? (
+              <section
+                className="flex-1 min-w-0 min-h-screen pb-[calc(53px+env(safe-area-inset-bottom)+70px)] md:pb-12"
+                aria-label="Тарифы Winlog"
+              >
+                {content[view]}
+              </section>
             ) : (
               <>
                 {/* Центральная колонка */}

@@ -238,8 +238,10 @@ export type OgonekProfile = {
   /** @username без ведущего символа @ */
   username: string
   bio: string
+  country?: string
   city: string
   website: string
+  phone?: string | null
   joinedLabel: string
   /** Аватар: id фото из IndexedDB, data URL или null (тогда инициалы) */
   avatarImage: string | null
@@ -256,10 +258,14 @@ export type OgonekProfile = {
   monthlyGoal: string
   monthlyGoalUpdatedAtISO: string
   verified: boolean
+  /** Дата последней смены @username (ограничение — раз в 7 дней) */
+  usernameChangedAtISO?: string | null
   /** Уровень сложности дневника: 1..5 гордостей и благодарностей в день (Правило 1 ТЗ) */
   level?: number
   difficultyLevel?: number
-  /** Дата последней смены уровня (ISO string, смена заблокирована на 30 дней) */
+  /** Сколько досрочных смен уровня использовано (из 3) */
+  levelChangesUsed?: number
+  /** Дата последней смены уровня (ISO string, после 3 досрочных смен — раз в 30 дней) */
   levelChangedAtISO?: string | null
   /** Показывать ли уровень сложности в публичном профиле */
   showDifficultyLevel?: boolean
@@ -267,6 +273,12 @@ export type OgonekProfile = {
   levelHistory?: LevelHistoryEntry[]
   /** Telegram Chat ID для напоминаний */
   telegramChatId?: string | null
+  /** Время напоминания Telegram в формате HH:MM */
+  telegramReminderTime?: string | null
+  /** Включены ли ежедневные напоминания Telegram */
+  telegramReminderEnabled?: boolean
+  /** Часовой пояс пользователя (IANA) */
+  timezone?: string | null
   /** Настройки времени напоминаний Telegram */
   reminderTimes?: string[]
   /** Участие в общем рейтинге (лидерборде) */
@@ -1184,28 +1196,30 @@ export type PrivacySettings = {
   whoCanFind?: InteractionAudience
   /** Кто может писать личные сообщения ('everyone' | 'friends' | 'nobody') */
   whoCanMessage?: InteractionAudience
-  /** Кто может звонить (аудио/видео) ('everyone' | 'friends' | 'nobody') */
-  whoCanCall?: InteractionAudience
   /** Кто видит статус «в сети» ('everyone' | 'friends' | 'nobody') */
   whoCanSeeOnline?: InteractionAudience
   /** Скрытая личность: скрывает профиль из поиска и рекомендаций */
   isHiddenFromSearch?: boolean
   /** Кто может писать мне сообщения ('everyone' | 'friends' | 'nobody') */
   allowMessagesFrom?: InteractionAudience
-  /** Кто может добавлять меня в группы ('friends' | 'nobody') */
-  allowGroupInvitesFrom?: 'friends' | 'nobody'
+  /** Кто может добавлять меня в группы ('everyone' | 'friends' | 'nobody') */
+  allowGroupInvitesFrom?: InteractionAudience
+  /** Кто видит профиль в рейтинге ('everyone' | 'friends' | 'nobody') */
+  showInLeaderboard?: InteractionAudience
   /** Показывать длину стрика публично */
   showStreakPublicly: boolean
   /** Показывать верифицированные бейджи публично */
   showBadgesPublicly: boolean
   /** Показывать уровень сложности публично (по умолчанию true) */
   showDifficultyLevelPublicly?: boolean
-  /** Можно ли найти профиль по @username */
+  /** Можно ли найти профиль по @username (deprecated alias) */
   searchableByUsername: boolean
   /** Скрыть пользователя из публичных таблиц лидеров */
   hideFromLeaderboards: boolean
-  /** Приватность записей по умолчанию ('private' | 'friends' | 'public') */
+  /** Приватность записей по умолчанию ('private' | 'friends' | 'group' | 'public') */
   defaultDayVisibility?: VisibilityLevel
+  /** ID группы по умолчанию, если defaultDayVisibility === 'group' */
+  defaultGroupId?: string | null
   /** Когда настройки менялись в последний раз (ISO) */
   updatedAtISO: string
 }

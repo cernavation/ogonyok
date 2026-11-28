@@ -1,9 +1,13 @@
 import { getSupabase } from './client.ts'
 import { canChangeLevel, evaluateDayClosing, getTargetDayForNewEntry, type DiaryDayRecord, type EntryType } from '../ogonek/diary-engine.ts'
 import {
+  canFindProfileInSearch,
   isProfileHiddenFromSearch,
   resolveAllowGroupInvitesFrom,
   resolveAllowMessagesFrom,
+  resolveShowInLeaderboard,
+  resolveWhoCanFind,
+  resolveWhoCanSeeOnline,
 } from '../ogonek/privacy.ts'
 import {
   buildPridayFollowText,
@@ -29,15 +33,22 @@ export interface ProfileRecord {
   cover_url?: string | null
   banner_preset?: string | null
   bio?: string | null
+  country?: string | null
   city?: string | null
   website?: string | null
+  phone?: string | null
+  username_changed_at?: string | null
   level?: number
   difficulty_level?: number
+  level_changes_used?: number
   level_changed_at?: string
   timezone?: string
   telegram_chat_id?: string | null
+  telegram_reminder_time?: string | null
+  telegram_reminder_enabled?: boolean
   reminder_times?: string[]
   in_leaderboard?: boolean
+  show_in_leaderboard?: 'everyone' | 'friends' | 'nobody'
   streak?: number
   streak_count?: number
   total_prides?: number
@@ -53,12 +64,13 @@ export interface ProfileRecord {
   avatar_color?: string | null
   who_can_find?: 'everyone' | 'friends' | 'nobody'
   who_can_message?: 'everyone' | 'friends' | 'nobody'
-  who_can_call?: 'everyone' | 'friends' | 'nobody'
   who_can_see_online?: 'everyone' | 'friends' | 'nobody'
-  default_day_visibility?: 'private' | 'friends' | 'public'
+  default_visibility?: 'private' | 'friends' | 'group' | 'public'
+  default_day_visibility?: 'private' | 'friends' | 'group' | 'public'
+  default_group_id?: string | null
   is_hidden_from_search?: boolean
   allow_messages_from?: 'everyone' | 'friends' | 'nobody'
-  allow_group_invites_from?: 'friends' | 'nobody'
+  allow_group_invites_from?: 'everyone' | 'friends' | 'nobody'
   last_seen_at?: string | null
   created_at?: string
   updated_at?: string
@@ -91,16 +103,30 @@ export function mapProfileRecord(row: any): ProfileRecord {
     banner_image: row.banner_image || row.cover_url || null,
     cover_url: row.cover_url || row.banner_image || null,
     banner_preset: row.banner_preset || 'night-peaks',
+    country: row.country || row.privacy?.country || '',
     city: row.city || '',
     website: row.website || '',
+    phone: row.phone ?? row.privacy?.phone ?? null,
+    username_changed_at: row.username_changed_at ?? row.settings?.username_changed_at ?? null,
+    level_changes_used: Number(row.level_changes_used ?? row.settings?.level_changes_used ?? 0) || 0,
+    telegram_chat_id: row.telegram_chat_id ?? row.privacy?.telegram_chat_id ?? null,
+    telegram_reminder_time: row.telegram_reminder_time ?? row.privacy?.telegram_reminder_time ?? '21:00',
+    telegram_reminder_enabled: Boolean(row.telegram_reminder_enabled ?? row.privacy?.telegram_reminder_enabled),
+    timezone: row.timezone ?? null,
     age: typeof row.age === 'number' ? row.age : (row.privacy?.age ? Number(row.privacy.age) : null),
     verified: Boolean(row.verified),
     streak: typeof row.streak_count === 'number' ? row.streak_count : (typeof row.streak === 'number' ? row.streak : 0),
     streak_count: typeof row.streak_count === 'number' ? row.streak_count : (typeof row.streak === 'number' ? row.streak : 0),
     is_anonymous: row.is_anonymous === true || row.privacy?.is_anonymous === true,
+    who_can_find: resolveWhoCanFind(row),
+    who_can_see_online: resolveWhoCanSeeOnline(row),
+    show_in_leaderboard: resolveShowInLeaderboard(row),
     is_hidden_from_search: isProfileHiddenFromSearch(row),
     allow_messages_from: resolveAllowMessagesFrom(row),
     allow_group_invites_from: resolveAllowGroupInvitesFrom(row),
+    default_visibility: row.default_visibility || row.default_day_visibility || row.privacy?.defaultDayVisibility || 'public',
+    default_day_visibility: row.default_visibility || row.default_day_visibility || row.privacy?.defaultDayVisibility || 'public',
+    default_group_id: row.default_group_id ?? row.privacy?.defaultGroupId ?? null,
     last_seen_at: row.last_seen_at || null,
     tour_completed: row.tour_completed === true || row.settings?.tour_completed === true || row.onboarding_completed === true,
     onboarding_completed: row.tour_completed === true || row.settings?.tour_completed === true || row.onboarding_completed === true,
@@ -293,6 +319,26 @@ export const fetchProfile = getProfile
 /**
  * Поиск профилей по нику или имени напрямую в Supabase public.profiles
  */
+async function getMutualFriendIdsSet(
+  supabase: NonNullable<ReturnType<typeof getSupabase>>,
+  viewerId: string | undefined
+): Promise<Set<string>> {
+  const mutualSet = new Set<string>()
+  if (!supabase || !viewerId || !UUID_REGEX.test(viewerId)) return mutualSet
+  try {
+    const [{ data: outRows }, { data: inRows }] = await Promise.all([
+      supabase.from('follows').select('following_id').eq('follower_id', viewerId),
+      supabase.from('follows').select('follower_id').eq('following_id', viewerId),
+    ])
+    const followingSet = new Set<string>((outRows || []).map((r: any) => String(r.following_id)))
+    for (const r of inRows || []) {
+      const fid = String((r as any).follower_id)
+      if (followingSet.has(fid)) mutualSet.add(fid)
+    }
+  } catch {}
+  return mutualSet
+}
+
 export async function searchProfiles(query: string, currentUserIdOrUsername?: string): Promise<ProfileRecord[]> {
   const searchQuery = query.trim().replace(/^@+/, '')
   const qLower = searchQuery.toLowerCase()
@@ -316,19 +362,30 @@ export async function searchProfiles(query: string, currentUserIdOrUsername?: st
         }
       }
 
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .or(orClause)
-        .limit(30)
+      const [profilesRes, mutualSet] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('*')
+          .or(orClause)
+          .limit(30),
+        isUuid ? getMutualFriendIdsSet(supabase, currentUserIdOrUsername) : Promise.resolve(new Set<string>()),
+      ])
 
+      const { data, error } = profilesRes
       if (!error && Array.isArray(data)) {
         for (const row of data as any[]) {
-          if (isProfileHiddenFromSearch(row)) continue
-
           if (currentUserIdOrUsername) {
             if (isUuid && row.id === currentUserIdOrUsername) continue
             if (!isUuid && row.username?.toLowerCase() === currentUserIdOrUsername.toLowerCase()) continue
+          }
+          if (
+            !canFindProfileInSearch({
+              viewerId: isUuid ? currentUserIdOrUsername : null,
+              targetProfile: row,
+              isMutualFriend: mutualSet.has(String(row.id)),
+            })
+          ) {
+            continue
           }
 
           results.push(mapProfileRecord(row))
@@ -373,19 +430,31 @@ export async function getRecentProfiles(limit = 30, currentUserIdOrUsername?: st
         .from('profiles')
         .select('*')
         .order('updated_at', { ascending: false })
-        .limit(limit + 5)
+        .limit(limit + 12)
 
       if (currentUserIdOrUsername && isUuid) {
         q = q.neq('id', currentUserIdOrUsername)
       }
 
-      const { data, error } = await q
+      const [profilesRes, mutualSet] = await Promise.all([
+        q,
+        isUuid ? getMutualFriendIdsSet(supabase, currentUserIdOrUsername) : Promise.resolve(new Set<string>()),
+      ])
+
+      const { data, error } = profilesRes
       if (!error && Array.isArray(data)) {
         for (const row of data as any[]) {
-          if (isProfileHiddenFromSearch(row)) continue
-
           if (currentUserIdOrUsername && !isUuid) {
             if (row.username?.toLowerCase() === currentUserIdOrUsername.toLowerCase()) continue
+          }
+          if (
+            !canFindProfileInSearch({
+              viewerId: isUuid ? currentUserIdOrUsername : null,
+              targetProfile: row,
+              isMutualFriend: mutualSet.has(String(row.id)),
+            })
+          ) {
+            continue
           }
 
           results.push(mapProfileRecord(row))
@@ -1698,7 +1767,7 @@ export async function changeDifficultyLevel(userId: string, newLevel: number): P
   const profile = await getProfile(userId)
   if (!profile) return { ok: false, error: 'Профиль не найден' }
 
-  const check = canChangeLevel(profile.level_changed_at)
+  const check = canChangeLevel(profile.level_changed_at, Number(profile.level_changes_used ?? 0))
   if (!check.allowed) {
     return {
       ok: false,
@@ -1707,14 +1776,22 @@ export async function changeDifficultyLevel(userId: string, newLevel: number): P
     }
   }
 
-  const { error } = await supabase
-    .from('profiles')
-    .update({
-      level: newLevel,
-      level_changed_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', userId)
+  const nextUsed = Number(profile.level_changes_used ?? 0) + 1
+  const nowISO = new Date().toISOString()
+  const payload: Record<string, any> = {
+    level: newLevel,
+    difficulty_level: newLevel,
+    level_changed_at: nowISO,
+    level_changes_used: nextUsed,
+    updated_at: nowISO,
+  }
+  let { error } = await supabase.from('profiles').update(payload).eq('id', userId)
+  if (error && (error.code === '42703' || error.code === 'PGRST204' || /column/i.test(error.message || ''))) {
+    delete payload.level_changes_used
+    delete payload.difficulty_level
+    const retry = await supabase.from('profiles').update(payload).eq('id', userId)
+    error = retry.error
+  }
 
   if (error) return { ok: false, error: error.message }
   return { ok: true }
@@ -1894,9 +1971,12 @@ export async function updateProfileInDb(
 
     if (patch.display_name !== undefined) updates.display_name = patch.display_name
     if (patch.username !== undefined) updates.username = patch.username.replace(/^@/, '')
+    if (patch.username_changed_at !== undefined) updates.username_changed_at = patch.username_changed_at
     if (patch.bio !== undefined) updates.bio = patch.bio
+    if (patch.country !== undefined) updates.country = patch.country
     if (patch.city !== undefined) updates.city = patch.city
     if (patch.website !== undefined) updates.website = patch.website
+    if (patch.phone !== undefined) updates.phone = patch.phone
     if (patch.avatar_image !== undefined || patch.avatar_url !== undefined) {
       const nextAvatar = patch.avatar_image !== undefined ? patch.avatar_image : patch.avatar_url
       updates.avatar_image = nextAvatar
@@ -1926,6 +2006,11 @@ export async function updateProfileInDb(
       if (!updates.level) updates.level = patch.difficulty_level
     }
     if (patch.level_changed_at !== undefined) updates.level_changed_at = patch.level_changed_at
+    if (patch.level_changes_used !== undefined) updates.level_changes_used = patch.level_changes_used
+    if (patch.timezone !== undefined) updates.timezone = patch.timezone
+    if (patch.telegram_chat_id !== undefined) updates.telegram_chat_id = patch.telegram_chat_id
+    if (patch.telegram_reminder_time !== undefined) updates.telegram_reminder_time = patch.telegram_reminder_time
+    if (patch.telegram_reminder_enabled !== undefined) updates.telegram_reminder_enabled = patch.telegram_reminder_enabled
     if (patch.age !== undefined) updates.age = patch.age
     if (patch.verified !== undefined) updates.verified = patch.verified
     if (patch.tour_completed !== undefined) {
@@ -1939,9 +2024,21 @@ export async function updateProfileInDb(
     if (patch.privacy !== undefined) updates.privacy = patch.privacy
     if (patch.who_can_find !== undefined) updates.who_can_find = patch.who_can_find
     if (patch.who_can_message !== undefined) updates.who_can_message = patch.who_can_message
-    if (patch.who_can_call !== undefined) updates.who_can_call = patch.who_can_call
     if (patch.who_can_see_online !== undefined) updates.who_can_see_online = patch.who_can_see_online
-    if (patch.default_day_visibility !== undefined) updates.default_day_visibility = patch.default_day_visibility
+    if (patch.default_visibility !== undefined) {
+      updates.default_visibility = patch.default_visibility
+      updates.default_day_visibility = patch.default_visibility
+    } else if (patch.default_day_visibility !== undefined) {
+      updates.default_day_visibility = patch.default_day_visibility
+      updates.default_visibility = patch.default_day_visibility
+    }
+    if (patch.default_group_id !== undefined) updates.default_group_id = patch.default_group_id
+    if (patch.show_in_leaderboard !== undefined) {
+      updates.show_in_leaderboard = patch.show_in_leaderboard
+      updates.in_leaderboard = patch.show_in_leaderboard !== 'nobody'
+    } else if (patch.in_leaderboard !== undefined) {
+      updates.in_leaderboard = Boolean(patch.in_leaderboard)
+    }
     if (patch.is_hidden_from_search !== undefined) updates.is_hidden_from_search = Boolean(patch.is_hidden_from_search)
     if (patch.allow_messages_from !== undefined) updates.allow_messages_from = patch.allow_messages_from
     if (patch.allow_group_invites_from !== undefined) updates.allow_group_invites_from = patch.allow_group_invites_from
@@ -1952,18 +2049,60 @@ export async function updateProfileInDb(
       updates.settings = {
         ...(patch.settings ?? {}),
         level: updates.level,
+        ...(updates.level_changes_used !== undefined ? { level_changes_used: updates.level_changes_used } : {}),
       }
     }
 
-    let { error } = await supabase.from('profiles').update(updates).eq('id', userId)
-    if (error && (error.code === '42703' || error.code === 'PGRST204' || /column/i.test(error.message || ''))) {
-      // Фолбэк до выполнения SQL-миграции 133: сохраняем через существующие колонки и JSONB privacy
-      const fallbackUpdates = { ...updates }
-      delete fallbackUpdates.is_hidden_from_search
-      delete fallbackUpdates.allow_messages_from
-      delete fallbackUpdates.allow_group_invites_from
-      const retry = await supabase.from('profiles').update(fallbackUpdates).eq('id', userId)
-      error = retry.error
+    const OPTIONAL_COLUMNS = [
+      'username_changed_at',
+      'country',
+      'phone',
+      'level_changes_used',
+      'telegram_chat_id',
+      'telegram_reminder_time',
+      'telegram_reminder_enabled',
+      'timezone',
+      'default_visibility',
+      'default_day_visibility',
+      'default_group_id',
+      'show_in_leaderboard',
+      'in_leaderboard',
+      'is_hidden_from_search',
+      'allow_messages_from',
+      'allow_group_invites_from',
+      'who_can_find',
+      'who_can_message',
+      'who_can_see_online',
+    ]
+
+    let attemptUpdates = { ...updates }
+    let error: any = null
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const res = await supabase.from('profiles').update(attemptUpdates).eq('id', userId)
+      error = res.error
+      if (!error) break
+      const isColError = error.code === '42703' || error.code === 'PGRST204' || /column/i.test(error.message || '')
+      if (!isColError) break
+
+      // Пытаемся вытащить точное имя отсутствующей колонки из сообщения Supabase / PostgREST
+      const colMatch =
+        (error.message || '').match(/['"]([a-z0-9_]+)['"]\s+column/i) ||
+        (error.message || '').match(/column\s+["']?([a-z0-9_]+)["']?/i)
+      const missingCol = colMatch?.[1]
+      if (missingCol && missingCol in attemptUpdates) {
+        delete attemptUpdates[missingCol]
+        continue
+      }
+
+      // Если имя не распознано — убираем все новые опциональные колонки разом
+      let strippedAny = false
+      for (const col of OPTIONAL_COLUMNS) {
+        if (col in attemptUpdates) {
+          delete attemptUpdates[col]
+          strippedAny = true
+        }
+      }
+      if (!strippedAny) break
     }
     if (error) {
       return { ok: false, error: error.message }
@@ -1979,23 +2118,38 @@ export async function updateProfileInDb(
  */
 export async function updateProfileLevel(
   userId: string,
-  newLevel: number
+  newLevel: number,
+  nextChangesUsed?: number
 ): Promise<{ ok: boolean; error?: string }> {
   const supabase = getSupabase()
   if (!supabase) return { ok: false, error: 'База данных не подключена' }
 
   try {
     const nowISO = new Date().toISOString()
-    const { error } = await supabase
-      .from('profiles')
-      .update({
+    const payload: Record<string, any> = {
+      level: newLevel,
+      difficulty_level: newLevel,
+      level_changed_at: nowISO,
+      updated_at: nowISO,
+      settings: {
         level: newLevel,
-        difficulty_level: newLevel,
-        level_changed_at: nowISO,
-        updated_at: nowISO,
-        settings: { level: newLevel },
-      })
+        ...(typeof nextChangesUsed === 'number' ? { level_changes_used: nextChangesUsed } : {}),
+      },
+    }
+    if (typeof nextChangesUsed === 'number') {
+      payload.level_changes_used = nextChangesUsed
+    }
+
+    let { error } = await supabase
+      .from('profiles')
+      .update(payload)
       .eq('id', userId)
+
+    if (error && (error.code === '42703' || error.code === 'PGRST204' || /column/i.test(error.message || ''))) {
+      delete payload.level_changes_used
+      const retry = await supabase.from('profiles').update(payload).eq('id', userId)
+      error = retry.error
+    }
 
     if (error) return { ok: false, error: error.message }
     return { ok: true }

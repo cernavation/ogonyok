@@ -123,6 +123,7 @@ export function BottomNav({ view, onNavigate, onCompose }: Props) {
       {view !== 'settings' && view !== 'messages' && view !== 'leaderboard' && view !== 'premium' && (
         <button
           type="button"
+          data-tour="compose-trigger"
           className="fixed bottom-16 right-4 z-[51] w-14 h-14 rounded-full bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black flex items-center justify-center shadow-lg active:scale-95 transition-all md:hidden"
           aria-label="Записать день"
           onClick={() => {

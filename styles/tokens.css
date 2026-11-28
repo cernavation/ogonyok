@@ -8,20 +8,25 @@
 html[data-theme='x-black'],
 body[data-theme='x-black'] {
   --bg: #000000;
+  --bg-primary: #000000;
   --bg-elev: #16181C;
-  --surface: #16181C;
+  --bg-elevated: #16181C;
+  --surface: #0A0A0C;
+  --bg-surface: #0A0A0C;
   --surface2: #1E2124;
-  --card-bg: #16181C;
+  --card-bg: #0A0A0C;
   --surface-subtle: #16181C;
   --bg-hover: rgba(231, 233, 234, 0.08);
   --bg-hover-post: rgba(255, 255, 255, 0.03);
   --border: #2F3336;
-  --border-subtle: #202327;
+  --border-subtle: rgba(255, 255, 255, 0.10);
   --border-strong: #3E4144;
   --line: #2F3336;
 
   --text: #E7E9EA;
+  --text-primary: #E7E9EA;
   --text-2: #71767B;
+  --text-secondary: #71767B;
   --text-3: #71767B;
   --muted: #71767B;
 
@@ -40,20 +45,25 @@ body[data-theme='x-black'] {
 html[data-theme='apple-light'],
 body[data-theme='apple-light'] {
   --bg: #FFFFFF;
-  --bg-elev: #F7F9F9;
+  --bg-primary: #FFFFFF;
+  --bg-elev: #EFF3F4;
+  --bg-elevated: #EFF3F4;
   --surface: #F7F9F9;
+  --bg-surface: #F7F9F9;
   --surface2: #EFF3F4;
   --card-bg: #FFFFFF;
   --surface-subtle: #F7F9F9;
   --bg-hover: rgba(15, 20, 25, 0.06);
   --bg-hover-post: rgba(0, 0, 0, 0.02);
-  --border: #EFF3F4;
-  --border-subtle: #CFD9DE;
-  --border-strong: #D1D9DE;
-  --line: #EFF3F4;
+  --border: #E1E8ED;
+  --border-subtle: #E1E8ED;
+  --border-strong: #CFD9DE;
+  --line: #E1E8ED;
 
   --text: #0F1419;
+  --text-primary: #0F1419;
   --text-2: #536471;
+  --text-secondary: #536471;
   --text-3: #536471;
   --muted: #536471;
 
@@ -69,20 +79,25 @@ body[data-theme='apple-light'] {
 html[data-theme='dim'],
 body[data-theme='dim'] {
   --bg: #15202B;
-  --bg-elev: #1E2732;
+  --bg-primary: #15202B;
+  --bg-elev: #273340;
+  --bg-elevated: #273340;
   --surface: #1E2732;
+  --bg-surface: #1E2732;
   --surface2: #22303C;
   --card-bg: #1E2732;
   --surface-subtle: #1E2732;
   --bg-hover: rgba(231, 233, 234, 0.08);
   --bg-hover-post: rgba(255, 255, 255, 0.03);
   --border: #38444D;
-  --border-subtle: #2C3640;
+  --border-subtle: #38444D;
   --border-strong: #4B5966;
   --line: #38444D;
 
   --text: #F7F9F9;
+  --text-primary: #F7F9F9;
   --text-2: #8B98A5;
+  --text-secondary: #8B98A5;
   --text-3: #8B98A5;
   --muted: #8B98A5;
 
@@ -104,6 +119,7 @@ html[data-accent='flame'] {
   --accent-active: #bd562b;
   --accent-soft: rgba(215, 103, 55, 0.14);
   --accent-contrast: #000000;
+  --accent-text: #000000;
   --orange: #d76737;
   --blue: #d76737;
 }

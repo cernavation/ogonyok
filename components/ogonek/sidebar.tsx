@@ -466,6 +466,7 @@ export function Sidebar({
           <Tooltip content="Записать день" side={isCollapsed ? 'right' : 'top'} hotkey="N">
             <button
               type="button"
+              data-tour="compose-trigger"
               className="x-compose-btn bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black active:scale-[0.98] rounded-full w-11 xl:w-full h-11 xl:h-12 p-0 xl:px-5 flex items-center justify-center my-2 overflow-hidden cursor-pointer shrink-0 transition-colors"
               onClick={() => {
                 playClick(state.soundEnabled)

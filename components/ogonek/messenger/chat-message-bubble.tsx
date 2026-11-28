@@ -1080,7 +1080,7 @@ export function ChatMessageBubble({
 
               {/* Текст сообщения (или перевод) */}
               {message.text && !isVoiceOnlyPlaceholder && (
-                <div className={`whitespace-pre-wrap break-words ${hasMedia ? 'pt-1.5 pb-0.5' : ''}`}>
+                <div className={`winlog-chat-text whitespace-pre-wrap break-words ${hasMedia ? 'pt-1.5 pb-0.5' : ''}`}>
                   <p>{renderHighlightedText(showTranslated && translatedText ? translatedText : message.text)}</p>
 
                   {/* Индикатор активного перевода */}

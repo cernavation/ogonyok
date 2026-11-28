@@ -11,8 +11,23 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Требуется идентификатор пользователя' }, { status: 400 })
     }
 
-    const botUsername = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '') || 'OgonekDiaryBot'
-    const code = 'ogk_' + crypto.randomBytes(4).toString('hex')
+    const botUsername = (
+      process.env.TELEGRAM_BOT_USERNAME ||
+      process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME ||
+      ''
+    ).replace(/^@/, '').trim()
+
+    if (!botUsername) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Telegram-бот не настроен в переменных окружения. Введите Chat ID вручную.',
+        },
+        { status: 400 }
+      )
+    }
+
+    const code = 'wlg_' + crypto.randomBytes(4).toString('hex')
 
     const supabase = getServerSupabase()
     if (supabase) {

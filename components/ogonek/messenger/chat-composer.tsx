@@ -87,6 +87,38 @@ export function ChatComposer({
   const [menuOpen, setMenuOpen] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [colonQuery, setColonQuery] = useState<string | null>(null)
+  const [sendByEnter, setSendByEnter] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true
+    try {
+      const raw = window.localStorage.getItem('ogonek.chat.settings.v1')
+      if (!raw) return true
+      const parsed = JSON.parse(raw)
+      return typeof parsed?.sendByEnter === 'boolean' ? parsed.sendByEnter : true
+    } catch {
+      return true
+    }
+  })
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncChatSettings = () => {
+      try {
+        const raw = window.localStorage.getItem('ogonek.chat.settings.v1')
+        if (!raw) {
+          setSendByEnter(true)
+          return
+        }
+        const parsed = JSON.parse(raw)
+        setSendByEnter(typeof parsed?.sendByEnter === 'boolean' ? parsed.sendByEnter : true)
+      } catch {}
+    }
+    window.addEventListener('ogonek:chat-settings-changed', syncChatSettings)
+    window.addEventListener('storage', syncChatSettings)
+    return () => {
+      window.removeEventListener('ogonek:chat-settings-changed', syncChatSettings)
+      window.removeEventListener('storage', syncChatSettings)
+    }
+  }, [])
 
   const textRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -258,7 +290,13 @@ export function ChatComposer({
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (sendByEnter) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault()
+        submit()
+        return
+      }
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       submit()
       return

@@ -16,6 +16,7 @@ import {
   normalizeExploreQuery,
   type ExploreTag,
 } from '@/lib/ogonek/explore-content'
+import { canFindProfileInSearch } from '@/lib/ogonek/privacy'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import {
   searchProfiles,
@@ -119,9 +120,10 @@ export function ExploreView({
     const run = async () => {
       setLoading(true)
       try {
+        const viewerKey = state.auth?.activeAccountId || state.profile.username
         const list = clean
-          ? await searchProfiles(clean, state.profile.username)
-          : await getRecentProfiles(24, state.profile.username)
+          ? await searchProfiles(clean, viewerKey)
+          : await getRecentProfiles(24, viewerKey)
         if (!cancelled) {
           setDbProfiles(list)
         }
@@ -137,7 +139,7 @@ export function ExploreView({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [query, state.profile.username])
+  }, [query, state.profile.username, state.auth?.activeAccountId])
 
   const hasQuery = query.trim().length > 0
 
@@ -179,17 +181,25 @@ export function ExploreView({
     return []
   }, [days, query, activeTag])
 
-  // Реальные пользователи из базы Supabase (скрытые пользователи не попадают в поиск и рекомендации)
+  // Реальные пользователи из базы Supabase (скрытые и «только друзьям» фильтруются по приватности)
+  const friendIdsSet = useMemo(() => new Set(state.friendIds ?? []), [state.friendIds])
+  const currentUid = state.auth?.activeAccountId ?? null
   const communityUsers = useMemo(() => {
     return dbProfiles
-      .filter((p) => !p.is_hidden_from_search && !p.is_anonymous && p.who_can_find !== 'nobody')
+      .filter((p) =>
+        canFindProfileInSearch({
+          viewerId: currentUid,
+          targetProfile: p,
+          isMutualFriend: friendIdsSet.has(String(p.id)),
+        })
+      )
       .map((p) => ({
       id: p.id,
       name: p.display_name || `@${p.username}`,
       username: p.username,
       initials: getInitials(p.display_name, p.username),
       avatarUrl: p.avatar_image || p.avatar_url || '',
-      avatarColor: p.avatar_color || '#FF5C00',
+      avatarColor: p.avatar_color || '#d76737',
       city: p.city || '',
       streak: p.streak_count ?? p.streak ?? 0,
       verified: Boolean(p.verified),
@@ -198,7 +208,7 @@ export function ExploreView({
       tags: [],
       isMe: p.username === state.profile.username,
     }))
-  }, [dbProfiles, state.profile.username])
+  }, [dbProfiles, state.profile.username, currentUid, friendIdsSet])
 
   const clearQuery = () => {
     setQuery('')

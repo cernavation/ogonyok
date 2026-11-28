@@ -537,12 +537,48 @@ async function hydrateStateFromSupabaseSession(
       avatarColor,
       bannerImage,
       coverUrl: bannerImage,
+      bio: dbProfile?.bio ?? cachedState.profile.bio,
+      country: dbProfile?.country ?? dbProfile?.privacy?.country ?? cachedState.profile.country ?? '',
+      city: dbProfile?.city ?? cachedState.profile.city ?? '',
+      website: dbProfile?.website ?? cachedState.profile.website ?? '',
+      phone: dbProfile?.phone ?? dbProfile?.privacy?.phone ?? cachedState.profile.phone ?? null,
+      age: typeof dbProfile?.age === 'number' ? dbProfile.age : (cachedState.profile.age ?? null),
+      usernameChangedAtISO: dbProfile?.username_changed_at ?? dbProfile?.settings?.username_changed_at ?? cachedState.profile.usernameChangedAtISO ?? null,
       level: userLevel,
       difficultyLevel: userLevel,
+      levelChangesUsed: Number(dbProfile?.level_changes_used ?? dbProfile?.settings?.level_changes_used ?? cachedState.profile.levelChangesUsed ?? 0) || 0,
+      levelChangedAtISO: dbProfile?.level_changed_at ?? cachedState.profile.levelChangedAtISO ?? null,
+      telegramChatId: dbProfile?.telegram_chat_id ?? dbProfile?.privacy?.telegram_chat_id ?? cachedState.profile.telegramChatId ?? null,
+      telegramReminderTime: dbProfile?.telegram_reminder_time ?? dbProfile?.privacy?.telegram_reminder_time ?? cachedState.profile.telegramReminderTime ?? '21:00',
+      telegramReminderEnabled:
+        typeof dbProfile?.telegram_reminder_enabled === 'boolean'
+          ? dbProfile.telegram_reminder_enabled
+          : typeof dbProfile?.privacy?.telegram_reminder_enabled === 'boolean'
+          ? dbProfile.privacy.telegram_reminder_enabled
+          : Boolean(cachedState.profile.telegramReminderEnabled),
+      timezone: dbProfile?.timezone ?? cachedState.profile.timezone ?? null,
+      inLeaderboard:
+        dbProfile?.show_in_leaderboard !== undefined
+          ? dbProfile.show_in_leaderboard !== 'nobody'
+          : typeof dbProfile?.in_leaderboard === 'boolean'
+          ? dbProfile.in_leaderboard
+          : cachedState.profile.inLeaderboard,
       verified: isCerna ? true : (dbProfile?.verified ?? cachedState.profile.verified),
       subscription_tier: dbSubscriptionTier,
       subscription_expires_at: dbSubscriptionExpiresAt,
       subscription_valid_until: dbSubscriptionExpiresAt,
+      tour_completed:
+        typeof dbProfile?.tour_completed === 'boolean'
+          ? dbProfile.tour_completed
+          : typeof dbProfile?.onboarding_completed === 'boolean'
+          ? dbProfile.onboarding_completed
+          : cachedState.profile.tour_completed,
+      onboarding_completed:
+        typeof dbProfile?.onboarding_completed === 'boolean'
+          ? dbProfile.onboarding_completed
+          : typeof dbProfile?.tour_completed === 'boolean'
+          ? dbProfile.tour_completed
+          : cachedState.profile.onboarding_completed,
     }),
     privacy: dbProfile
       ? sanitizePrivacySettings({
@@ -550,9 +586,16 @@ async function hydrateStateFromSupabaseSession(
           ...(dbProfile.privacy && typeof dbProfile.privacy === 'object' ? dbProfile.privacy : {}),
           ...(dbProfile.who_can_find ? { whoCanFind: dbProfile.who_can_find } : {}),
           ...(dbProfile.who_can_message ? { whoCanMessage: dbProfile.who_can_message } : {}),
-          ...(dbProfile.who_can_call ? { whoCanCall: dbProfile.who_can_call } : {}),
           ...(dbProfile.who_can_see_online ? { whoCanSeeOnline: dbProfile.who_can_see_online } : {}),
-          ...(dbProfile.default_day_visibility ? { defaultDayVisibility: dbProfile.default_day_visibility } : {}),
+          ...(dbProfile.default_visibility || dbProfile.default_day_visibility
+            ? { defaultDayVisibility: dbProfile.default_visibility || dbProfile.default_day_visibility }
+            : {}),
+          ...(dbProfile.default_group_id !== undefined ? { defaultGroupId: dbProfile.default_group_id } : {}),
+          ...(dbProfile.show_in_leaderboard
+            ? { showInLeaderboard: dbProfile.show_in_leaderboard, hideFromLeaderboards: dbProfile.show_in_leaderboard === 'nobody' }
+            : dbProfile.in_leaderboard === false
+            ? { showInLeaderboard: 'nobody', hideFromLeaderboards: true }
+            : {}),
           ...(typeof dbProfile.is_hidden_from_search === 'boolean'
             ? { isHiddenFromSearch: dbProfile.is_hidden_from_search }
             : {}),
@@ -2988,6 +3031,10 @@ export function useOgonekStore() {
         return {
           ...prev,
           privacy: nextPrivacy,
+          profile: {
+            ...prev.profile,
+            inLeaderboard: nextPrivacy.showInLeaderboard !== 'nobody' && !nextPrivacy.hideFromLeaderboards,
+          },
         }
       })
 
@@ -2995,16 +3042,20 @@ export function useOgonekStore() {
       const snap = getSnapshot()
       const activeId = snap.auth?.activeAccountId
       if (activeId && nextPrivacy) {
+        const pSnap = nextPrivacy as PrivacySettings
         updateProfileInDb(activeId, {
-          privacy: nextPrivacy,
-          who_can_find: (nextPrivacy as PrivacySettings).whoCanFind,
-          who_can_message: (nextPrivacy as PrivacySettings).whoCanMessage,
-          who_can_call: (nextPrivacy as PrivacySettings).whoCanCall,
-          who_can_see_online: (nextPrivacy as PrivacySettings).whoCanSeeOnline,
-          default_day_visibility: (nextPrivacy as PrivacySettings).defaultDayVisibility,
-          is_hidden_from_search: Boolean((nextPrivacy as PrivacySettings).isHiddenFromSearch),
-          allow_messages_from: (nextPrivacy as PrivacySettings).allowMessagesFrom ?? (nextPrivacy as PrivacySettings).whoCanMessage,
-          allow_group_invites_from: (nextPrivacy as PrivacySettings).allowGroupInvitesFrom ?? 'friends',
+          privacy: pSnap,
+          who_can_find: pSnap.whoCanFind,
+          who_can_message: pSnap.allowMessagesFrom ?? pSnap.whoCanMessage,
+          who_can_see_online: pSnap.whoCanSeeOnline,
+          default_visibility: pSnap.defaultDayVisibility,
+          default_day_visibility: pSnap.defaultDayVisibility,
+          default_group_id: pSnap.defaultGroupId ?? null,
+          show_in_leaderboard: pSnap.showInLeaderboard ?? (pSnap.hideFromLeaderboards ? 'nobody' : 'everyone'),
+          in_leaderboard: pSnap.showInLeaderboard !== 'nobody' && !pSnap.hideFromLeaderboards,
+          is_hidden_from_search: Boolean(pSnap.isHiddenFromSearch),
+          allow_messages_from: pSnap.allowMessagesFrom ?? pSnap.whoCanMessage,
+          allow_group_invites_from: pSnap.allowGroupInvitesFrom ?? 'friends',
         } as any).catch((err: any) => {
           console.warn('[updatePrivacy] Remote update error:', err)
         })
@@ -3218,12 +3269,24 @@ export function useOgonekStore() {
   const updateProfile = useCallback(
     (patch: Partial<OgonekProfile>) => {
       updateStore((prev) => {
-        const nextProfile = sanitizeProfile({ ...prev.profile, ...patch })
+        const nowISO = new Date().toISOString()
+        const prevCleanUsername = (prev.profile.username || '').trim().replace(/^@/, '').toLowerCase()
+        const nextCleanUsername =
+          patch.username !== undefined
+            ? String(patch.username).trim().replace(/^@/, '').toLowerCase()
+            : prevCleanUsername
+        const didUsernameChange = Boolean(patch.username !== undefined && nextCleanUsername && nextCleanUsername !== prevCleanUsername)
+
+        const nextProfile = sanitizeProfile({
+          ...prev.profile,
+          ...patch,
+          ...(didUsernameChange ? { usernameChangedAtISO: nowISO } : {}),
+        })
         if (
           patch.monthlyGoal !== undefined &&
           patch.monthlyGoal !== prev.profile.monthlyGoal
         ) {
-          nextProfile.monthlyGoalUpdatedAtISO = new Date().toISOString()
+          nextProfile.monthlyGoalUpdatedAtISO = nowISO
         }
         // ЭТАП 18: правки профиля пишем и в слепок активного аккаунта,
         // чтобы личность сохранялась при переключении между аккаунтами.
@@ -3234,14 +3297,23 @@ export function useOgonekStore() {
             const privacyPayload = {
               ...(nextProfile.privacy ?? {}),
               is_anonymous: Boolean(nextProfile.isAnonymous),
+              ...(nextProfile.country ? { country: nextProfile.country } : {}),
+              ...(nextProfile.phone ? { phone: nextProfile.phone } : {}),
+              ...(nextProfile.telegramChatId !== undefined ? { telegram_chat_id: nextProfile.telegramChatId } : {}),
+              ...(nextProfile.telegramReminderTime ? { telegram_reminder_time: nextProfile.telegramReminderTime } : {}),
+              ...(nextProfile.telegramReminderEnabled !== undefined
+                ? { telegram_reminder_enabled: Boolean(nextProfile.telegramReminderEnabled) }
+                : {}),
             }
             const payload: Record<string, any> = {
               id: activeId,
               display_name: nextProfile.displayName,
               username: nextProfile.username,
               bio: nextProfile.bio,
+              country: nextProfile.country ?? '',
               city: nextProfile.city,
               website: nextProfile.website || '',
+              phone: nextProfile.phone ?? null,
               level: userLevel,
               difficulty_level: userLevel,
               avatar_image: nextProfile.avatarImage,
@@ -3256,10 +3328,26 @@ export function useOgonekStore() {
               settings: {
                 ...((nextProfile as any).settings ?? {}),
                 level: userLevel,
+                ...(nextProfile.usernameChangedAtISO ? { username_changed_at: nextProfile.usernameChangedAtISO } : {}),
               },
-              updated_at: new Date().toISOString(),
+              updated_at: nowISO,
             }
-            if (nextProfile.age !== undefined && nextProfile.age !== null) {
+            if (nextProfile.usernameChangedAtISO !== undefined) {
+              payload.username_changed_at = nextProfile.usernameChangedAtISO
+            }
+            if (nextProfile.telegramChatId !== undefined) {
+              payload.telegram_chat_id = nextProfile.telegramChatId
+            }
+            if (nextProfile.telegramReminderTime !== undefined) {
+              payload.telegram_reminder_time = nextProfile.telegramReminderTime
+            }
+            if (nextProfile.telegramReminderEnabled !== undefined) {
+              payload.telegram_reminder_enabled = Boolean(nextProfile.telegramReminderEnabled)
+            }
+            if (nextProfile.timezone !== undefined) {
+              payload.timezone = nextProfile.timezone
+            }
+            if (nextProfile.age !== undefined) {
               payload.age = nextProfile.age
             }
             if (nextProfile.tour_completed !== undefined) {
@@ -6764,9 +6852,12 @@ export function useOgonekStore() {
     (newLevel: number, reason?: string) => {
       if (newLevel < 1 || newLevel > 5) return
       const nowISO = new Date().toISOString()
+      let nextChangesUsed = 0
       updateStore((prev) => {
         const currentLevel = prev.profile.difficultyLevel ?? prev.profile.level ?? 2
         const history = prev.profile.levelHistory ?? []
+        const prevUsed = Math.max(0, Number(prev.profile.levelChangesUsed ?? 0))
+        nextChangesUsed = prevUsed + 1
         const entry: LevelHistoryEntry = {
           id: `lh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
           fromLevel: currentLevel,
@@ -6782,6 +6873,7 @@ export function useOgonekStore() {
             ...prev.profile,
             level: newLevel,
             difficultyLevel: newLevel,
+            levelChangesUsed: nextChangesUsed,
             levelChangedAtISO: nowISO,
             levelHistory: [entry, ...history],
           },
@@ -6791,7 +6883,7 @@ export function useOgonekStore() {
       // Реальный UPDATE в Supabase profiles
       const activeId = getSnapshot().auth?.activeAccountId
       if (activeId && !activeId.startsWith('anon-') && !activeId.startsWith('acct-guest')) {
-        updateProfileLevel(activeId, newLevel).catch((err) => {
+        updateProfileLevel(activeId, newLevel, nextChangesUsed).catch((err) => {
           console.warn('[Ogonek] Update difficulty level in Supabase error:', err)
         })
       }
@@ -7873,13 +7965,23 @@ export function useOgonekStore() {
       let avatarColor: string | null = null
       let bannerImage = params.bannerUrl ?? null
       let dbLevel: number | null = null
+      let dbLevelChangesUsed: number | null = null
+      let dbLevelChangedAt: string | null = null
+      let dbUsernameChangedAt: string | null = null
+      let dbCountry: string | null = null
       let dbCity: string | null = null
       let dbWebsite: string | null = null
+      let dbPhone: string | null = null
       let dbVerified: boolean | null = null
       let dbBio: string | null = null
       let dbAge: number | null = null
       let dbIsAnon: boolean | null = null
       let dbTourCompleted: boolean | null = null
+      let dbTelegramChatId: string | null = null
+      let dbTelegramReminderTime: string | null = null
+      let dbTelegramReminderEnabled: boolean | null = null
+      let dbTimezone: string | null = null
+      let dbInLeaderboard: boolean | null = null
       let dbPrivacy: any = null
       let dbSubscriptionTier: 'free' | 'pro' | 'premium' | 'ultra' | null = null
       let dbSubscriptionExpiresAt: string | null = null
@@ -7898,9 +8000,16 @@ export function useOgonekStore() {
               ...rawPrivacy,
               ...(dbProfile.who_can_find ? { whoCanFind: dbProfile.who_can_find } : {}),
               ...(dbProfile.who_can_message ? { whoCanMessage: dbProfile.who_can_message } : {}),
-              ...(dbProfile.who_can_call ? { whoCanCall: dbProfile.who_can_call } : {}),
               ...(dbProfile.who_can_see_online ? { whoCanSeeOnline: dbProfile.who_can_see_online } : {}),
-              ...(dbProfile.default_day_visibility ? { defaultDayVisibility: dbProfile.default_day_visibility } : {}),
+              ...(dbProfile.default_visibility || dbProfile.default_day_visibility
+                ? { defaultDayVisibility: dbProfile.default_visibility || dbProfile.default_day_visibility }
+                : {}),
+              ...(dbProfile.default_group_id !== undefined ? { defaultGroupId: dbProfile.default_group_id } : {}),
+              ...(dbProfile.show_in_leaderboard
+                ? { showInLeaderboard: dbProfile.show_in_leaderboard, hideFromLeaderboards: dbProfile.show_in_leaderboard === 'nobody' }
+                : dbProfile.in_leaderboard === false
+                ? { showInLeaderboard: 'nobody', hideFromLeaderboards: true }
+                : {}),
               ...(typeof dbProfile.is_hidden_from_search === 'boolean'
                 ? { isHiddenFromSearch: dbProfile.is_hidden_from_search }
                 : {}),
@@ -7930,12 +8039,33 @@ export function useOgonekStore() {
               (dbProfile.settings?.level ? Number(dbProfile.settings.level) : null) ??
               (dbProfile.difficulty_level ? Number(dbProfile.difficulty_level) : null) ??
               null
+            if (typeof dbProfile.level_changes_used === 'number') {
+              dbLevelChangesUsed = dbProfile.level_changes_used
+            } else if (typeof dbProfile.settings?.level_changes_used === 'number') {
+              dbLevelChangesUsed = dbProfile.settings.level_changes_used
+            }
+            if (typeof dbProfile.level_changed_at === 'string') dbLevelChangedAt = dbProfile.level_changed_at
+            if (typeof dbProfile.username_changed_at === 'string') {
+              dbUsernameChangedAt = dbProfile.username_changed_at
+            } else if (typeof dbProfile.settings?.username_changed_at === 'string') {
+              dbUsernameChangedAt = dbProfile.settings.username_changed_at
+            }
+            if (dbProfile.country ?? dbProfile.privacy?.country) dbCountry = dbProfile.country || dbProfile.privacy?.country
             if (dbProfile.city) dbCity = dbProfile.city
             if (dbProfile.website) dbWebsite = dbProfile.website
+            if (dbProfile.phone ?? dbProfile.privacy?.phone) dbPhone = dbProfile.phone || dbProfile.privacy?.phone
             if (typeof dbProfile.verified === 'boolean') dbVerified = dbProfile.verified
             if (dbProfile.bio) dbBio = dbProfile.bio
             if (typeof dbProfile.age === 'number') dbAge = dbProfile.age
             if (typeof dbProfile.is_anonymous === 'boolean') dbIsAnon = dbProfile.is_anonymous
+            if (dbProfile.telegram_chat_id !== undefined) dbTelegramChatId = dbProfile.telegram_chat_id
+            else if (dbProfile.privacy?.telegram_chat_id) dbTelegramChatId = dbProfile.privacy.telegram_chat_id
+            if (dbProfile.telegram_reminder_time) dbTelegramReminderTime = dbProfile.telegram_reminder_time
+            else if (dbProfile.privacy?.telegram_reminder_time) dbTelegramReminderTime = dbProfile.privacy.telegram_reminder_time
+            if (typeof dbProfile.telegram_reminder_enabled === 'boolean') dbTelegramReminderEnabled = dbProfile.telegram_reminder_enabled
+            else if (typeof dbProfile.privacy?.telegram_reminder_enabled === 'boolean') dbTelegramReminderEnabled = dbProfile.privacy.telegram_reminder_enabled
+            if (dbProfile.timezone) dbTimezone = dbProfile.timezone
+            if (typeof dbProfile.in_leaderboard === 'boolean') dbInLeaderboard = dbProfile.in_leaderboard
             if (typeof dbProfile.tour_completed === 'boolean') {
               dbTourCompleted = dbProfile.tour_completed
             } else if (typeof dbProfile.settings?.tour_completed === 'boolean') {
@@ -8031,13 +8161,23 @@ export function useOgonekStore() {
             verified: isOwner ? true : (dbVerified !== null ? dbVerified : (existing ? baseProfile.verified : false)),
             level: effectiveLevel,
             difficultyLevel: effectiveLevel,
+            levelChangesUsed: dbLevelChangesUsed !== null ? dbLevelChangesUsed : (existing && !isSwitchingAccount ? (baseProfile.levelChangesUsed ?? 0) : 0),
+            levelChangedAtISO: dbLevelChangedAt !== null ? dbLevelChangedAt : (existing && !isSwitchingAccount ? baseProfile.levelChangedAtISO : null),
+            usernameChangedAtISO: dbUsernameChangedAt !== null ? dbUsernameChangedAt : (existing && !isSwitchingAccount ? baseProfile.usernameChangedAtISO : null),
             subscription_tier: effectiveTier,
             subscription_expires_at: effectiveExpiresAt,
             subscription_valid_until: effectiveExpiresAt,
             monthlyGoal: existing && !isSwitchingAccount ? baseProfile.monthlyGoal : '',
             bio: dbBio !== null ? dbBio : (account.snapshot.bio || ''),
+            country: dbCountry !== null ? dbCountry : (existing && !isSwitchingAccount ? (baseProfile.country || '') : ''),
             city: dbCity !== null ? dbCity : (account.snapshot.city || ''),
             website: dbWebsite !== null ? dbWebsite : (existing && !isSwitchingAccount ? baseProfile.website : ''),
+            phone: dbPhone !== null ? dbPhone : (existing && !isSwitchingAccount ? (baseProfile.phone ?? null) : null),
+            telegramChatId: dbTelegramChatId !== null ? dbTelegramChatId : (existing && !isSwitchingAccount ? (baseProfile.telegramChatId ?? null) : null),
+            telegramReminderTime: dbTelegramReminderTime !== null ? dbTelegramReminderTime : (existing && !isSwitchingAccount ? (baseProfile.telegramReminderTime ?? '21:00') : '21:00'),
+            telegramReminderEnabled: dbTelegramReminderEnabled !== null ? dbTelegramReminderEnabled : (existing && !isSwitchingAccount ? Boolean(baseProfile.telegramReminderEnabled) : false),
+            timezone: dbTimezone !== null ? dbTimezone : (existing && !isSwitchingAccount ? (baseProfile.timezone ?? null) : null),
+            inLeaderboard: dbInLeaderboard !== null ? dbInLeaderboard : (existing && !isSwitchingAccount ? baseProfile.inLeaderboard : true),
             age: dbAge !== null ? dbAge : (existing && !isSwitchingAccount ? baseProfile.age : null),
             isAnonymous: dbIsAnon !== null ? dbIsAnon : (existing && !isSwitchingAccount ? baseProfile.isAnonymous : false),
             tour_completed: dbTourCompleted !== null ? dbTourCompleted : (existing && !isSwitchingAccount ? Boolean(baseProfile.tour_completed) : false),
@@ -8273,16 +8413,61 @@ export function useOgonekStore() {
             bannerImage: resolvedBanner ?? prev.profile.bannerImage,
             coverUrl: resolvedBanner ?? prev.profile.coverUrl,
             bio: dbProfile.bio ?? prev.profile.bio,
+            country: dbProfile.country ?? dbProfile.privacy?.country ?? prev.profile.country ?? '',
             city: dbProfile.city ?? prev.profile.city,
             website: dbProfile.website ?? prev.profile.website,
+            phone: dbProfile.phone ?? dbProfile.privacy?.phone ?? prev.profile.phone ?? null,
+            age: typeof dbProfile.age === 'number' ? dbProfile.age : prev.profile.age,
+            usernameChangedAtISO: dbProfile.username_changed_at ?? dbProfile.settings?.username_changed_at ?? prev.profile.usernameChangedAtISO ?? null,
             verified: typeof dbProfile.verified === 'boolean' ? dbProfile.verified : (isOwner ? true : prev.profile.verified),
             level: effectiveLevel,
             difficultyLevel: effectiveLevel,
+            levelChangesUsed: Number(dbProfile.level_changes_used ?? dbProfile.settings?.level_changes_used ?? prev.profile.levelChangesUsed ?? 0) || 0,
+            levelChangedAtISO: dbProfile.level_changed_at ?? prev.profile.levelChangedAtISO ?? null,
+            telegramChatId: dbProfile.telegram_chat_id ?? dbProfile.privacy?.telegram_chat_id ?? prev.profile.telegramChatId ?? null,
+            telegramReminderTime: dbProfile.telegram_reminder_time ?? dbProfile.privacy?.telegram_reminder_time ?? prev.profile.telegramReminderTime ?? '21:00',
+            telegramReminderEnabled:
+              typeof dbProfile.telegram_reminder_enabled === 'boolean'
+                ? dbProfile.telegram_reminder_enabled
+                : typeof dbProfile.privacy?.telegram_reminder_enabled === 'boolean'
+                ? dbProfile.privacy.telegram_reminder_enabled
+                : Boolean(prev.profile.telegramReminderEnabled),
+            timezone: dbProfile.timezone ?? prev.profile.timezone ?? null,
+            inLeaderboard:
+              dbProfile.show_in_leaderboard !== undefined
+                ? dbProfile.show_in_leaderboard !== 'nobody'
+                : typeof dbProfile.in_leaderboard === 'boolean'
+                ? dbProfile.in_leaderboard
+                : prev.profile.inLeaderboard,
             streak_count: effectiveStreak,
             streak: effectiveStreak,
             subscription_tier: effectiveTier,
             subscription_expires_at: effectiveValidUntil,
             subscription_valid_until: effectiveValidUntil,
+          })
+
+          const nextPrivacy = sanitizePrivacySettings({
+            ...prev.privacy,
+            ...(dbProfile.privacy && typeof dbProfile.privacy === 'object' ? dbProfile.privacy : {}),
+            ...(dbProfile.who_can_find ? { whoCanFind: dbProfile.who_can_find } : {}),
+            ...(dbProfile.who_can_message ? { whoCanMessage: dbProfile.who_can_message } : {}),
+            ...(dbProfile.who_can_see_online ? { whoCanSeeOnline: dbProfile.who_can_see_online } : {}),
+            ...(dbProfile.default_visibility || dbProfile.default_day_visibility
+              ? { defaultDayVisibility: dbProfile.default_visibility || dbProfile.default_day_visibility }
+              : {}),
+            ...(dbProfile.default_group_id !== undefined ? { defaultGroupId: dbProfile.default_group_id } : {}),
+            ...(dbProfile.show_in_leaderboard
+              ? { showInLeaderboard: dbProfile.show_in_leaderboard, hideFromLeaderboards: dbProfile.show_in_leaderboard === 'nobody' }
+              : dbProfile.in_leaderboard === false
+              ? { showInLeaderboard: 'nobody', hideFromLeaderboards: true }
+              : {}),
+            ...(typeof dbProfile.is_hidden_from_search === 'boolean'
+              ? { isHiddenFromSearch: dbProfile.is_hidden_from_search }
+              : {}),
+            ...(dbProfile.allow_messages_from ? { allowMessagesFrom: dbProfile.allow_messages_from } : {}),
+            ...(dbProfile.allow_group_invites_from
+              ? { allowGroupInvitesFrom: dbProfile.allow_group_invites_from }
+              : {}),
           })
 
           const updatedAccounts = prev.auth.accounts.map((a) => {
@@ -8307,6 +8492,7 @@ export function useOgonekStore() {
           return {
             ...prev,
             profile: updatedProfile,
+            privacy: nextPrivacy,
             auth: {
               ...prev.auth,
               accounts: updatedAccounts,

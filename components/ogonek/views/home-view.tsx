@@ -816,7 +816,7 @@ export function HomeView({
                   }}
                   aria-label="Добавить фото к дню"
                   title="Добавить фото"
-                  className="w-9 h-9 flex items-center justify-center rounded-full text-white/45 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="w-9 h-9 flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                 >
                   <ImageIcon size={18} />
                 </button>
@@ -833,19 +833,20 @@ export function HomeView({
                   }}
                   aria-label="Выбрать дату дня"
                   title="Выбрать дату"
-                  className="w-9 h-9 flex items-center justify-center rounded-full text-white/45 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="w-9 h-9 flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                 >
                   <Calendar size={18} />
                 </button>
               </div>
               <button
                 type="button"
+                data-tour="compose-trigger"
                 onClick={(e) => {
                   e.stopPropagation()
                   playClick(soundEnabled)
                   onCompose?.()
                 }}
-                className="rounded-full bg-white/[0.08] border border-white/[0.14] text-white/90 hover:bg-white/[0.15] hover:text-white transition-colors px-4 h-9 text-sm font-medium cursor-pointer"
+                className="rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors px-4 h-9 text-sm font-medium cursor-pointer"
               >
                 Записать
               </button>
