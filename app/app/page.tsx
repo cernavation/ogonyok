@@ -18,6 +18,11 @@ export default function AppPage() {
       if (!active) return
 
       if (!session.authenticated) {
+        const search = typeof window !== 'undefined' ? window.location.search : ''
+        if (search && new URLSearchParams(search).get('story')) {
+          window.location.replace(`/login?redirect=${encodeURIComponent(`/app${search}`)}`)
+          return
+        }
         // Неавторизованного пользователя со страницы /app переводим на лендинг /ru
         window.location.replace('/ru')
         return

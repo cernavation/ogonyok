@@ -66,7 +66,7 @@ export const EVIDENCE_ITEMS: EvidenceItem[] = [
     date: '02 ФЕВРАЛЯ 2025',
     title: 'Опубликовал проект, несмотря на страх оценки',
     description: 'Ты продолжил, когда было проще остановиться. Характер стал сильнее.',
-    category: 'Memernity',
+    category: 'Работа',
     pinned: true,
   },
   {
@@ -81,10 +81,11 @@ export const EVIDENCE_ITEMS: EvidenceItem[] = [
 
 export const EVIDENCE_CATEGORIES = [
   'Все',
-  'Сомнения',
-  'Memernity',
   'Спорт',
-  'Школа',
+  'Работа',
+  'Учёба',
+  'Характер',
+  'Сомнения',
 ] as const
 
 export const FEED_TABS = [
@@ -94,7 +95,7 @@ export const FEED_TABS = [
 ] as const
 
 export const TRENDING_TAGS = [
-  '#Memernity',
+  '#Работа',
   '#Спорт',
   '#Учёба',
   '#Дисциплина',

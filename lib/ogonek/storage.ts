@@ -28,7 +28,12 @@ import { DEFAULT_CUSTOM_EMOJIS } from './reactions.ts'
 import { DEFAULT_PRIVACY, sanitizePrivacySettings } from './privacy.ts'
 import { DEFAULT_SECURITY_STATE, sanitizeSecurityState } from './security.ts'
 import { DEFAULT_STREAK_SETTINGS, sanitizeStreakSettings } from './streak.ts'
-import { buildDemoMyStories } from './stories.ts'
+import {
+  buildDemoMyStories,
+  MAX_STORY_TEXT_LENGTH,
+  sanitizeAmbientEmojis,
+  sanitizeStoryCanvasData,
+} from './stories.ts'
 import { normalizeVisibility } from './visibility.ts'
 import type {
   AchievementEvidenceFile,
@@ -363,23 +368,35 @@ export function sanitizeMyStories(value: unknown): MyStory[] {
   for (const raw of value) {
     if (!raw || typeof raw !== 'object') continue
     const s = raw as Partial<MyStory>
-    const headline = typeof s.headline === 'string' ? s.headline.trim().slice(0, 160) : ''
+    const canvasData = sanitizeStoryCanvasData(s.canvasData)
+    const rawHeadline = typeof s.headline === 'string' ? s.headline.trim().slice(0, MAX_STORY_TEXT_LENGTH) : ''
+    const hasCanvasContent = Boolean(canvasData && canvasData.items.length > 0)
+    const headline = rawHeadline || (hasCanvasContent ? 'Сторис' : '')
     if (!headline) continue
     const id =
       typeof s.id === 'string' && s.id ? s.id.slice(0, 80) : `my-story-${result.length}`
     if (seen.has(id)) continue
     seen.add(id)
+    const lifetimeHours =
+      s.lifetimeHours === 12 || s.lifetimeHours === 24 || s.lifetimeHours === 48
+        ? s.lifetimeHours
+        : undefined
     result.push({
       id,
+      dbId: typeof s.dbId === 'string' && s.dbId ? s.dbId.slice(0, 80) : null,
       createdAtISO: typeof s.createdAtISO === 'string' ? s.createdAtISO : new Date().toISOString(),
-      emoji: typeof s.emoji === 'string' && s.emoji.trim() ? s.emoji.trim().slice(0, 8) : '✨',
+      updatedAtISO: typeof s.updatedAtISO === 'string' ? s.updatedAtISO : null,
+      expires_at: typeof s.expires_at === 'string' ? s.expires_at : undefined,
+      expiresAtISO: typeof s.expiresAtISO === 'string' ? s.expiresAtISO : undefined,
+      lifetimeHours,
+      emoji: typeof s.emoji === 'string' && s.emoji.trim() ? s.emoji.trim().slice(0, 12) : '✨',
       kicker:
-        typeof s.kicker === 'string' && s.kicker.trim() ? s.kicker.trim().slice(0, 40) : 'СТОРИС',
+        typeof s.kicker === 'string' && s.kicker.trim() ? s.kicker.trim().slice(0, 60) : 'СТОРИС',
       headline,
-      detail: typeof s.detail === 'string' ? s.detail.slice(0, 240) : '',
-      from: typeof s.from === 'string' && s.from ? s.from.slice(0, 40) : '#2a1206',
-      to: typeof s.to === 'string' && s.to ? s.to.slice(0, 40) : '#7a2f0c',
-      accent: typeof s.accent === 'string' && s.accent ? s.accent.slice(0, 40) : '#ffa600',
+      detail: typeof s.detail === 'string' ? s.detail.slice(0, MAX_STORY_TEXT_LENGTH) : '',
+      from: typeof s.from === 'string' && s.from ? s.from.slice(0, 40) : '#261109',
+      to: typeof s.to === 'string' && s.to ? s.to.slice(0, 40) : '#08080a',
+      accent: typeof s.accent === 'string' && s.accent ? s.accent.slice(0, 40) : '#d76737',
       sourceDayId:
         typeof s.sourceDayId === 'number' && Number.isFinite(s.sourceDayId)
           ? s.sourceDayId
@@ -388,7 +405,10 @@ export function sanitizeMyStories(value: unknown): MyStory[] {
         typeof s.sourcePrideIndex === 'number' && Number.isFinite(s.sourcePrideIndex)
           ? s.sourcePrideIndex
           : null,
-      backgroundId: typeof s.backgroundId === 'string' && s.backgroundId ? s.backgroundId.slice(0, 40) : undefined,
+      backgroundId: typeof s.backgroundId === 'string' && s.backgroundId ? s.backgroundId.slice(0, 60) : undefined,
+      background: typeof s.background === 'string' && s.background ? s.background.slice(0, 120) : null,
+      ambientEmojis: sanitizeAmbientEmojis(s.ambientEmojis),
+      canvasData,
       photo: typeof s.photo === 'string' && s.photo ? s.photo.slice(0, 2000) : null,
       visibility: normalizeVisibility(s.visibility),
     })
@@ -443,8 +463,10 @@ export const DEFAULT_PROFILE: OgonekProfile = {
   displayName: '',
   username: '',
   bio: '',
+  country: '',
   city: '',
   website: '',
+  phone: null,
   joinedLabel: '',
   avatarImage: null,
   avatarColor: 'linear-gradient(145deg, #7f95a3 0%, #7f95a3 35%, #d9ae8b 36%, #d9ae8b 66%, #29384b 67%)',
@@ -455,11 +477,16 @@ export const DEFAULT_PROFILE: OgonekProfile = {
   monthlyGoal: '',
   monthlyGoalUpdatedAtISO: '',
   verified: false,
+  usernameChangedAtISO: null,
   level: 1,
+  levelChangesUsed: 0,
   levelChangedAtISO: null,
   showDifficultyLevel: false,
   levelHistory: [],
   telegramChatId: null,
+  telegramReminderTime: '21:00',
+  telegramReminderEnabled: false,
+  timezone: null,
   reminderTimes: ['21:00'],
   inLeaderboard: true,
   age: null,
@@ -488,8 +515,10 @@ export function sanitizeProfile(value: unknown): OgonekProfile {
     displayName: str(p.displayName, '', 80),
     username: cleanUsername,
     bio: typeof p.bio === 'string' ? p.bio.slice(0, 400) : '',
+    country: typeof p.country === 'string' ? p.country.slice(0, 80) : '',
     city: typeof p.city === 'string' ? p.city.slice(0, 80) : '',
     website: typeof p.website === 'string' ? p.website.slice(0, 300) : '',
+    phone: typeof p.phone === 'string' && p.phone.trim() ? p.phone.trim().slice(0, 40) : null,
     joinedLabel: str(p.joinedLabel, '', 40),
     avatarImage: image(p.avatarImage),
     avatarColor: str(p.avatarColor, DEFAULT_PROFILE.avatarColor, 300),
@@ -502,11 +531,26 @@ export function sanitizeProfile(value: unknown): OgonekProfile {
     monthlyGoalUpdatedAtISO:
       typeof p.monthlyGoalUpdatedAtISO === 'string' ? p.monthlyGoalUpdatedAtISO.slice(0, 40) : '',
     verified: p.verified === true,
+    usernameChangedAtISO: typeof p.usernameChangedAtISO === 'string' ? p.usernameChangedAtISO : null,
     level: typeof p.level === 'number' && p.level >= 1 && p.level <= 5 ? p.level : 1,
+    difficultyLevel: typeof p.difficultyLevel === 'number' && p.difficultyLevel >= 1 && p.difficultyLevel <= 5
+      ? p.difficultyLevel
+      : typeof p.level === 'number' && p.level >= 1 && p.level <= 5
+      ? p.level
+      : 1,
+    levelChangesUsed: typeof p.levelChangesUsed === 'number' && Number.isFinite(p.levelChangesUsed)
+      ? Math.max(0, Math.floor(p.levelChangesUsed))
+      : 0,
     levelChangedAtISO: typeof p.levelChangedAtISO === 'string' ? p.levelChangedAtISO : null,
     showDifficultyLevel: typeof p.showDifficultyLevel === 'boolean' ? p.showDifficultyLevel : false,
     levelHistory: Array.isArray(p.levelHistory) ? p.levelHistory : [],
     telegramChatId: typeof p.telegramChatId === 'string' ? p.telegramChatId : null,
+    telegramReminderTime:
+      typeof p.telegramReminderTime === 'string' && /^\d{2}:\d{2}$/.test(p.telegramReminderTime)
+        ? p.telegramReminderTime
+        : '21:00',
+    telegramReminderEnabled: typeof p.telegramReminderEnabled === 'boolean' ? p.telegramReminderEnabled : false,
+    timezone: typeof p.timezone === 'string' ? p.timezone.slice(0, 80) : null,
     reminderTimes: Array.isArray(p.reminderTimes) ? p.reminderTimes : ['21:00'],
     inLeaderboard: typeof p.inLeaderboard === 'boolean' ? p.inLeaderboard : true,
     age: typeof p.age === 'number' && Number.isFinite(p.age) && p.age >= 1 && p.age <= 150 ? Math.round(p.age) : null,
@@ -648,7 +692,7 @@ function buildDemoAchievements(now: Date = new Date()): VerifiedAchievement[] {
   const daysAgo = (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString()
 
   const marathonTopic = 'Финишировал полный марафон 42,2 км босиком на официальном забеге'
-  const businessTopic = 'Получил первую реальную оплату подписки Memernity'
+  const businessTopic = 'Получил первую реальную оплату подписки Winlog'
   const streakTopic = '719 дней подряд вёл дневник гордости без единого пропуска'
 
   return [
@@ -726,7 +770,7 @@ function buildDemoAchievements(now: Date = new Date()): VerifiedAchievement[] {
     {
       id: 'va-memernity',
       categoryId: 'business',
-      title: 'Первая выручка Memernity',
+      title: 'Первая выручка Winlog',
       topic: businessTopic,
       achievedAtISO: daysAgo(30),
       status: 'submitted',
@@ -750,8 +794,8 @@ function buildDemoAchievements(now: Date = new Date()): VerifiedAchievement[] {
         trackingCode: 'OGN-STRIPE',
         status: 'on-moderation',
         description:
-          'Первая реальная оплата подписки Memernity от клиента. Скриншот дашборда Stripe с суммой и датой приложен.',
-        contactEmail: 'alexei@memernity.com',
+          'Первая реальная оплата подписки Winlog от клиента. Скриншот дашборда Stripe с суммой и датой приложен.',
+        contactEmail: 'alexei@winlog.life',
         submittedAtISO: daysAgo(1),
         decidedAtISO: null,
         moderatorNote: null,

@@ -93,14 +93,14 @@ export function QuickFocus({
         aria-expanded={isExpanded}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-6 h-6 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-white/50 flex-none">
+          <div className="w-6 h-6 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)] flex-none">
             <Target size={14} className="stroke-[2.2]" />
           </div>
-          <span className="text-[14px] font-semibold text-[var(--text)] tracking-tight flex-none">
+          <span className="text-[14px] font-semibold text-[var(--text-primary)] tracking-tight flex-none">
             Утренний фокус
           </span>
           {locked && hasFocus && (
-            <span className="text-[var(--text-2)] text-[13px] truncate">
+            <span className="text-[var(--text-secondary)] text-[13px] truncate">
               {activeCount} намерений ({percent}%)
             </span>
           )}
@@ -111,8 +111,8 @@ export function QuickFocus({
             <span
               className={`px-2.5 py-0.5 rounded-full text-[13px] font-semibold border ${
                 percent >= 100
-                  ? 'bg-white/[0.1] border-white/[0.16] text-white'
-                  : 'bg-white/[0.05] border-white/[0.1] text-white/70'
+                  ? 'bg-[var(--accent)] border-transparent text-black font-bold'
+                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)]'
               }`}
             >
               {percent}%
@@ -120,9 +120,9 @@ export function QuickFocus({
           )}
           <span className="w-7 h-7 rounded-full flex items-center justify-center group-hover:bg-[var(--bg-hover)] transition-colors">
             {isExpanded ? (
-              <ChevronUp size={16} className="text-[var(--text-2)]" />
+              <ChevronUp size={16} className="text-[var(--text-secondary)]" />
             ) : (
-              <ChevronDown size={16} className="text-[var(--text-2)]" />
+              <ChevronDown size={16} className="text-[var(--text-secondary)]" />
             )}
           </span>
         </div>
@@ -149,9 +149,9 @@ export function QuickFocus({
                 {focus.map((val, i) => (
                   <div
                     key={i}
-                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-black border border-white/[0.1] focus-within:border-white/30 transition-colors"
+                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--border-strong)] transition-colors"
                   >
-                    <span className="text-xs font-mono font-semibold text-white/35 w-4 text-center">
+                    <span className="text-xs font-mono font-semibold text-[var(--text-secondary)] w-4 text-center">
                       {i + 1}
                     </span>
                     <input
@@ -160,7 +160,7 @@ export function QuickFocus({
                       onChange={(e) => handleInputChange(i as 0 | 1 | 2, e.target.value)}
                       placeholder={PLACEHOLDERS[i]}
                       aria-label={`Фокус ${i + 1}`}
-                      className="flex-1 bg-transparent text-sm text-white placeholder:text-white/30 outline-none disabled:opacity-75"
+                      className="flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 outline-none disabled:opacity-75"
                     />
                   </div>
                 ))}
@@ -173,7 +173,7 @@ export function QuickFocus({
                       type="button"
                       onClick={handleSave}
                       disabled={!hasFocus}
-                      className="h-8 px-4 rounded-full bg-white text-black hover:bg-white/90 disabled:opacity-40 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="h-8 px-4 rounded-full bg-[#d76737] text-black hover:opacity-90 disabled:opacity-40 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Check size={13} /> Сохранить
                     </button>
@@ -183,7 +183,7 @@ export function QuickFocus({
                     <button
                       type="button"
                       onClick={() => setLocked(false)}
-                      className="h-8 px-3.5 rounded-full bg-transparent border border-white/[0.12] text-white/80 hover:text-white hover:bg-white/[0.06] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="h-8 px-3.5 rounded-full bg-transparent border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       Изменить
                     </button>
@@ -196,7 +196,7 @@ export function QuickFocus({
                         playClick(soundEnabled)
                         onFocusReview()
                       }}
-                      className="h-8 px-3.5 rounded-full bg-transparent border border-white/[0.12] text-white/70 hover:text-white hover:bg-white/[0.06] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="h-8 px-3.5 rounded-full bg-transparent border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Moon size={13} /> Вечерняя сверка
                     </button>
@@ -210,7 +210,7 @@ export function QuickFocus({
                       playClick(soundEnabled)
                       onOpenHistory()
                     }}
-                    className="h-8 px-3.5 rounded-full bg-transparent border border-white/[0.12] text-white/70 hover:text-white hover:bg-white/[0.06] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-8 px-3.5 rounded-full bg-transparent border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <History size={13} /> История
                   </button>

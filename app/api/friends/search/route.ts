@@ -1,8 +1,26 @@
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase/server'
-import { isProfileHiddenFromSearch } from '@/lib/ogonek/privacy'
+import { canFindProfileInSearch } from '@/lib/ogonek/privacy'
 import { normalizeSearchQuery, type SocialUser, type FriendshipStatus } from '@/lib/ogonek/social'
 import { FALLBACK_SEED_PROFILES } from '@/lib/supabase/api'
+
+async function loadMutualFriendIds(supabase: any, viewerId: string | null): Promise<Set<string>> {
+  const mutualSet = new Set<string>()
+  if (!supabase || !viewerId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(viewerId)) {
+    return mutualSet
+  }
+  try {
+    const [{ data: outRows }, { data: inRows }] = await Promise.all([
+      supabase.from('follows').select('following_id').eq('follower_id', viewerId),
+      supabase.from('follows').select('follower_id').eq('following_id', viewerId),
+    ])
+    const outSet = new Set<string>((outRows || []).map((r: any) => String(r.following_id)))
+    for (const r of inRows || []) {
+      if (outSet.has(String((r as any).follower_id))) mutualSet.add(String((r as any).follower_id))
+    }
+  } catch {}
+  return mutualSet
+}
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -27,22 +45,26 @@ export async function GET(request: Request) {
       if (!error && Array.isArray(data)) {
         const ids = data.map((r: any) => r.id).filter(Boolean)
         const privacyById = new Map<string, any>()
-        if (ids.length > 0) {
-          try {
-            const { data: privacyRows } = await supabase
-              .from('profiles')
-              .select('id, is_anonymous, who_can_find, privacy')
-              .in('id', ids)
-            for (const row of privacyRows || []) {
-              privacyById.set(row.id, row)
-            }
-          } catch {}
+        const [privacyRowsRes, mutualSet] = await Promise.all([
+          ids.length > 0
+            ? supabase
+                .from('profiles')
+                .select('id, is_anonymous, is_hidden_from_search, who_can_find, privacy')
+                .in('id', ids)
+            : Promise.resolve({ data: [] as any[] }),
+          loadMutualFriendIds(supabase, viewerId),
+        ])
+        for (const row of privacyRowsRes.data || []) {
+          privacyById.set(row.id, row)
         }
 
         const visibleRows = data.filter((r: any) => {
-          const pRow = privacyById.get(r.id)
-          if (pRow && isProfileHiddenFromSearch(pRow)) return false
-          return !isProfileHiddenFromSearch(r)
+          const pRow = privacyById.get(r.id) || r
+          return canFindProfileInSearch({
+            viewerId,
+            targetProfile: pRow,
+            isMutualFriend: mutualSet.has(String(r.id)) || r.friendship_status === 'accepted',
+          })
         })
 
         const users: SocialUser[] = visibleRows.map((r: any) => ({
@@ -90,9 +112,8 @@ export async function GET(request: Request) {
         .range(offset, offset + limit - 1)
 
       if (!error && Array.isArray(profiles)) {
-        const visibleProfiles = profiles.filter((p) => !isProfileHiddenFromSearch(p))
         // Подгружаем реальные подписки из `follows` и заявки из `friendships`
-        const targetIds = visibleProfiles.map((p) => p.id)
+        const targetIds = profiles.map((p) => p.id)
         let friendshipsMap: Record<string, { status: string; isRequester: boolean }> = {}
         const myFollowingSet = new Set<string>()
         const myFollowersSet = new Set<string>()
@@ -127,6 +148,15 @@ export async function GET(request: Request) {
           } catch {}
         }
 
+        const visibleProfiles = profiles.filter((p) => {
+          const isMutual = myFollowingSet.has(p.id) && myFollowersSet.has(p.id)
+          return canFindProfileInSearch({
+            viewerId,
+            targetProfile: p,
+            isMutualFriend: isMutual,
+          })
+        })
+
         const users: SocialUser[] = visibleProfiles.map((p) => {
           const isFollowing = myFollowingSet.has(p.id)
           const isFollower = myFollowersSet.has(p.id)
@@ -149,7 +179,7 @@ export async function GET(request: Request) {
             username: p.username,
             displayName: p.display_name || `@${p.username}`,
             avatarUrl: p.avatar_image || p.avatar_url || null,
-            avatarColor: p.avatar_color || '#FF5C00',
+            avatarColor: p.avatar_color || '#d76737',
             bio: p.bio || '',
             city: p.city || '',
             streak: Number(p.streak_count ?? p.streak ?? 0),

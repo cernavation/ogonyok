@@ -164,7 +164,7 @@ export function RightRail({
       {/* Блок 1: Поиск по дневнику */}
       <div className="x-search-bar" role="search">
         <div
-          className="flex items-center gap-3 bg-black hover:bg-white/[0.03] rounded-full px-4 py-2.5 cursor-pointer transition-colors duration-150 border border-white/[0.12] focus-within:border-[#d76737]/70 min-h-[42px]"
+          className="flex items-center gap-3 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] rounded-full px-4 py-2.5 cursor-pointer transition-colors duration-150 border border-[var(--border-subtle)] focus-within:border-[#d76737]/70 min-h-[42px]"
           role="button"
           tabIndex={0}
           onClick={() => onNavigate('explore')}
@@ -183,23 +183,23 @@ export function RightRail({
         </div>
       </div>
 
-      {/* Блок 2: Твой стрик */}
+      {/* Блок 2 + 3: Твой стрик и шкалы прогресса */}
+      <div data-tour="nav-streak" className="flex flex-col gap-4">
       <section
-        data-tour="nav-streak"
-        className="rounded-2xl border border-white/[0.11] bg-black p-4 transition-colors"
+        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 transition-colors"
         aria-labelledby="streak-title"
       >
         <div className="flex items-center justify-between mb-3">
           <h2
             id="streak-title"
-            className="text-[var(--text)] text-[16px] font-bold tracking-tight"
+            className="text-[var(--text-primary)] text-[16px] font-bold tracking-tight"
           >
             Твой стрик
           </h2>
           <button
             type="button"
             onClick={() => onNavigate('analytics')}
-            className="text-[13px] font-normal text-[var(--muted)] hover:text-white flex items-center gap-1.5 transition-colors min-h-[32px] px-2.5 py-1 rounded-full hover:bg-white/[0.04] cursor-pointer"
+            className="text-[13px] font-normal text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 transition-colors min-h-[32px] px-2.5 py-1 rounded-full hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <BarChart3 size={14} />
             <span>Статистика</span>
@@ -210,21 +210,21 @@ export function RightRail({
           <FlameIcon status={streakStatus} hoursLeft={hoursLeft} size={42} />
           <div>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-[var(--text)] text-[32px] font-black leading-none tracking-tight">
+              <span className="text-[var(--text-primary)] text-[32px] font-black leading-none tracking-tight">
                 {streak}
               </span>
-              <span className="text-[var(--muted)] text-[13px] font-normal">
+              <span className="text-[var(--text-secondary)] text-[13px] font-normal">
                 дней закрыто
               </span>
             </div>
-            <p className="text-[var(--muted)] text-[13px] font-normal mt-1">
+            <p className="text-[var(--text-secondary)] text-[13px] font-normal mt-1">
               Winlog не сгорает при пропуске
             </p>
           </div>
         </div>
 
         {hoursLeft != null && hoursLeft <= 24 && (
-          <div className="mt-3 flex items-center gap-2 text-[13px] font-medium bg-white/[0.08] border border-white/[0.12] text-white/80 px-3 py-2 rounded-full">
+          <div className="mt-3 flex items-center gap-2 text-[13px] font-medium bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] px-3 py-2 rounded-full">
             <span className="w-2 h-2 rounded-full bg-[#d76737]" />
             <span>Осталось {hoursLeft}ч до напоминания</span>
           </div>
@@ -242,18 +242,18 @@ export function RightRail({
             onNavigate('analytics')
           }
         }}
-        className="rounded-2xl border border-white/[0.11] bg-black hover:border-white/[0.2] p-4 transition-colors cursor-pointer"
+        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] p-4 transition-colors cursor-pointer"
         aria-labelledby="weekly-rhythm-title"
       >
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2
             id="weekly-rhythm-title"
-            className="flex items-center gap-1.5 text-[var(--text)] text-[15px] font-bold tracking-tight"
+            className="flex items-center gap-1.5 text-[var(--text-primary)] text-[15px] font-bold tracking-tight"
           >
-            <Flame size={16} className="text-white/45" aria-hidden="true" />
+            <Flame size={16} className="text-[var(--text-secondary)]" aria-hidden="true" />
             <span>Ритм недели</span>
           </h2>
-          <span className="text-[12px] font-semibold text-[var(--muted)]">
+          <span className="text-[12px] font-semibold text-[var(--text-secondary)]">
             {weeklyRhythm.closedThisWeekCount}/7 дн.
           </span>
         </div>
@@ -264,22 +264,22 @@ export function RightRail({
               <div
                 className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${
                   d.closed
-                    ? 'bg-white/[0.16] border border-white/[0.22] text-white'
+                    ? 'bg-[var(--accent)] border border-transparent text-black'
                     : d.isToday
-                      ? 'bg-white/[0.03] border border-dashed border-[#d76737]/70 text-[var(--muted)]'
-                      : 'bg-white/[0.03] border border-white/[0.1] text-transparent'
+                      ? 'bg-[var(--bg-elevated)] border border-dashed border-[#d76737]/70 text-[var(--text-secondary)]'
+                      : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-transparent'
                 }`}
                 title={`${d.label}: ${d.closed ? 'день закрыт' : 'нет записи'}`}
               >
                 {d.closed ? (
-                  <Flame size={13} className="fill-white text-white" />
+                  <Flame size={13} className="fill-current" />
                 ) : (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--muted)]/40" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-secondary)]/40" />
                 )}
               </div>
               <span
                 className={`text-[10px] font-semibold ${
-                  d.isToday ? 'text-[var(--text)]' : 'text-[var(--muted)]'
+                  d.isToday ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'
                 }`}
               >
                 {d.label}
@@ -288,31 +288,31 @@ export function RightRail({
           ))}
         </div>
 
-        <div className="flex items-center justify-between text-[12px] text-[var(--muted)] mb-2">
+        <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)] mb-2">
           <span>Средний балл (7 дн.)</span>
-          <span className="font-bold text-[var(--text)] inline-flex items-center gap-1">
-            <Sparkles size={12} className="text-white/45" />
+          <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1">
+            <Sparkles size={12} className="text-[var(--text-secondary)]" />
             {weeklyRhythm.avgScore ? `${weeklyRhythm.avgScore} / 10` : '—'}
           </span>
         </div>
 
-        <div className="pt-2.5 border-t border-white/[0.08] flex flex-col gap-2.5">
+        <div className="pt-2.5 border-t border-[var(--border-subtle)] flex flex-col gap-2.5">
           {weeklyRhythm.progress.bigMilestone && (
             <div
               data-testid="rhythm-big-milestone"
               title={weeklyRhythm.progress.bigMilestone.tooltip}
             >
               <div className="flex items-center justify-between text-[11px] mb-1.5">
-                <span className="text-[var(--muted)] font-medium">
+                <span className="text-[var(--text-secondary)] font-medium">
                   {weeklyRhythm.progress.bigMilestone.labelLeft}
                 </span>
-                <span className="text-white font-semibold tabular-nums">
+                <span className="text-[var(--text-primary)] font-semibold tabular-nums">
                   {weeklyRhythm.progress.bigMilestone.labelRight}
                 </span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+              <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-white/45 transition-all duration-300"
+                  className="h-full rounded-full bg-[var(--text-secondary)]/55 transition-all duration-300"
                   style={{ width: `${weeklyRhythm.progress.bigMilestone.percent}%` }}
                 />
               </div>
@@ -324,22 +324,23 @@ export function RightRail({
             title={weeklyRhythm.progress.hundredMilestone.tooltip}
           >
             <div className="flex items-center justify-between text-[11px] mb-1.5">
-              <span className="text-[var(--muted)] font-medium">
+              <span className="text-[var(--text-secondary)] font-medium">
                 {weeklyRhythm.progress.hundredMilestone.labelLeft}
               </span>
-              <span className="text-white font-semibold tabular-nums">
+              <span className="text-[var(--text-primary)] font-semibold tabular-nums">
                 {weeklyRhythm.progress.hundredMilestone.labelRight}
               </span>
             </div>
-            <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+            <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
               <div
-                className="h-full rounded-full bg-white/90 transition-all duration-300"
+                className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
                 style={{ width: `${weeklyRhythm.progress.hundredMilestone.percent}%` }}
               />
             </div>
           </div>
         </div>
       </section>
+      </div>
 
       {/* Блок 4: Друзья */}
       {onNotify && (
@@ -353,23 +354,23 @@ export function RightRail({
 
       {/* Блок 5: Фокус и намерения на сегодня */}
       <section
-        className="rounded-2xl border border-white/[0.11] bg-black p-4 transition-colors"
+        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 transition-colors"
         aria-labelledby="focus-widget-title"
       >
         <div className="flex items-center justify-between gap-2 mb-2.5">
           <h2
             id="focus-widget-title"
-            className="flex items-center gap-1.5 text-[var(--text)] text-[15px] font-bold tracking-tight cursor-pointer hover:text-white transition-colors"
+            className="flex items-center gap-1.5 text-[var(--text-primary)] text-[15px] font-bold tracking-tight cursor-pointer hover:opacity-80 transition-opacity"
             onClick={() => onNavigate('intentions')}
           >
-            <Target size={16} className="text-white/45" aria-hidden="true" />
+            <Target size={16} className="text-[var(--text-secondary)]" aria-hidden="true" />
             <span>Фокус и намерения</span>
           </h2>
           {todayFocusItems.items.length > 0 && (
             <button
               type="button"
               onClick={() => onNavigate('intentions')}
-              className="text-[12px] font-semibold text-[var(--muted)] hover:text-white transition-colors cursor-pointer"
+              className="text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               Изменить
             </button>
@@ -378,15 +379,15 @@ export function RightRail({
 
         {todayFocusItems.items.length === 0 ? (
           <div className="space-y-3">
-            <p className="text-[12px] text-[var(--muted)] leading-relaxed">
+            <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
               Задай 1–2 главных намерения на сегодня, чтобы держать фокус и закрыть день с результатом.
             </p>
             <button
               type="button"
               onClick={() => onNavigate('intentions')}
-              className="w-full min-h-[38px] rounded-full bg-white/[0.06] border border-white/[0.14] text-white hover:bg-white/[0.12] text-[13px] font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer"
+              className="w-full min-h-[38px] rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] text-[13px] font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer"
             >
-              <Target size={14} className="text-white/70" />
+              <Target size={14} className="text-[var(--text-secondary)]" />
               <span>Задать фокус дня</span>
             </button>
           </div>
@@ -399,16 +400,16 @@ export function RightRail({
                   key={item.id}
                   type="button"
                   onClick={() => onNavigate('intentions')}
-                  className="w-full flex items-start gap-2.5 p-2.5 rounded-xl bg-black hover:bg-white/[0.04] border border-white/[0.1] text-left transition-colors cursor-pointer"
+                  className="w-full flex items-start gap-2.5 p-2.5 rounded-xl bg-[var(--bg-primary)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-left transition-colors cursor-pointer"
                 >
                   {isDone ? (
-                    <CheckCircle2 size={16} className="text-emerald-400 shrink-0 mt-0.5" />
+                    <CheckCircle2 size={16} className="text-emerald-500 shrink-0 mt-0.5" />
                   ) : (
-                    <Circle size={16} className="text-white/40 shrink-0 mt-0.5" />
+                    <Circle size={16} className="text-[var(--text-secondary)] shrink-0 mt-0.5" />
                   )}
                   <span
                     className={`text-[13px] leading-snug break-words flex-1 ${
-                      isDone ? 'line-through text-[var(--muted)]' : 'text-[var(--text)] font-medium'
+                      isDone ? 'line-through text-[var(--text-secondary)]' : 'text-[var(--text-primary)] font-medium'
                     }`}
                   >
                     {item.text}
@@ -420,7 +421,7 @@ export function RightRail({
               <button
                 type="button"
                 onClick={() => onNavigate('intentions')}
-                className="text-[12px] font-semibold text-white/60 hover:text-white hover:underline px-1 cursor-pointer"
+                className="text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline px-1 cursor-pointer"
               >
                 + ещё {todayFocusItems.extraCount} шаг · Открыть намерения →
               </button>

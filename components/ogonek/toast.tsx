@@ -114,7 +114,7 @@ export function Toast({
 
   return (
     <div
-      className="fixed bottom-6 max-sm:bottom-[calc(56px+env(safe-area-inset-bottom)+14px)] left-1/2 -translate-x-1/2 z-[90] flex flex-col-reverse items-end pointer-events-none w-auto max-w-[min(92vw,440px)]"
+      className="fixed bottom-6 max-sm:bottom-[calc(76px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[90] flex flex-col-reverse items-end pointer-events-none w-auto max-w-[min(92vw,440px)]"
     >
       <div
         id={id}

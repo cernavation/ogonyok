@@ -238,8 +238,10 @@ export type OgonekProfile = {
   /** @username без ведущего символа @ */
   username: string
   bio: string
+  country?: string
   city: string
   website: string
+  phone?: string | null
   joinedLabel: string
   /** Аватар: id фото из IndexedDB, data URL или null (тогда инициалы) */
   avatarImage: string | null
@@ -256,10 +258,14 @@ export type OgonekProfile = {
   monthlyGoal: string
   monthlyGoalUpdatedAtISO: string
   verified: boolean
+  /** Дата последней смены @username (ограничение — раз в 7 дней) */
+  usernameChangedAtISO?: string | null
   /** Уровень сложности дневника: 1..5 гордостей и благодарностей в день (Правило 1 ТЗ) */
   level?: number
   difficultyLevel?: number
-  /** Дата последней смены уровня (ISO string, смена заблокирована на 30 дней) */
+  /** Сколько досрочных смен уровня использовано (из 3) */
+  levelChangesUsed?: number
+  /** Дата последней смены уровня (ISO string, после 3 досрочных смен — раз в 30 дней) */
   levelChangedAtISO?: string | null
   /** Показывать ли уровень сложности в публичном профиле */
   showDifficultyLevel?: boolean
@@ -267,6 +273,12 @@ export type OgonekProfile = {
   levelHistory?: LevelHistoryEntry[]
   /** Telegram Chat ID для напоминаний */
   telegramChatId?: string | null
+  /** Время напоминания Telegram в формате HH:MM */
+  telegramReminderTime?: string | null
+  /** Включены ли ежедневные напоминания Telegram */
+  telegramReminderEnabled?: boolean
+  /** Часовой пояс пользователя (IANA) */
+  timezone?: string | null
   /** Настройки времени напоминаний Telegram */
   reminderTimes?: string[]
   /** Участие в общем рейтинге (лидерборде) */
@@ -323,6 +335,7 @@ export type EvidenceItem = {
   title: string
   description: string
   category?: string
+  tags?: string[]
   pinned?: boolean
 }
 
@@ -557,12 +570,106 @@ export type VerifiedAchievement = {
 }
 
 /* ────────────────────────────────────────────────────────────────────────
-   ЭТАП 7 — СТОРИС ДРУЗЕЙ (Instagram-стиль, кружочки)
+   ЭТАП 7 + СТУДИЯ 9:16 — СТОРИС (ПАЗЛ-КОНСТРУКТОР, РЕАКЦИИ, КОММЕНТАРИИ, ПРОСМОТРЫ)
    ──────────────────────────────────────────────────────────────────────── */
+
+export type StoryBackgroundPresetId =
+  | 'pure-black'
+  | 'winlog-terracotta'
+  | 'graphite'
+  | 'midnight-blue'
+  | 'deep-forest'
+  | 'obsidian-purple'
+  | 'warm-sunset'
+  | 'soft-paper'
+
+export type StoryTextStyle = 'classic' | 'bold' | 'mono' | 'quote'
+export type StoryTextBackdrop = 'none' | 'dark-pill' | 'terracotta' | 'glass'
+export type StoryTextAlign = 'left' | 'center' | 'right'
+export type StoryCanvasItemType = 'text' | 'emoji' | 'gif' | 'widget'
+export type StoryWidgetKind = 'streak' | 'day-badge' | 'day-card'
+
+export type StoryCanvasItem = {
+  id: string
+  type: StoryCanvasItemType
+  /** Координаты центра элемента на виртуальном холсте 360x640 в % (0..100) */
+  x: number
+  y: number
+  /** Масштаб 0.4..2.6 */
+  scale: number
+  /** Поворот в градусах -180..180 */
+  rotation: number
+  zIndex: number
+
+  // Text
+  text?: string
+  textStyle?: StoryTextStyle
+  textAlign?: StoryTextAlign
+  textColor?: string
+  textBackdrop?: StoryTextBackdrop
+  widthPct?: number
+
+  // Emoji sticker
+  emoji?: string
+
+  // GIF sticker
+  gifUrl?: string
+  gifAlt?: string
+
+  // Winlog widget
+  widgetKind?: StoryWidgetKind
+  widgetTitle?: string
+  widgetSubtitle?: string
+  widgetDayId?: number | null
+  widgetStreak?: number | null
+}
+
+export type StoryCanvasData = {
+  version: 1
+  items: StoryCanvasItem[]
+  backgroundId?: string | null
+  backgroundCss?: string | null
+  photoUrl?: string | null
+  ambientEmojis?: string[]
+  isLight?: boolean
+}
+
+export type StoryEngagementUser = {
+  userId: string
+  displayName: string
+  username: string
+  avatarUrl: string | null
+  avatarColor: string
+  verified: boolean
+  atISO: string
+}
+
+export type StoryComment = {
+  id: string
+  storyId: string
+  userId: string
+  authorName: string
+  username: string
+  avatarUrl: string | null
+  avatarColor: string
+  verified: boolean
+  text: string
+  createdAtISO: string
+}
+
+export type StoryEngagementSummary = {
+  storyId: string
+  likeCount: number
+  likedByMe: boolean
+  commentCount: number
+  viewCount: number
+}
 
 /** Один кадр (слайд) сторис — вертикальная карточка 9:16 */
 export type StorySlide = {
   id: string
+  /** Реальный UUID строки в Supabase public.stories (для лайков, комментов, просмотров и ссылок) */
+  dbId?: string | null
   emoji: string
   kicker: string
   headline: string
@@ -573,8 +680,19 @@ export type StorySlide = {
   to: string
   /** Акцентный цвет кикера/иконок */
   accent: string
-  /** Фото-фон кадра: id из IndexedDB, data URL или blob (ЭТАП 9) */
+  /** Фото-фон кадра: id из IndexedDB, data URL, Storage URL или blob */
   photo?: string | null
+  /** ID фонового пресета студии */
+  background?: string | null
+  /** Летающие фоновые эмодзи (1..3) */
+  ambientEmojis?: string[]
+  /** Конструктор-пазл слоёв 9:16 */
+  canvasData?: StoryCanvasData | null
+  /** Временные метки кадра */
+  createdAtISO?: string | null
+  updatedAtISO?: string | null
+  expiresAtISO?: string | null
+  visibility?: VisibilityLevel
 }
 
 /** Живая сторис друга: набор слайдов + метка времени публикации */
@@ -587,13 +705,17 @@ export type FriendStory = {
 
 /**
  * Личная сторис пользователя («Моя история»).
- * Хранится в сторе, чтобы кнопка «+» реально публиковала и удаляла кадры.
+ * Хранится в сторе, чтобы кнопка «+» реально публиковала, редактировала и удаляла кадры.
  */
 export type MyStory = {
   id: string
+  /** Реальный UUID строки в Supabase public.stories */
+  dbId?: string | null
   createdAtISO: string
+  updatedAtISO?: string | null
   expires_at?: string
   expiresAtISO?: string
+  lifetimeHours?: 12 | 24 | 48
   emoji: string
   kicker: string
   headline: string
@@ -605,11 +727,16 @@ export type MyStory = {
   sourceDayId?: number | null
   /** Индекс гордости-источника, если сторис опубликована из конкретной гордости (ЭТАП 9) */
   sourcePrideIndex?: number | null
-  /** id выбранного фона из STORY_BACKGROUNDS (ЭТАП 9) */
+  /** id выбранного фона из STORY_BACKGROUNDS / STORY_STUDIO_BACKGROUNDS */
   backgroundId?: string
-  /** Фото-фон сторис: id из IndexedDB, data URL или blob (ЭТАП 9) */
+  background?: string | null
+  /** Летающие эмодзи фона */
+  ambientEmojis?: string[]
+  /** Слои интерактивного конструктора 9:16 */
+  canvasData?: StoryCanvasData | null
+  /** Фото-фон сторис: id из IndexedDB, data URL, Storage URL или blob */
   photo?: string | null
-  /** Приватность сторис (ЭТАП 9) */
+  /** Приватность сторис */
   visibility?: VisibilityLevel
 }
 
@@ -1184,28 +1311,30 @@ export type PrivacySettings = {
   whoCanFind?: InteractionAudience
   /** Кто может писать личные сообщения ('everyone' | 'friends' | 'nobody') */
   whoCanMessage?: InteractionAudience
-  /** Кто может звонить (аудио/видео) ('everyone' | 'friends' | 'nobody') */
-  whoCanCall?: InteractionAudience
   /** Кто видит статус «в сети» ('everyone' | 'friends' | 'nobody') */
   whoCanSeeOnline?: InteractionAudience
   /** Скрытая личность: скрывает профиль из поиска и рекомендаций */
   isHiddenFromSearch?: boolean
   /** Кто может писать мне сообщения ('everyone' | 'friends' | 'nobody') */
   allowMessagesFrom?: InteractionAudience
-  /** Кто может добавлять меня в группы ('friends' | 'nobody') */
-  allowGroupInvitesFrom?: 'friends' | 'nobody'
+  /** Кто может добавлять меня в группы ('everyone' | 'friends' | 'nobody') */
+  allowGroupInvitesFrom?: InteractionAudience
+  /** Кто видит профиль в рейтинге ('everyone' | 'friends' | 'nobody') */
+  showInLeaderboard?: InteractionAudience
   /** Показывать длину стрика публично */
   showStreakPublicly: boolean
   /** Показывать верифицированные бейджи публично */
   showBadgesPublicly: boolean
   /** Показывать уровень сложности публично (по умолчанию true) */
   showDifficultyLevelPublicly?: boolean
-  /** Можно ли найти профиль по @username */
+  /** Можно ли найти профиль по @username (deprecated alias) */
   searchableByUsername: boolean
   /** Скрыть пользователя из публичных таблиц лидеров */
   hideFromLeaderboards: boolean
-  /** Приватность записей по умолчанию ('private' | 'friends' | 'public') */
+  /** Приватность записей по умолчанию ('private' | 'friends' | 'group' | 'public') */
   defaultDayVisibility?: VisibilityLevel
+  /** ID группы по умолчанию, если defaultDayVisibility === 'group' */
+  defaultGroupId?: string | null
   /** Когда настройки менялись в последний раз (ISO) */
   updatedAtISO: string
 }

@@ -19,7 +19,7 @@ import { MessengerErrorBoundary } from './messenger-error-boundary'
 import { AppearanceProvider } from '../appearance-provider'
 import { TooltipProvider } from '../tooltip'
 import { Toast } from '../toast'
-import { BottomNav } from '../bottom-nav'
+import { MobileBottomDock } from '../mobile-bottom-dock'
 
 type Props = {
   embedded?: boolean
@@ -30,6 +30,7 @@ type Props = {
   onOpenProfile?: () => void
   onOpenAuth?: (mode: 'signin' | 'register') => void
   onFocusIntentions?: () => void
+  onActiveThreadChange?: (threadId: string | null) => void
 }
 
 function sanitizeThreadId(id: unknown): string | null {
@@ -48,6 +49,7 @@ export function FullscreenMessenger({
   onOpenProfile,
   onOpenAuth,
   onFocusIntentions,
+  onActiveThreadChange,
 }: Props) {
   const router = useRouter()
   const {
@@ -176,12 +178,24 @@ export function FullscreenMessenger({
   )
   activeThreadRef.current = activeThreadId
 
+  useEffect(() => {
+    onActiveThreadChange?.(activeThreadId)
+  }, [activeThreadId, onActiveThreadChange])
+
   // Keep activeThreadId valid if store deletes the active thread
   useEffect(() => {
     if (cleanStore !== activeThreadId && cleanStore !== null) {
       setActiveId(cleanStore)
     }
   }, [cleanStore, activeThreadId])
+
+  useEffect(() => {
+    const onResetList = () => {
+      setActiveId(null)
+    }
+    window.addEventListener('ogonek:chats-back-to-list', onResetList)
+    return () => window.removeEventListener('ogonek:chats-back-to-list', onResetList)
+  }, [])
 
   // On desktop (>= 1024px) auto-select first available dialog when none is selected
   useEffect(() => {
@@ -202,6 +216,13 @@ export function FullscreenMessenger({
     const onOpenGroup = () => {
       setNewChatInitialMode('group')
       setIsNewChatOpen(true)
+    }
+    if (
+      typeof window !== 'undefined' &&
+      (window as unknown as { __ogonekOpenGroupCreator?: boolean }).__ogonekOpenGroupCreator
+    ) {
+      delete (window as unknown as { __ogonekOpenGroupCreator?: boolean }).__ogonekOpenGroupCreator
+      onOpenGroup()
     }
     window.addEventListener('ogonek:open-group-creator', onOpenGroup)
     return () => window.removeEventListener('ogonek:open-group-creator', onOpenGroup)
@@ -319,8 +340,8 @@ export function FullscreenMessenger({
   }
 
   const rootClass = embedded
-    ? 'w-full h-full overflow-hidden bg-[var(--bg)] text-[var(--text)] flex flex-row select-text'
-    : 'fixed inset-0 w-[100vw] h-[100dvh] overflow-hidden bg-[var(--bg)] text-[var(--text)] flex flex-row select-text z-40'
+    ? 'w-full max-w-[100vw] h-full overflow-hidden overflow-x-clip bg-[var(--bg)] text-[var(--text)] flex flex-row select-text'
+    : 'fixed inset-0 w-[100vw] max-w-[100vw] h-[100dvh] overflow-hidden overflow-x-clip bg-[var(--bg)] text-[var(--text)] flex flex-row select-text z-40'
 
   const messengerBody = (
     <div
@@ -399,13 +420,17 @@ export function FullscreenMessenger({
                 onNewChat={() => setIsNewChatOpen(true)}
                 onNotify={notify}
                 soundEnabled={state?.soundEnabled ?? true}
-                className="w-full h-full pb-14 md:pb-0"
+                className="w-full h-full pb-28 md:pb-0"
               />
             </div>
-            <div className="md:hidden">
-              <BottomNav
+            {!embedded && (
+              <MobileBottomDock
                 view="messages"
                 onNavigate={navigateToView}
+                onFocusIntentions={() => {
+                  if (onFocusIntentions) onFocusIntentions()
+                  else navigateToView('intentions')
+                }}
                 onCompose={() => {
                   if (onCompose) {
                     onCompose()
@@ -413,8 +438,9 @@ export function FullscreenMessenger({
                     window.dispatchEvent(new CustomEvent('ogonek:compose'))
                   }
                 }}
+                hidden={Boolean(activeThreadId)}
               />
-            </div>
+            )}
           </div>
         ) : (
           <div className="w-full h-full flex flex-col min-w-0">

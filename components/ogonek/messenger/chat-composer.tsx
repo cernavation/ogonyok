@@ -87,6 +87,38 @@ export function ChatComposer({
   const [menuOpen, setMenuOpen] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [colonQuery, setColonQuery] = useState<string | null>(null)
+  const [sendByEnter, setSendByEnter] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true
+    try {
+      const raw = window.localStorage.getItem('ogonek.chat.settings.v1')
+      if (!raw) return true
+      const parsed = JSON.parse(raw)
+      return typeof parsed?.sendByEnter === 'boolean' ? parsed.sendByEnter : true
+    } catch {
+      return true
+    }
+  })
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncChatSettings = () => {
+      try {
+        const raw = window.localStorage.getItem('ogonek.chat.settings.v1')
+        if (!raw) {
+          setSendByEnter(true)
+          return
+        }
+        const parsed = JSON.parse(raw)
+        setSendByEnter(typeof parsed?.sendByEnter === 'boolean' ? parsed.sendByEnter : true)
+      } catch {}
+    }
+    window.addEventListener('ogonek:chat-settings-changed', syncChatSettings)
+    window.addEventListener('storage', syncChatSettings)
+    return () => {
+      window.removeEventListener('ogonek:chat-settings-changed', syncChatSettings)
+      window.removeEventListener('storage', syncChatSettings)
+    }
+  }, [])
 
   const textRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -258,7 +290,13 @@ export function ChatComposer({
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (sendByEnter) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault()
+        submit()
+        return
+      }
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       submit()
       return
@@ -573,24 +611,42 @@ export function ChatComposer({
       )}
 
       {/* Строка ввода */}
-      <div className="mcw-compose-row flex items-end gap-2 p-1.5 bg-[var(--bg-elev)] border border-[var(--border)] rounded-2xl">
-        {/* Кнопка скрепки (меню вложений) */}
+      <div className="mcw-compose-row relative flex items-end gap-2 p-1.5 bg-[var(--bg-elev)] border border-[var(--border)] rounded-2xl">
+        {emojiOpen && (
+          <div className="absolute left-0 md:left-auto md:right-0 bottom-full mb-2 z-[70] max-w-[calc(100vw-24px)]">
+            <ChatEmojiPicker
+              floating={false}
+              align="right"
+              onPickEmoji={(emoji) => {
+                onChangeDraft(`${draft}${emoji}`)
+                textRef.current?.focus()
+              }}
+              onPickSticker={handlePickSticker}
+              onClose={() => setEmojiOpen(false)}
+              soundEnabled={soundEnabled}
+            />
+          </div>
+        )}
+
+        {/* Кнопка вложений («+» на мобиле объединяет все действия, «📎» на десктопе) */}
         <div className="relative shrink-0">
           <button
             type="button"
             className="mcw-compose-icon min-w-[36px] min-h-[36px] w-9 h-9 flex items-center justify-center rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-2)] hover:text-[var(--text)] transition-colors"
             onClick={() => {
               playClick(soundEnabled)
+              setEmojiOpen(false)
               setMenuOpen((v) => !v)
             }}
-            aria-label="Прикрепить файл или карточку"
+            aria-label="Прикрепить файл или действие"
             title="Прикрепить"
           >
-            <Paperclip size={19} />
+            <span className="md:hidden text-lg font-bold leading-none">+</span>
+            <Paperclip size={19} className="hidden md:block" />
           </button>
 
           {menuOpen && (
-            <div className="absolute bottom-full left-0 mb-2 z-40 w-52 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-1.5 shadow-2xl animate-in fade-in zoom-in-95">
+            <div className="absolute bottom-full left-0 mb-2 z-40 w-52 max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-1.5 shadow-2xl animate-in fade-in zoom-in-95">
               <button
                 type="button"
                 onClick={() => {
@@ -601,6 +657,17 @@ export function ChatComposer({
               >
                 <FileText size={16} className="text-[#1d9bf0]" />
                 <span>Файл / Медиа</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false)
+                  setEmojiOpen(true)
+                }}
+                className="flex md:hidden w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]"
+              >
+                <Smile size={16} className="text-[#ffad5a]" />
+                <span>Смайлики</span>
               </button>
               <button
                 type="button"
@@ -619,7 +686,7 @@ export function ChatComposer({
 
         <textarea
           ref={textRef}
-          className="mcw-compose-input flex-1 min-w-0 resize-none max-h-[140px] py-2 px-3 bg-transparent text-[var(--text)] placeholder:text-[var(--text-2)] text-[15px] leading-relaxed outline-none"
+          className="mcw-compose-input flex-1 min-w-0 resize-none max-h-[140px] py-2 px-3 bg-transparent text-[var(--text)] placeholder:text-[var(--text-2)] text-[16px] md:text-[15px] leading-relaxed outline-none"
           placeholder={
             editingMessage
               ? 'Редактировать сообщение…'
@@ -633,8 +700,8 @@ export function ChatComposer({
           aria-label="Текст сообщения"
         />
 
-        {/* Кнопка эмодзи */}
-        <div className="mcw-emoji-wrap relative shrink-0 overflow-visible">
+        {/* Кнопка эмодзи (на мобиле перенесена в меню «+») */}
+        <div className="mcw-emoji-wrap relative shrink-0 overflow-visible hidden md:block">
           <button
             type="button"
             className="mcw-compose-icon min-w-[36px] min-h-[36px] w-9 h-9 flex items-center justify-center rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-2)] hover:text-[var(--text)] transition-colors"
@@ -647,19 +714,6 @@ export function ChatComposer({
           >
             <Smile size={19} />
           </button>
-
-          {emojiOpen && (
-            <ChatEmojiPicker
-              align="right"
-              onPickEmoji={(emoji) => {
-                onChangeDraft(`${draft}${emoji}`)
-                textRef.current?.focus()
-              }}
-              onPickSticker={handlePickSticker}
-              onClose={() => setEmojiOpen(false)}
-              soundEnabled={soundEnabled}
-            />
-          )}
         </div>
 
         {/* Кнопка отправки */}

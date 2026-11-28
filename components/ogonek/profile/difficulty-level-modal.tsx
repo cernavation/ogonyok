@@ -15,6 +15,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react'
+import { canChangeLevel, LEVEL_EARLY_CHANGES_LIMIT } from '@/lib/ogonek/diary-engine'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 
@@ -54,7 +55,7 @@ export const DIFFICULTY_LEVELS: DifficultyLevelMeta[] = [
     pridesDaily: 2,
     gratitudesDaily: 2,
     extraRequirement: '2 победы + 2 благодарности + вечерний обзор',
-    color: '#ff7a18',
+    color: '#d76737',
   },
   {
     level: 4,
@@ -86,37 +87,32 @@ const COOLDOWN_DAYS = 30
 
 export function DifficultyLevelModal({ onClose, onNotify, soundEnabled = true }: Props) {
   const { state, setDifficultyLevel } = useOgonekStore()
-  const currentLevel = state.profile.difficultyLevel || 2
+  const currentLevel = state.profile.difficultyLevel || state.profile.level || 2
   const history = state.profile.levelHistory || []
+  const levelChangesUsed = state.profile.levelChangesUsed ?? 0
+  const levelChangedAtISO = state.profile.levelChangedAtISO ?? (history[0]?.changedAtISO || null)
 
   const [selectedLevel, setSelectedLevel] = useState<number>(currentLevel)
   const [changeReason, setChangeReason] = useState<string>('')
   const [activeTab, setActiveTab] = useState<'info' | 'history'>('info')
 
-  // Calculate cooldown
-  const lastChange = history.length > 0 ? history[history.length - 1] : null
-  const lastChangeDate = lastChange ? new Date(lastChange.changedAtISO) : null
-
-  const { isLocked, daysRemaining, unlockDateStr } = useMemo(() => {
-    if (!lastChangeDate) {
-      return { isLocked: false, daysRemaining: 0, unlockDateStr: '' }
-    }
-    const msInDay = 24 * 60 * 60 * 1000
-    const now = new Date()
-    const diffDays = Math.floor((now.getTime() - lastChangeDate.getTime()) / msInDay)
-    const remaining = COOLDOWN_DAYS - diffDays
-    const unlockDate = new Date(lastChangeDate.getTime() + COOLDOWN_DAYS * msInDay)
-
+  const { isLocked, daysRemaining, unlockDateStr, earlyChangesLeft, isEarlyWindow } = useMemo(() => {
+    const check = canChangeLevel(levelChangedAtISO, levelChangesUsed)
+    const unlockDateStr = check.nextChangeDate
+      ? check.nextChangeDate.toLocaleDateString('ru-RU', {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+        })
+      : ''
     return {
-      isLocked: remaining > 0,
-      daysRemaining: Math.max(0, remaining),
-      unlockDateStr: unlockDate.toLocaleDateString('ru-RU', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-      }),
+      isLocked: !check.allowed,
+      daysRemaining: check.daysLeft,
+      unlockDateStr,
+      earlyChangesLeft: check.earlyChangesLeft,
+      isEarlyWindow: check.isEarlyWindow,
     }
-  }, [lastChangeDate])
+  }, [levelChangedAtISO, levelChangesUsed])
 
   const currentMeta = DIFFICULTY_LEVELS.find((l) => l.level === currentLevel) || DIFFICULTY_LEVELS[1]
 
@@ -217,11 +213,17 @@ export function DifficultyLevelModal({ onClose, onNotify, soundEnabled = true }:
                 )}
                 <div className="text-xs">
                   <span className="font-bold">
-                    {isLocked ? 'Кулдаун активен (защита от читерства):' : 'Смена доступна:'}
+                    {isLocked
+                      ? 'Смена временно закрыта:'
+                      : isEarlyWindow
+                      ? `Досрочных смен осталось: ${earlyChangesLeft} из ${LEVEL_EARLY_CHANGES_LIMIT}:`
+                      : 'Смена доступна:'}
                   </span>{' '}
                   {isLocked
-                    ? `Уровень можно менять не чаще 1 раза в 30 дней. Следующая смена станет доступна ${unlockDateStr} (осталось ${daysRemaining} дн.).`
-                    : 'Вы можете выбрать новый уровень сложности. После сохранения запустится 30-дневный кулдаун.'}
+                    ? `Лимит досрочных смен исчерпан. Следующая смена раз в ${COOLDOWN_DAYS} дней станет доступна ${unlockDateStr} (осталось ${daysRemaining} дн.).`
+                    : isEarlyWindow
+                    ? `Первые ${LEVEL_EARLY_CHANGES_LIMIT} смены темпа после регистрации доступны без ожидания.`
+                    : `Вы можете выбрать новый уровень сложности. Следующая смена после этого — через ${COOLDOWN_DAYS} дней.`}
                 </div>
               </div>
 
