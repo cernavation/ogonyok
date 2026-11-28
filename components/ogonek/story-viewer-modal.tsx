@@ -130,6 +130,7 @@ export function StoryViewerModal({
   soundEnabled = true,
 }: Props) {
   useBodyScrollLock(true)
+
   const safeStories = Array.isArray(stories) ? stories : []
   const [storyIndex, setStoryIndex] = useState(() =>
     Math.min(Math.max(startIndex, 0), Math.max(safeStories.length - 1, 0))

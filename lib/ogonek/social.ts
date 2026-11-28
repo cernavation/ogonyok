@@ -40,7 +40,7 @@ export interface SocialUser {
   isFollowing?: boolean
   isHiddenFromSearch?: boolean
   allowMessagesFrom?: 'everyone' | 'friends' | 'nobody'
-  allowGroupInvitesFrom?: 'friends' | 'nobody'
+  allowGroupInvitesFrom?: 'everyone' | 'friends' | 'nobody'
   lastSeenAt?: string | null
 }
 

@@ -25,6 +25,7 @@ type Props = {
   onOpenFriends?: () => void
   onOpenChat?: (friendId: string) => void
   onNavigate?: (view: any) => void
+  badgeClassName?: string
 }
 
 function formatNotificationTime(isoStr: string): string {
@@ -57,6 +58,7 @@ export function NotificationsPopover({
   onOpenFriends,
   onOpenChat,
   onNavigate,
+  badgeClassName,
 }: Props) {
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -158,7 +160,9 @@ export function NotificationsPopover({
         <Bell size={19} />
         {unreadCount > 0 && (
           <span
-            className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--accent,#FF6A1A)] text-white text-[10px] font-bold flex items-center justify-center shadow-sm pointer-events-none leading-none"
+            className={`absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center shadow-sm pointer-events-none leading-none ${
+              badgeClassName || 'bg-[var(--accent,#FF6A1A)] text-white'
+            }`}
             aria-label={`${unreadCount} непрочитанных уведомлений`}
           >
             {badgeText}
@@ -174,7 +178,7 @@ export function NotificationsPopover({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: -4 }}
             transition={{ duration: 0.15 }}
-            className="absolute right-0 top-full mt-2 w-[340px] sm:w-[380px] max-h-[480px] bg-[var(--surface,#16181c)]/98 backdrop-blur-xl border border-[var(--border,#2f3336)] shadow-2xl rounded-2xl z-50 flex flex-col overflow-hidden text-[var(--text)] select-none"
+            className="absolute right-0 top-full mt-2 w-[340px] sm:w-[380px] max-w-[calc(100vw-24px)] max-h-[480px] bg-[var(--surface,#16181c)]/98 backdrop-blur-xl border border-[var(--border,#2f3336)] shadow-2xl rounded-2xl z-50 flex flex-col overflow-hidden text-[var(--text)] select-none"
           >
             {/* Шапка поповера */}
             <div className="px-4 py-3 border-b border-[var(--line,#2f3336)] flex items-center justify-between shrink-0">

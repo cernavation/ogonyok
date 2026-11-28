@@ -9,6 +9,7 @@ type Props = {
   level?: number
   isInteractive?: boolean
   showNumber?: boolean
+  compact?: boolean
   className?: string
   soundEnabled?: boolean
   onNotify?: (msg: string) => void
@@ -18,6 +19,7 @@ export function DifficultyLevelBadge({
   level = 2,
   isInteractive = true,
   showNumber = true,
+  compact = false,
   className = '',
   soundEnabled = true,
   onNotify,
@@ -30,6 +32,42 @@ export function DifficultyLevelBadge({
     e.stopPropagation()
     playClick(soundEnabled)
     setModalOpen(true)
+  }
+
+  if (compact) {
+    const pill = (
+      <span
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[11px] font-bold text-white/85 whitespace-nowrap select-none ${className}`}
+        title={`Уровень сложности: ${safeLevel} из 5`}
+      >
+        <Flame className="w-3 h-3 text-orange-500 fill-orange-500 shrink-0" aria-hidden="true" />
+        <span>Ур. {safeLevel}</span>
+      </span>
+    )
+
+    if (!isInteractive) return pill
+
+    return (
+      <>
+        <button
+          type="button"
+          onClick={handleClick}
+          className="inline-flex items-center p-0 bg-transparent border-0 cursor-pointer shrink-0"
+          title={`Уровень сложности: ${safeLevel} из 5. Нажмите для подробностей.`}
+          aria-label={`Уровень ${safeLevel}`}
+        >
+          {pill}
+        </button>
+
+        {modalOpen && (
+          <DifficultyLevelModal
+            onClose={() => setModalOpen(false)}
+            onNotify={onNotify || console.log}
+            soundEnabled={soundEnabled}
+          />
+        )}
+      </>
+    )
   }
 
   if (!isInteractive) {

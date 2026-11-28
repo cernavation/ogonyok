@@ -81,6 +81,7 @@ export function StoriesBar({
   const [allGridOpen, setAllGridOpen] = useState(false)
   const [deepLinkStory, setDeepLinkStory] = useState<ViewableStory | null>(null)
   const handledDeepLinkRef = useRef<string | null>(null)
+  const wasViewerOpenRef = useRef(false)
 
   const profile = state.profile
   const myAvatarSrc = usePhotoUrl(profile.avatarImage)
@@ -345,6 +346,32 @@ export function StoriesBar({
     () => (myViewable ? [myViewable, ...friendViewables] : friendViewables),
     [myViewable, friendViewables]
   )
+
+  const isViewerOpen =
+    deepLinkStory !== null ||
+    (viewerIndex !== null && viewables.length > 0) ||
+    allGridOpen ||
+    composerOpen
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (wasViewerOpenRef.current !== isViewerOpen) {
+      wasViewerOpenRef.current = isViewerOpen
+      window.dispatchEvent(
+        new CustomEvent('ogonek:story-viewer-change', { detail: { open: isViewerOpen } })
+      )
+    }
+  }, [isViewerOpen])
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && wasViewerOpenRef.current) {
+        wasViewerOpenRef.current = false
+        window.dispatchEvent(
+          new CustomEvent('ogonek:story-viewer-change', { detail: { open: false } })
+        )
+      }
+    }
+  }, [])
 
   const unviewedCount = useMemo(
     () => friendViewables.filter((v) => v.friendId && !viewedStoryIds.includes(v.friendId)).length,

@@ -8,7 +8,6 @@ import {
   Flame,
   Info,
   MoreVertical,
-  Phone,
   Pin,
   PinOff,
   Search,
@@ -21,6 +20,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { FriendDetailModal } from '../friend-detail-modal'
 
 import { FRIEND_PROFILES, getFriend } from '@/lib/ogonek/friends'
+import { canMessageUser, resolveWhoCanSeeOnline } from '@/lib/ogonek/privacy'
+import { getCachedProfileSync, getProfile, type ProfileRecord } from '@/lib/supabase/api'
 import { usePresenceSnapshot, useUserPresenceStatus } from '@/lib/supabase/presence'
 import {
   chatDayKey,
@@ -226,9 +227,44 @@ export function ChatWindow({ friendId, onNotify, onBack, soundEnabled = true }: 
   const resolveChar = (emojiId: string) => resolveEmojiChar(emojiId, state.customEmojis)
 
   const presenceSnap = usePresenceSnapshot()
+  const currentUserId = state.auth?.activeAccountId || null
+  const isMutualFriend = Boolean(!isGroup && !isPridayChat(friendId) && (state.friendIds ?? []).includes(friendId))
+  const [peerProfile, setPeerProfile] = useState<ProfileRecord | null>(() =>
+    !isGroup && !isPridayChat(friendId) ? getCachedProfileSync(friendId) : null
+  )
+  useEffect(() => {
+    if (isGroup || isPridayChat(friendId)) {
+      setPeerProfile(null)
+      return
+    }
+    let cancelled = false
+    const cached = getCachedProfileSync(friendId)
+    if (cached) setPeerProfile(cached)
+    void getProfile(friendId).then((prof) => {
+      if (!cancelled && prof) setPeerProfile(prof)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [friendId, isGroup])
+
+  const dmPermission = useMemo((): { allowed: boolean; reason?: string } => {
+    if (isGroup || isPridayChat(friendId)) return { allowed: true }
+    return canMessageUser({
+      viewerId: currentUserId,
+      targetProfile: peerProfile,
+      isMutualFriend,
+    })
+  }, [currentUserId, friendId, isGroup, isMutualFriend, peerProfile])
+
   const peerStatus = useUserPresenceStatus(
     !isGroup && !isPridayChat(friendId) ? friendId : null,
-    friend?.lastSeenAt ?? null
+    peerProfile?.last_seen_at ?? friend?.lastSeenAt ?? null,
+    {
+      viewerId: currentUserId,
+      isMutualFriend,
+      whoCanSeeOnline: resolveWhoCanSeeOnline(peerProfile),
+    }
   )
   const groupMemberIds = thread?.groupMeta?.memberIds ?? []
   const groupMemberCount = groupMemberIds.length > 0 ? groupMemberIds.length : 1
@@ -252,6 +288,10 @@ export function ChatWindow({ friendId, onNotify, onBack, soundEnabled = true }: 
       media?: ChatMessageMedia | null
     }
   ) => {
+    if (!dmPermission.allowed) {
+      onNotify(dmPermission.reason || 'Пользователь ограничил получение личных сообщений')
+      return
+    }
     const created = sendChatMessage(friendId, text, attachment, extra)
     if (created) {
       playSuccess(soundEnabled)
@@ -681,6 +721,10 @@ export function ChatWindow({ friendId, onNotify, onBack, soundEnabled = true }: 
           }}
           soundEnabled={soundEnabled}
         />
+      ) : !dmPermission.allowed ? (
+        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-center text-xs text-[var(--text-secondary)]">
+          {dmPermission.reason || 'Пользователь ограничил получение личных сообщений в настройках приватности.'}
+        </div>
       ) : (
         <ChatComposer
           friendName={title.split(/\s+/)[0] ?? title}

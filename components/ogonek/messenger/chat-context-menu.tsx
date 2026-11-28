@@ -56,11 +56,11 @@ export function ChatContextMenu({ x, y, items, onClose }: Props) {
 
   if (!mounted || typeof document === 'undefined' || items.length === 0) return null
 
-  const menuWidth = 232
-  const menuHeight = items.length * 40 + 16
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
-  const clampedX = Math.max(8, Math.min(x, vw - menuWidth - 12))
+  const menuWidth = Math.min(232, Math.max(160, vw - 24))
+  const menuHeight = items.length * 40 + 16
+  const clampedX = Math.max(12, Math.min(x, vw - menuWidth - 12))
   // Если снизу не хватает места И сверху >= 220px свободного пространства (не залезая на шапку) — открываем вверх; иначе вниз
   const openUpward = y + menuHeight > vh - 12 && y >= 220 && y - menuHeight >= 76
   const rawY = openUpward ? y - menuHeight : y
@@ -81,7 +81,7 @@ export function ChatContextMenu({ x, y, items, onClose }: Props) {
         top: `${clampedY}px`,
         width: `${menuWidth}px`,
       }}
-      className="z-[9999] rounded-2xl border border-white/15 bg-[#16181c]/95 backdrop-blur-xl p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.75)] text-[#e7e9ea] animate-in fade-in zoom-in-95 duration-100 select-none"
+      className="z-[9999] rounded-2xl border border-white/15 bg-[#121317] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.9)] text-[#e7e9ea] select-none"
     >
       {items.map((item) => (
         <React.Fragment key={item.id}>

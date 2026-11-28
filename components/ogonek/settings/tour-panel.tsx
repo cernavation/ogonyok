@@ -1,102 +1,76 @@
 'use client'
 
-import React from 'react'
-import {
-  CheckCircle2,
-  HelpCircle,
-  Play,
-  RotateCcw,
-  Sparkles,
-} from 'lucide-react'
+import { Compass, RotateCcw, CheckCircle2 } from 'lucide-react'
 import { TOUR_STEPS } from '@/lib/ogonek/tour-data'
-import { playClick, playSuccess } from '@/lib/ogonek/sound'
+import { playClick } from '@/lib/ogonek/sound'
+import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 
 type Props = {
+  tourCompleted?: boolean
+  onStartTour?: () => void
+  onNotify?: (msg: string) => void
   soundEnabled?: boolean
-  onNotify: (msg: string) => void
 }
 
-export function TourPanel({ soundEnabled = true, onNotify }: Props) {
-  const handleStartTour = () => {
-    playClick(soundEnabled)
-    window.dispatchEvent(new CustomEvent('ogonek:open-tour'))
-  }
+export function TourPanel({ tourCompleted: propTourCompleted, onStartTour, onNotify, soundEnabled = true }: Props) {
+  const { state } = useOgonekStore()
+  const tourCompleted = propTourCompleted ?? Boolean(state.profile?.tour_completed || state.profile?.onboarding_completed)
 
-  const handleResetTour = () => {
+  const handleStart = () => {
     playClick(soundEnabled)
-    try {
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('ogonek.tour.completed')
-      }
-    } catch {}
-    playSuccess(soundEnabled)
-    onNotify('Статус обучающего тура сброшен')
+    if (onStartTour) {
+      onStartTour()
+    } else if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ogonek:open-tour'))
+      onNotify?.('Обучающий гайд запущен')
+    }
   }
 
   return (
-    <div className="flex flex-col gap-5 p-4 sm:p-5" aria-label="Обучающий тур">
-      {/* ── Главный баннер тура ─────────────────────────────────────────── */}
-      <div className="p-4 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)] flex flex-col gap-3">
+    <div className="p-4 sm:p-5 space-y-4">
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-[16px] font-bold text-[var(--text)] flex items-center gap-2">
-              <Sparkles size={18} className="text-[var(--accent)]" /> Интерактивный тур по возможностям
-            </h3>
-            <p className="text-[13px] text-[var(--text-2)] mt-1 leading-relaxed">
-              Быстрое интерактивное путешествие по 13 ключевым элементам интерфейса:
-              от первой записи преодоления и шкалы звёзд до Evidence Vault, ИИ-оценки и видеозвонков.
+          <div className="min-w-0">
+            <div className="text-[14px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <Compass size={16} className="text-[#d76737] shrink-0" />
+              <span>Короткий гайд по Winlog (4 шага)</span>
+            </div>
+            <p className="text-[12px] text-[var(--text-secondary)] mt-1 leading-relaxed">
+              Запись дня, приватность каждой записи, несгораемый ритм и поддержка в Чатах.
             </p>
           </div>
+          {tourCompleted && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-500 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full shrink-0">
+              <CheckCircle2 size={12} /> Пройден
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 pt-2 border-t border-[var(--border)] flex-wrap">
-          <button
-            type="button"
-            id="settings-restart-tour-btn"
-            onClick={handleStartTour}
-            className="h-9 px-5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors"
-          >
-            <Play size={14} className="fill-current" />
-            <span>Пройти тур заново</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleResetTour}
-            className="h-9 px-4 rounded-full border border-[var(--border)] text-[var(--text)] hover:bg-[var(--bg-hover)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-          >
-            <RotateCcw size={13} />
-            <span>Сбросить статус онбординга</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleStart}
+          className="mt-4 w-full sm:w-auto h-10 px-5 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[13px] font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+        >
+          <RotateCcw size={14} />
+          {tourCompleted ? 'Пройти гайд заново' : 'Начать гайд сейчас'}
+        </button>
       </div>
 
-      {/* ── Список 13 шагов тура ─────────────────────────────────────────── */}
-      <div className="flex flex-col gap-3">
-        <h4 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-2">
-          <HelpCircle size={15} className="text-[var(--accent)]" /> 13 шагов обучающего тура
-        </h4>
-
-        <div className="flex flex-col gap-2">
-          {TOUR_STEPS.map((step) => (
-            <div
-              key={step.id}
-              className="flex items-start gap-3 p-3 rounded-xl bg-[var(--bg-elev)] border border-[var(--border)]"
-            >
-              <div className="w-6 h-6 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center font-mono font-bold text-xs shrink-0 mt-0.5">
-                {step.id}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-[var(--text)] leading-snug">
-                  {step.title}
-                </p>
-                <p className="text-[12px] text-[var(--text-2)] mt-0.5 leading-relaxed">
-                  {step.description}
-                </p>
-              </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        {TOUR_STEPS.map((s) => (
+          <div
+            key={s.id}
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+          >
+            <div className="text-[11px] font-semibold text-[#d76737] mb-0.5">
+              Шаг {s.id}
             </div>
-          ))}
-        </div>
+            <div className="text-[13px] font-bold text-[var(--text-primary)]">{s.title}</div>
+            <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+              {s.description}
+            </p>
+          </div>
+        ))}
       </div>
     </div>
   )

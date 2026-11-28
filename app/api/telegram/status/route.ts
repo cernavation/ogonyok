@@ -2,13 +2,18 @@ import { NextResponse } from 'next/server'
 
 export async function GET() {
   const token = process.env.TELEGRAM_BOT_TOKEN
-  const chatId = process.env.TELEGRAM_CHAT_ID
+  const fallbackUsername = (
+    process.env.TELEGRAM_BOT_USERNAME ||
+    process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME ||
+    'winlog_life_bot'
+  )
+    .replace(/^@/, '')
+    .trim()
 
   if (!token) {
     return NextResponse.json({
       configured: false,
-      chatIdConfigured: Boolean(chatId),
-      message: 'TELEGRAM_BOT_TOKEN не задан в .env.local',
+      botUsername: fallbackUsername,
     })
   }
 
@@ -20,8 +25,7 @@ export async function GET() {
     if (!res.ok) {
       return NextResponse.json({
         configured: false,
-        chatIdConfigured: Boolean(chatId),
-        error: `Telegram API error: ${res.status}`,
+        botUsername: fallbackUsername,
       })
     }
 
@@ -32,15 +36,13 @@ export async function GET() {
 
     return NextResponse.json({
       configured: true,
-      botUsername: data.result?.username,
-      botName: data.result?.first_name,
-      chatIdConfigured: Boolean(chatId),
+      botUsername: data.result?.username || fallbackUsername,
+      botName: data.result?.first_name || 'Winlog',
     })
   } catch {
     return NextResponse.json({
       configured: true,
-      chatIdConfigured: Boolean(chatId),
-      botUsername: undefined,
+      botUsername: fallbackUsername,
     })
   }
 }

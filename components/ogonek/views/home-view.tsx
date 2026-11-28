@@ -247,6 +247,10 @@ export function HomeView({
         markFeedTabViewed?.('following')
         setFollowingUnread(0)
         setFeedReloadNonce((n) => n + 1)
+      } else if (tabParam === 'mine') {
+        setFilter('Мои гордости')
+        setSelectedGroupFilter(null)
+        setVisibleCount(CHUNK_SIZE)
       }
       if (hlDay && Number.isFinite(hlDay)) {
         setVisibleCount((prev) => Math.max(prev, 60))
@@ -634,6 +638,19 @@ export function HomeView({
     return () => window.removeEventListener('ogonek:scroll-bottom', onBottom)
   }, [filteredDays.length])
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    window.dispatchEvent(
+      new CustomEvent('ogonek:feed-state', {
+        detail: {
+          filter,
+          friendsUnread: filter === 'Друзья' ? 0 : friendsUnread,
+          followingUnread: filter === 'Подписки' ? 0 : followingUnread,
+        },
+      })
+    )
+  }, [filter, friendsUnread, followingUnread])
+
   const handleTabClick = (tab: string) => {
     playClick(soundEnabled)
     setFilter(tab)
@@ -653,8 +670,8 @@ export function HomeView({
     <div className="view-home w-full min-h-screen shrink-0">
       {/* Sticky glassy feed header */}
       <header className="feed-header">
-        {/* Title row */}
-        <div className="feed-title">
+        {/* Title row (desktop only — on mobile MobileTopBar sits above without duplicate «Главная») */}
+        <div className="feed-title hidden md:flex">
           <h1 className="text-xl font-bold tracking-tight text-[var(--text)]">Главная</h1>
           <div className="flex items-center gap-1">
             {onOpenFriends && (
@@ -816,7 +833,7 @@ export function HomeView({
                   }}
                   aria-label="Добавить фото к дню"
                   title="Добавить фото"
-                  className="w-9 h-9 flex items-center justify-center rounded-full text-white/45 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="w-9 h-9 flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                 >
                   <ImageIcon size={18} />
                 </button>
@@ -833,19 +850,20 @@ export function HomeView({
                   }}
                   aria-label="Выбрать дату дня"
                   title="Выбрать дату"
-                  className="w-9 h-9 flex items-center justify-center rounded-full text-white/45 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="w-9 h-9 flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                 >
                   <Calendar size={18} />
                 </button>
               </div>
               <button
                 type="button"
+                data-tour="compose-trigger"
                 onClick={(e) => {
                   e.stopPropagation()
                   playClick(soundEnabled)
                   onCompose?.()
                 }}
-                className="rounded-full bg-white/[0.08] border border-white/[0.14] text-white/90 hover:bg-white/[0.15] hover:text-white transition-colors px-4 h-9 text-sm font-medium cursor-pointer"
+                className="rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors px-4 h-9 text-sm font-medium cursor-pointer"
               >
                 Записать
               </button>

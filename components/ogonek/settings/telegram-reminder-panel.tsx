@@ -1,257 +1,333 @@
 'use client'
 
-import { useState } from 'react'
-import { Send, Check, Loader2, Clock, Bell, ExternalLink, ShieldCheck } from 'lucide-react'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Check, Clock, ExternalLink, Globe, Loader2, Send } from 'lucide-react'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
+import type { OgonekProfile } from '@/lib/ogonek/types'
+import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 
-type Props = {
-  chatId?: string | null
-  reminderTimes?: string[]
-  soundEnabled?: boolean
-  onNotify: (msg: string) => void
-  onSaveChatId?: (chatId: string) => Promise<boolean> | void
-  onSaveReminderTimes?: (times: string[]) => Promise<boolean> | void
+const PRESET_TIMES = ['09:00', '14:00', '21:00']
+const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'))
+const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'))
+
+function detectBrowserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Chisinau'
+  } catch {
+    return 'Europe/Chisinau'
+  }
 }
 
-const TIME_OPTIONS = [
-  { id: 'morning', label: 'Утро (09:00)', time: '09:00' },
-  { id: 'afternoon', label: 'День (14:00)', time: '14:00' },
-  { id: 'evening', label: 'Вечер (21:00)', time: '21:00' },
-]
+function parseTimeParts(raw?: string | null): { hour: string; minute: string } {
+  if (typeof raw === 'string' && /^\d{1,2}:\d{2}$/.test(raw.trim())) {
+    const [hRaw, mRaw] = raw.trim().split(':')
+    const h = Math.min(23, Math.max(0, Number(hRaw)))
+    const m = Math.min(59, Math.max(0, Number(mRaw)))
+    return {
+      hour: String(h).padStart(2, '0'),
+      minute: String(m).padStart(2, '0'),
+    }
+  }
+  return { hour: '21', minute: '00' }
+}
+
+type Props = {
+  profile: OgonekProfile
+  onUpdateProfile?: (patch: Partial<OgonekProfile>) => void
+  onNotify: (msg: string) => void
+  soundEnabled?: boolean
+}
 
 export function TelegramReminderPanel({
-  chatId: initialChatId,
-  reminderTimes: initialTimes = ['21:00'],
-  soundEnabled = true,
+  profile,
+  onUpdateProfile,
   onNotify,
-  onSaveChatId,
-  onSaveReminderTimes,
+  soundEnabled = true,
 }: Props) {
-  const [chatId, setChatId] = useState(initialChatId || '')
-  const [selectedTimes, setSelectedTimes] = useState<string[]>(initialTimes)
-  const [isLinking, setIsLinking] = useState(false)
-  const [isSendingTest, setIsSendingTest] = useState(false)
-  const [isSavingManual, setIsSavingManual] = useState(false)
+  const { state } = useOgonekStore()
+  const activeUserId = state.auth?.activeAccountId
 
-  const isConnected = Boolean(chatId.trim())
+  const envBotUsername = (process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || '').replace(/^@/, '').trim()
+  const [detectedTz, setDetectedTz] = useState<string>(profile.timezone || 'Europe/Chisinau')
 
-  // Шаг 1: Подключение по ссылке бота
-  const handleConnectTelegram = async () => {
-    playClick(soundEnabled)
-    setIsLinking(true)
+  useEffect(() => {
+    const browserTz = detectBrowserTimezone()
+    setDetectedTz(profile.timezone || browserTz)
+  }, [profile.timezone])
 
+  const initialParts = useMemo(
+    () => parseTimeParts(profile.telegramReminderTime || profile.reminderTimes?.[0]),
+    [profile.telegramReminderTime, profile.reminderTimes]
+  )
+
+  const [chatId, setChatId] = useState(profile.telegramChatId || '')
+  const [hour, setHour] = useState(initialParts.hour)
+  const [minute, setMinute] = useState(initialParts.minute)
+  const [enabled, setEnabled] = useState<boolean>(
+    typeof profile.telegramReminderEnabled === 'boolean'
+      ? profile.telegramReminderEnabled
+      : Boolean(profile.telegramChatId)
+  )
+  const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [openingBot, setOpeningBot] = useState(false)
+
+  useEffect(() => {
+    setChatId(profile.telegramChatId || '')
+    const parts = parseTimeParts(profile.telegramReminderTime || profile.reminderTimes?.[0])
+    setHour(parts.hour)
+    setMinute(parts.minute)
+    setEnabled(
+      typeof profile.telegramReminderEnabled === 'boolean'
+        ? profile.telegramReminderEnabled
+        : Boolean(profile.telegramChatId)
+    )
+  }, [profile.telegramChatId, profile.telegramReminderTime, profile.reminderTimes, profile.telegramReminderEnabled])
+
+  const selectedTime = `${hour}:${minute}`
+
+  const persistReminderSettings = async (override?: {
+    chatId?: string | null
+    time?: string
+    enabled?: boolean
+  }) => {
+    const nextChatId = (override?.chatId !== undefined ? override.chatId : chatId)?.trim() || null
+    const nextTime = override?.time ?? selectedTime
+    const nextEnabled = override?.enabled !== undefined ? override.enabled : enabled
+    const browserTz = detectBrowserTimezone()
+
+    setSaving(true)
     try {
-      const res = await fetch('/api/telegram/link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: 'current' }),
+      await onUpdateProfile?.({
+        telegramChatId: nextChatId,
+        telegramReminderTime: nextTime,
+        telegramReminderEnabled: nextEnabled,
+        reminderTimes: [nextTime],
+        timezone: browserTz,
       })
-      const data = await res.json()
-
-      if (data.success && data.link) {
-        window.open(data.link, '_blank')
-        onNotify('Открываем Telegram-бота. Нажмите START в боте!')
-      } else {
-        // Fallback ссылка на бота
-        window.open(`https://t.me/${data.botUsername || 'OgonekDiaryBot'}`, '_blank')
-        onNotify('Открываем бота в Telegram...')
-      }
+      setDetectedTz(browserTz)
+      playSuccess(soundEnabled)
+      onNotify(`Напоминания Telegram сохранены (${nextTime}, ${browserTz})`)
     } catch {
-      window.open('https://t.me/OgonekDiaryBot', '_blank')
+      onNotify('Не удалось сохранить настройки Telegram')
     } finally {
-      setIsLinking(false)
+      setSaving(false)
     }
   }
 
-  // Шаг 2: Ручное сохранение Chat ID
-  const handleSaveManualChatId = async () => {
-    if (!chatId.trim()) {
-      onNotify('Введите ваш Telegram Chat ID')
+  const handleOpenBot = async () => {
+    if (!envBotUsername) return
+    playClick(soundEnabled)
+    setOpeningBot(true)
+    try {
+      let targetUrl = `https://t.me/${envBotUsername}`
+      if (activeUserId) {
+        const res = await fetch('/api/telegram/link', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: activeUserId }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (data?.link) targetUrl = data.link
+      }
+      window.open(targetUrl, '_blank', 'noopener,noreferrer')
+    } catch {
+      window.open(`https://t.me/${envBotUsername}`, '_blank', 'noopener,noreferrer')
+    } finally {
+      setOpeningBot(false)
+    }
+  }
+
+  const handleSendTest = async () => {
+    const cleanId = chatId.trim()
+    if (!cleanId) {
+      onNotify('Укажите ваш Telegram Chat ID')
       return
     }
+    setTesting(true)
     playClick(soundEnabled)
-    setIsSavingManual(true)
-    try {
-      await onSaveChatId?.(chatId.trim())
-      playSuccess(soundEnabled)
-      onNotify('Telegram Chat ID сохранён!')
-    } finally {
-      setIsSavingManual(false)
-    }
-  }
-
-  // Шаг 3: Выбор времени
-  const handleToggleTime = (time: string) => {
-    playClick(soundEnabled)
-    let next: string[]
-    if (selectedTimes.includes(time)) {
-      if (selectedTimes.length === 1) {
-        onNotify('Выберите хотя бы одно время напоминания')
-        return
-      }
-      next = selectedTimes.filter((t) => t !== time)
-    } else {
-      next = [...selectedTimes, time]
-    }
-    setSelectedTimes(next)
-    onSaveReminderTimes?.(next)
-    onNotify('Время напоминания обновлено')
-  }
-
-  // Тестовое сообщение
-  const handleSendTestMessage = async () => {
-    playClick(soundEnabled)
-    setIsSendingTest(true)
-
     try {
       const res = await fetch('/api/telegram/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chatId: chatId.trim() }),
+        body: JSON.stringify({ chatId: cleanId, userId: activeUserId }),
       })
-      const data = await res.json()
-
-      if (data.success) {
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data?.success) {
         playSuccess(soundEnabled)
-        onNotify('Тестовое сообщение отправлено в ваш Telegram!')
+        onNotify('Тестовое сообщение отправлено в Telegram')
       } else {
-        onNotify(data.error || 'Ошибка отправки тестового сообщения')
+        onNotify(data?.error || 'Не удалось отправить сообщение в Telegram')
       }
-    } catch (e) {
-      onNotify('Не удалось связаться с Telegram-ботом')
+    } catch {
+      onNotify('Ошибка соединения с Telegram API')
     } finally {
-      setIsSendingTest(false)
+      setTesting(false)
     }
   }
 
   return (
-    <div className="settings-card rounded-2xl border border-white/10 bg-white/[0.03] p-5 mb-6">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[#229ed9]/15 flex items-center justify-center text-[#229ed9]">
-            <Send size={18} />
-          </div>
-          <div>
-            <h3 className="font-semibold text-base text-white">Напоминания в Telegram</h3>
-            <p className="text-xs text-white/60">Бот напомнит о дневнике, только если день ещё не закрыт</p>
-          </div>
+    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col gap-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-[14px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+            <Send size={15} className="text-[#d76737] shrink-0" />
+            <span>Напоминания в Telegram</span>
+          </h3>
+          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+            Пришлём мягкое напоминание ровно в выбранную минуту, если день ещё не закрыт.
+          </p>
         </div>
 
-        {isConnected ? (
-          <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full">
-            <Check size={12} strokeWidth={3} /> Подключён
-          </span>
-        ) : (
-          <span className="text-[11px] font-medium text-white/50 bg-white/5 px-2.5 py-1 rounded-full">
-            Не подключён
-          </span>
-        )}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label="Включить напоминания в Telegram"
+          onClick={() => {
+            const next = !enabled
+            setEnabled(next)
+            void persistReminderSettings({ enabled: next })
+          }}
+          className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-0.5 shrink-0 cursor-pointer ${
+            enabled ? 'bg-[#d76737]' : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+          }`}
+        >
+          <span
+            className={`w-5 h-5 rounded-full transition-transform ${
+              enabled ? 'translate-x-5 bg-black' : 'translate-x-0 bg-[var(--text-secondary)]'
+            }`}
+          />
+        </button>
       </div>
 
-      {/* 3 простых шага без технических слов */}
-      <div className="space-y-4">
-        {/* ШАГ 1 */}
-        <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/10">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="w-5 h-5 rounded-full bg-[#229ed9] text-white text-xs font-bold flex items-center justify-center shrink-0">
-              1
-            </span>
-            <span className="text-sm font-medium text-white">Шаг 1: Подключить бота в Telegram</span>
-          </div>
-          <p className="text-xs text-white/60 mb-3 ml-7">
-            Нажмите кнопку ниже, бот откроется в Telegram. Нажмите в боте «Start» — аккаунт привяжется автоматически.
-          </p>
-          <div className="ml-7">
+      {/* Подключение бота или ввод Chat ID */}
+      <div className="flex flex-col gap-2">
+        {envBotUsername ? (
+          <div className="flex items-center justify-between gap-2 flex-wrap p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+            <div className="min-w-0">
+              <div className="text-[12px] font-bold text-[var(--text-primary)]">
+                Бот @{envBotUsername}
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                Открой бота и нажми /start или вставь Chat ID вручную
+              </div>
+            </div>
             <button
               type="button"
-              disabled={isLinking}
-              onClick={handleConnectTelegram}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#229ed9] text-white text-xs font-semibold hover:bg-[#229ed9]/90 transition-all shadow-sm"
+              onClick={handleOpenBot}
+              disabled={openingBot}
+              className="h-9 px-4 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
             >
-              {isLinking ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}
-              Открыть бота в Telegram
+              {openingBot ? <Loader2 size={13} className="animate-spin" /> : <ExternalLink size={13} />}
+              <span>Открыть бота в Telegram</span>
             </button>
           </div>
+        ) : (
+          <p className="text-[12px] text-[var(--text-secondary)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl px-3 py-2.5">
+            Получите свой числовой <span className="font-semibold text-[var(--text-primary)]">Chat ID</span> в боте <span className="font-semibold text-[var(--text-primary)]">@userinfobot</span> в Telegram и вставьте ниже.
+          </p>
+        )}
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={chatId}
+            onChange={(e) => setChatId(e.target.value)}
+            placeholder="Telegram Chat ID (например, 123456789)"
+            className="flex-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[#d76737] px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleSendTest}
+            disabled={testing || !chatId.trim()}
+            className="h-10 px-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] disabled:opacity-45 text-[var(--text-primary)] text-[12px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+          >
+            {testing ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+            <span>Проверить связь</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Точное время (ЧЧ : ММ) + быстрые пресеты */}
+      <div className="flex flex-col gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-[12px] font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+            <Clock size={14} className="text-[#d76737]" />
+            <span>Точное время напоминания</span>
+          </span>
+          <span className="text-[11px] text-[var(--text-secondary)] inline-flex items-center gap-1">
+            <Globe size={12} />
+            <span>Часовой пояс: {detectedTz}</span>
+          </span>
         </div>
 
-        {/* ШАГ 2 */}
-        <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/10">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="w-5 h-5 rounded-full bg-white/20 text-white text-xs font-bold flex items-center justify-center shrink-0">
-              2
-            </span>
-            <span className="text-sm font-medium text-white">Шаг 2: Запасной способ (если бот не привязался)</span>
-          </div>
-          <p className="text-xs text-white/60 mb-2 ml-7">
-            Введите ваш Telegram Chat ID вручную (его можно узнать у бота командой /start):
-          </p>
-          <div className="ml-7 flex gap-2">
-            <input
-              type="text"
-              value={chatId}
-              placeholder="Например: 123456789"
-              onChange={(e) => setChatId(e.target.value)}
-              className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white placeholder-white/40 focus:outline-none focus:border-[#229ed9]"
-            />
-            <button
-              type="button"
-              disabled={isSavingManual || !chatId.trim()}
-              onClick={handleSaveManualChatId}
-              className="px-3 py-1.5 rounded-xl bg-white/10 text-white text-xs font-medium hover:bg-white/20 transition-all disabled:opacity-40"
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5">
+            <select
+              aria-label="Часы напоминания"
+              value={hour}
+              onChange={(e) => setHour(e.target.value)}
+              className="bg-transparent text-[14px] font-bold text-[var(--text-primary)] outline-none cursor-pointer tabular-nums"
             >
-              {isSavingManual ? <Loader2 size={12} className="animate-spin" /> : 'Сохранить'}
-            </button>
+              {HOURS.map((h) => (
+                <option key={h} value={h} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                  {h}
+                </option>
+              ))}
+            </select>
+            <span className="text-[var(--text-secondary)] font-bold">:</span>
+            <select
+              aria-label="Минуты напоминания"
+              value={minute}
+              onChange={(e) => setMinute(e.target.value)}
+              className="bg-transparent text-[14px] font-bold text-[var(--text-primary)] outline-none cursor-pointer tabular-nums"
+            >
+              {MINUTES.map((m) => (
+                <option key={m} value={m} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                  {m}
+                </option>
+              ))}
+            </select>
           </div>
-        </div>
 
-        {/* ШАГ 3 */}
-        <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/10">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="w-5 h-5 rounded-full bg-white/20 text-white text-xs font-bold flex items-center justify-center shrink-0">
-              3
-            </span>
-            <span className="text-sm font-medium text-white">Шаг 3: Выберите время напоминаний</span>
-          </div>
-          <p className="text-xs text-white/60 mb-3 ml-7">
-            Бот напомнит вам записать гордости и благодарности (1–3 раза в день):
-          </p>
-          <div className="ml-7 grid grid-cols-3 gap-2">
-            {TIME_OPTIONS.map((opt) => {
-              const active = selectedTimes.includes(opt.time)
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {PRESET_TIMES.map((preset) => {
+              const active = selectedTime === preset
               return (
                 <button
-                  key={opt.id}
+                  key={preset}
                   type="button"
-                  onClick={() => handleToggleTime(opt.time)}
-                  className={`py-2 px-2.5 rounded-xl text-xs font-medium border text-center transition-all ${
+                  onClick={() => {
+                    playClick(soundEnabled)
+                    const [ph, pm] = preset.split(':')
+                    setHour(ph)
+                    setMinute(pm)
+                  }}
+                  className={`h-8 px-3 rounded-full text-[12px] font-bold border transition-colors cursor-pointer tabular-nums ${
                     active
-                      ? 'bg-[#229ed9]/15 border-[#229ed9] text-white'
-                      : 'bg-white/5 border-white/10 text-white/60 hover:bg-white/10'
+                      ? 'bg-[#d76737] border-[#d76737] text-black'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  <div className="font-semibold">{opt.label}</div>
-                  <div className="text-[10px] text-white/40 mt-0.5">{opt.time}</div>
+                  {preset}
                 </button>
               )
             })}
           </div>
         </div>
-      </div>
 
-      {/* Кнопка проверки связи */}
-      <div className="mt-4 pt-4 border-t border-white/5 flex items-center justify-between">
-        <span className="text-xs text-white/50">
-          Проверьте связь с ботом прямо сейчас:
-        </span>
-        <button
-          type="button"
-          disabled={isSendingTest || !chatId.trim()}
-          onClick={handleSendTestMessage}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 text-white text-xs font-medium hover:bg-white/15 transition-all disabled:opacity-40"
-        >
-          {isSendingTest ? <Loader2 size={13} className="animate-spin" /> : <Bell size={13} />}
-          Отправить тестовое
-        </button>
+        <div className="pt-1">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void persistReminderSettings()}
+            className="h-9 px-5 rounded-full bg-[#d76737] hover:bg-[#e0784b] disabled:opacity-50 text-black text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            {saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={14} />}
+            <span>Сохранить расписание</span>
+          </button>
+        </div>
       </div>
     </div>
   )

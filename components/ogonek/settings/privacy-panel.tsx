@@ -1,665 +1,403 @@
 'use client'
 
-import React, { useEffect, useMemo, useState, type ComponentType } from 'react'
+import React, { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react'
 import {
   BadgeCheck,
-  Check,
-  EyeOff,
   Flame,
   Globe,
   Lock,
   MessageSquare,
-  Phone,
   Radio,
-  RotateCcw,
   Search,
-  ShieldCheck,
   Trophy,
   UserCheck,
   UserX,
   Users,
 } from 'lucide-react'
-import {
-  INTERACTION_AUDIENCE_OPTIONS,
-  PROFILE_VISIBILITY_OPTIONS,
-  audienceMeta,
-  buildPrivacySummary,
-  evaluatePrivacyScore,
-  profileVisibilityMeta,
-} from '@/lib/ogonek/privacy'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { getBlockedProfiles, type BlockedProfile } from '@/lib/supabase/api'
-import type { PrivacySettings } from '@/lib/ogonek/types'
+import type { InteractionAudience, PrivacySettings, VisibilityLevel } from '@/lib/ogonek/types'
 
 type Props = {
   onNotify: (message: string) => void
 }
 
-const RING_RADIUS = 46
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+type AudienceSegmentProps<T extends string> = {
+  title: string
+  description: string
+  icon: ComponentType<{ size?: number; className?: string }>
+  value: T
+  options: { id: T; label: string }[]
+  onChange: (next: T) => void
+}
+
+function AudienceSegment<T extends string>({
+  title,
+  description,
+  icon: Icon,
+  value,
+  options,
+  onChange,
+}: AudienceSegmentProps<T>) {
+  return (
+    <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+      <div>
+        <h3 className="text-[14px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+          <Icon size={15} className="text-[#d76737] shrink-0" />
+          <span>{title}</span>
+        </h3>
+        <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">{description}</p>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2">
+        {options.map((opt) => {
+          const active = value === opt.id
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onChange(opt.id)}
+              className={`min-h-[38px] px-2.5 py-2 rounded-xl border text-[12px] font-bold transition-all text-center cursor-pointer ${
+                active
+                  ? 'bg-[#d76737] border-[#d76737] text-black'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
 
 type ToggleKey =
   | 'showStreakPublicly'
   | 'showDifficultyLevelPublicly'
   | 'showBadgesPublicly'
-  | 'searchableByUsername'
-  | 'hideFromLeaderboards'
 
 const TOGGLES: {
   key: ToggleKey
   icon: ComponentType<{ size?: number; className?: string }>
-  onLabel: string
-  onHint: string
-  offLabel: string
-  offHint: string
-  privateWhen: boolean
+  label: string
+  hint: string
 }[] = [
   {
     key: 'showStreakPublicly',
     icon: Flame,
-    onLabel: 'Показывать стрик публично',
-    onHint: 'Другие видят длину твоей серии в профиле',
-    offLabel: 'Стрик скрыт',
-    offHint: 'Длину серии видишь только ты',
-    privateWhen: false,
+    label: 'Показывать стрик публично',
+    hint: 'Другие пользователи видят длину твоей серии в профиле',
   },
   {
     key: 'showDifficultyLevelPublicly',
     icon: Flame,
-    onLabel: 'Показывать мой уровень сложности',
-    onHint: 'Значок уровня сложности и количество побед видны другим',
-    offLabel: 'Уровень сложности скрыт',
-    offHint: 'Твой уровень виден только тебе',
-    privateWhen: false,
+    label: 'Показывать свой уровень сложности',
+    hint: 'Дневной темп (1–5) отображается в твоей визитке',
   },
   {
     key: 'showBadgesPublicly',
     icon: BadgeCheck,
-    onLabel: 'Показывать верифицированные бейджи',
-    onHint: 'Подтверждённые ачивки видны в публичном профиле',
-    offLabel: 'Бейджи скрыты',
-    offHint: 'Ачивки хранятся только в твоём журнале',
-    privateWhen: false,
-  },
-  {
-    key: 'searchableByUsername',
-    icon: Search,
-    onLabel: 'Можно найти по @username',
-    onHint: 'Профиль находится через поиск в хабе Winlog',
-    offLabel: 'Невидим для поиска',
-    offHint: 'Тебя нельзя найти по имени пользователя',
-    privateWhen: false,
-  },
-  {
-    key: 'hideFromLeaderboards',
-    icon: Trophy,
-    onLabel: 'Участвую в рейтинге',
-    onHint: 'Твой стрик отображается в таблице лидеров',
-    offLabel: 'Скрыт из рейтинга',
-    offHint: 'Ты не появляешься в публичных рейтингах',
-    privateWhen: true,
+    label: 'Показывать верифицированные бейджи',
+    hint: 'Значки и подтверждённые достижения видны в профиле',
   },
 ]
 
-const ACCESS_OPTIONS = [
-  { id: 'everyone' as const, label: 'Все' },
-  { id: 'friends' as const, label: 'Только друзья' },
-  { id: 'nobody' as const, label: 'Никто' },
+const AUDIENCE_3: { id: InteractionAudience; label: string }[] = [
+  { id: 'everyone', label: 'Все' },
+  { id: 'friends', label: 'Только друзья' },
+  { id: 'nobody', label: 'Никто' },
+]
+
+const LEADERBOARD_OPTIONS: { id: InteractionAudience; label: string }[] = [
+  { id: 'everyone', label: 'Все' },
+  { id: 'friends', label: 'Только друзья' },
+  { id: 'nobody', label: 'Скрыть меня из рейтинга' },
+]
+
+const DAY_VISIBILITY_OPTIONS: { id: VisibilityLevel; label: string; icon: ComponentType<{ size?: number; className?: string }> }[] = [
+  { id: 'private', label: 'Лично', icon: Lock },
+  { id: 'friends', label: 'Друзьям', icon: Users },
+  { id: 'group', label: 'Группе', icon: Users },
+  { id: 'public', label: 'Публично', icon: Globe },
 ]
 
 export function PrivacyPanel({ onNotify }: Props) {
-  const {
-    state,
-    setProfileVisibility,
-    setCommentPolicy,
-    setChatPolicy,
-    updatePrivacy,
-    resetPrivacy,
-  } = useOgonekStore()
-
+  const { state, updatePrivacy } = useOgonekStore()
   const privacy = state.privacy
-  const sound = state.soundEnabled
+  const soundEnabled = state.soundEnabled
 
-  const score = useMemo(() => evaluatePrivacyScore(privacy), [privacy])
-  const activeVisibility = profileVisibilityMeta(privacy.profileVisibility)
-
-  // Список заблокированных пользователей
   const [blockedUsers, setBlockedUsers] = useState<BlockedProfile[]>([])
-  const [loadingBlocked, setLoadingBlocked] = useState(false)
+  const [loadingBlocked, setLoadingBlocked] = useState(true)
   const [unblockingId, setUnblockingId] = useState<string | null>(null)
 
-  useEffect(() => {
-    let mounted = true
-    const load = async () => {
-      setLoadingBlocked(true)
+  const userGroups = useMemo(() => {
+    return Object.values(state.chatThreads || {})
+      .filter((t) => Boolean(t.groupMeta))
+      .map((t) => t.groupMeta!)
+  }, [state.chatThreads])
+
+  const loadBlocked = useCallback(async () => {
+    setLoadingBlocked(true)
+    try {
       const res = await getBlockedProfiles()
-      if (mounted && res.ok) {
-        setBlockedUsers(res.profiles)
-      }
-      if (mounted) setLoadingBlocked(false)
-    }
-    load()
-    return () => {
-      mounted = false
+      setBlockedUsers(res.profiles ?? [])
+    } catch {
+      setBlockedUsers([])
+    } finally {
+      setLoadingBlocked(false)
     }
   }, [])
 
+  useEffect(() => {
+    void loadBlocked()
+  }, [loadBlocked])
+
   const handleUnblock = async (user: BlockedProfile) => {
+    setUnblockingId(user.id)
+    playClick(soundEnabled)
     try {
-      setUnblockingId(user.id)
-      playClick(sound)
       const res = await fetch('/api/friends/block', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'unblock', targetUserId: user.id }),
+        body: JSON.stringify({ targetUserId: user.id, action: 'unblock' }),
       })
       if (res.ok) {
         setBlockedUsers((prev) => prev.filter((b) => b.id !== user.id))
-        playSuccess(sound)
+        playSuccess(soundEnabled)
         onNotify(`Пользователь @${user.username} разблокирован`)
       } else {
         onNotify('Не удалось разблокировать пользователя')
       }
     } catch {
-      onNotify('Ошибка соединения')
+      onNotify('Ошибка соединения при разблокировке')
     } finally {
       setUnblockingId(null)
     }
   }
 
-  const isDefault =
-    privacy.profileVisibility === 'public' &&
-    privacy.commentPolicy === 'everyone' &&
-    !privacy.isHiddenFromSearch &&
-    (privacy.allowMessagesFrom ?? privacy.whoCanMessage) === 'everyone' &&
-    (privacy.allowGroupInvitesFrom ?? 'friends') === 'friends' &&
-    privacy.whoCanFind === 'everyone' &&
-    privacy.whoCanCall === 'friends' &&
-    privacy.whoCanSeeOnline === 'friends' &&
-    privacy.defaultDayVisibility === 'public' &&
-    privacy.showStreakPublicly &&
-    privacy.showBadgesPublicly &&
-    privacy.searchableByUsername &&
-    !privacy.hideFromLeaderboards
+  const currentSearchPolicy: InteractionAudience =
+    privacy.whoCanFind || (privacy.isHiddenFromSearch ? 'nobody' : 'everyone')
 
-  const handleVisibility = (next: PrivacySettings['profileVisibility']) => {
-    if (next === privacy.profileVisibility) return
-    setProfileVisibility(next)
-    playClick(sound)
-    onNotify(
-      next === 'private'
-        ? 'Аккаунт закрыт: записи видят только друзья'
-        : 'Профиль открыт: записи доступны в глобальной ленте'
-    )
-  }
+  const currentLeaderboardPolicy: InteractionAudience =
+    privacy.showInLeaderboard || (privacy.hideFromLeaderboards ? 'nobody' : 'everyone')
 
-  const handleToggle = (toggle: (typeof TOGGLES)[number]) => {
-    const current = Boolean(privacy[toggle.key])
-    const nextVal = !current
-    if (toggle.key === 'searchableByUsername') {
-      updatePrivacy({
-        searchableByUsername: nextVal,
-        isHiddenFromSearch: !nextVal,
-        whoCanFind: nextVal ? 'everyone' : 'nobody',
-      })
-    } else {
-      updatePrivacy({ [toggle.key]: nextVal } as Partial<PrivacySettings>)
-    }
-    playClick(sound)
-    onNotify(nextVal ? toggle.onLabel : toggle.offLabel)
-  }
+  const currentMessagesPolicy: InteractionAudience =
+    privacy.allowMessagesFrom || privacy.whoCanMessage || 'everyone'
 
-  const handleReset = () => {
-    resetPrivacy()
-    playSuccess(sound)
-    onNotify('Приватность сброшена к заводским настройкам')
-  }
+  const currentGroupsPolicy: InteractionAudience =
+    privacy.allowGroupInvitesFrom || 'friends'
+
+  const currentOnlinePolicy: InteractionAudience =
+    privacy.whoCanSeeOnline || 'friends'
+
+  const currentDayVis: VisibilityLevel = privacy.defaultDayVisibility || 'public'
 
   return (
-    <div className="flex flex-col gap-5 p-4 sm:p-5" aria-labelledby="privacy-title">
-      {/* ── Заголовок и индикатор приватности ─────────────────────────── */}
-      <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
+    <div className="p-4 sm:p-5 flex flex-col gap-4">
+      {/* 1. Поиск */}
+      <AudienceSegment
+        title="Кто может находить меня в поиске"
+        description="При выборе «Никто» профиль полностью скрывается из глобального поиска"
+        icon={Search}
+        value={currentSearchPolicy}
+        options={AUDIENCE_3}
+        onChange={(next) => {
+          playClick(soundEnabled)
+          updatePrivacy({
+            whoCanFind: next,
+            isHiddenFromSearch: next === 'nobody',
+            searchableByUsername: next !== 'nobody',
+          })
+          onNotify(
+            next === 'nobody'
+              ? 'Профиль скрыт из поиска'
+              : next === 'friends'
+              ? 'В поиске вас видят только друзья'
+              : 'Профиль открыт для поиска'
+          )
+        }}
+      />
+
+      {/* 2. Рейтинг */}
+      <AudienceSegment
+        title="Участие в рейтинге"
+        description="Управляй видимостью своего результата и стрика в таблице лидеров"
+        icon={Trophy}
+        value={currentLeaderboardPolicy}
+        options={LEADERBOARD_OPTIONS}
+        onChange={(next) => {
+          playClick(soundEnabled)
+          updatePrivacy({
+            showInLeaderboard: next,
+            hideFromLeaderboards: next === 'nobody',
+          })
+          onNotify(
+            next === 'nobody'
+              ? 'Ты скрыт из рейтинга'
+              : next === 'friends'
+              ? 'В рейтинге тебя видят только друзья'
+              : 'Ты участвуешь в общем рейтинге'
+          )
+        }}
+      />
+
+      {/* 3. Личные сообщения */}
+      <AudienceSegment
+        title="Кто может писать мне сообщения"
+        description="При ограничении незнакомцы не смогут отправлять тебе личные сообщения"
+        icon={MessageSquare}
+        value={currentMessagesPolicy}
+        options={AUDIENCE_3}
+        onChange={(next) => {
+          playClick(soundEnabled)
+          updatePrivacy({
+            allowMessagesFrom: next,
+            whoCanMessage: next,
+            chatPolicy: next,
+          })
+          onNotify(`Личные сообщения: ${next === 'everyone' ? 'Все' : next === 'friends' ? 'Только друзья' : 'Никто'}`)
+        }}
+      />
+
+      {/* 4. Приглашения в группы */}
+      <AudienceSegment
+        title="Кто может добавлять меня в группы"
+        description="Контролируй, кто может приглашать тебя в совместные групповые чаты"
+        icon={Users}
+        value={currentGroupsPolicy}
+        options={AUDIENCE_3}
+        onChange={(next) => {
+          playClick(soundEnabled)
+          updatePrivacy({ allowGroupInvitesFrom: next })
+          onNotify(`Добавление в группы: ${next === 'everyone' ? 'Все' : next === 'friends' ? 'Только друзья' : 'Никто'}`)
+        }}
+      />
+
+      {/* 5. Статус «в сети» */}
+      <AudienceSegment
+        title="Кто видит мой статус «в сети»"
+        description="При выборе «Никто» твой онлайн-статус и время входа не транслируются"
+        icon={Radio}
+        value={currentOnlinePolicy}
+        options={AUDIENCE_3}
+        onChange={(next) => {
+          playClick(soundEnabled)
+          updatePrivacy({ whoCanSeeOnline: next })
+          onNotify(`Статус «в сети»: ${next === 'everyone' ? 'Все' : next === 'friends' ? 'Только друзья' : 'Никто'}`)
+        }}
+      />
+
+      {/* 6. Приватность новых записей по умолчанию */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
         <div>
-          <h2 id="privacy-title" className="text-[16px] font-bold text-[var(--text)] flex items-center gap-2">
-            <ShieldCheck size={18} className="text-[var(--accent)]" /> Приватность профиля и данных
-          </h2>
-          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-            {buildPrivacySummary(privacy)}
-          </p>
-        </div>
-        <span
-          className="px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 border border-[var(--border)]"
-          style={{
-            background: score.level === 'closed' ? 'rgba(34,197,94,0.1)' : score.level === 'balanced' ? 'rgba(59,130,246,0.1)' : 'rgba(234,179,8,0.1)',
-            color: score.level === 'closed' ? '#22c55e' : score.level === 'balanced' ? '#3b82f6' : '#eab308',
-          }}
-        >
-          <Lock size={12} /> {score.label} ({score.percent}%)
-        </span>
-      </div>
-
-      {/* ── Кольцо приватности + сводка ─────────────────────────────────── */}
-      <div className="p-4 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)] flex items-center gap-4">
-        <div className="relative shrink-0 w-20 h-20 flex items-center justify-center">
-          <svg viewBox="0 0 108 108" className="w-full h-full -rotate-90">
-            <circle
-              cx="54"
-              cy="54"
-              r={RING_RADIUS}
-              className="fill-none stroke-[var(--border)] stroke-[8]"
-            />
-            <circle
-              cx="54"
-              cy="54"
-              r={RING_RADIUS}
-              className="fill-none stroke-[var(--accent)] stroke-[8] transition-all duration-500"
-              style={{
-                strokeDasharray: `${(score.percent / 100) * RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`,
-                strokeLinecap: 'round',
-              }}
-            />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-            <span className="text-[15px] font-black leading-tight text-[var(--text)]">{score.percent}%</span>
-            <span className="text-[9px] uppercase tracking-wider text-[var(--text-3)] font-bold">индекс</span>
-          </div>
-        </div>
-
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="text-lg">{activeVisibility.emoji}</span>
-            <h3 className="text-[15px] font-bold text-[var(--text)]">{activeVisibility.label}</h3>
-          </div>
-          <p className="text-[12px] text-[var(--text-2)] mt-0.5 leading-relaxed break-words">
-            {activeVisibility.description}
-          </p>
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--bg)] border border-[var(--border)] text-[var(--text-2)] flex items-center gap-1">
-              <Lock size={10} /> {activeVisibility.shortLabel}
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--bg)] border border-[var(--border)] text-[var(--text-2)] flex items-center gap-1">
-              <MessageSquare size={10} /> Сообщения: {(privacy.allowMessagesFrom ?? privacy.whoCanMessage) === 'everyone' ? 'Все' : (privacy.allowMessagesFrom ?? privacy.whoCanMessage) === 'friends' ? 'Друзья' : 'Никто'}
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--bg)] border border-[var(--border)] text-[var(--text-2)] flex items-center gap-1">
-              <Users size={10} /> Группы: {(privacy.allowGroupInvitesFrom ?? 'friends') === 'nobody' ? 'Никто' : 'Друзья'}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* ── 0. Скрытая личность (скрыть меня из поиска) ─────────────────── */}
-      <div className="flex items-center justify-between gap-3 p-4 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)]">
-        <div className="min-w-0 pr-2">
-          <h3 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-2">
-            <EyeOff size={15} className="text-[var(--accent)] shrink-0" />
-            <span>Скрытая личность (скрыть меня из поиска)</span>
+          <h3 className="text-[14px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+            <Lock size={15} className="text-[#d76737] shrink-0" />
+            <span>Приватность новых записей по умолчанию</span>
           </h3>
-          <p className="text-[12px] text-[var(--text-2)] mt-0.5 leading-snug">
-            {privacy.isHiddenFromSearch
-              ? 'Аккаунт скрыт: профиль не отображается в разделе «Поиск» и в рекомендациях у других пользователей'
-              : 'Когда включено, тебя нельзя найти через Поиск и рекомендации, но переписки с друзьями продолжают работать'}
+          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+            Автоматически подставляется при открытии окна новой записи дня
           </p>
         </div>
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={Boolean(privacy.isHiddenFromSearch)}
-          aria-label="Скрытая личность (скрыть меня из поиска)"
-          onClick={() => {
-            const nextHidden = !privacy.isHiddenFromSearch
-            playClick(sound)
-            updatePrivacy({
-              isHiddenFromSearch: nextHidden,
-              whoCanFind: nextHidden ? 'nobody' : 'everyone',
-              searchableByUsername: !nextHidden,
-            })
-            onNotify(
-              nextHidden
-                ? 'Скрытая личность включена: аккаунт убран из Поиска'
-                : 'Скрытая личность выключена: профиль снова виден в Поиске'
-            )
-          }}
-          className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-0.5 shrink-0 ${
-            privacy.isHiddenFromSearch ? 'bg-[var(--accent)]' : 'bg-zinc-800'
-          }`}
-        >
-          <span
-            className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
-              privacy.isHiddenFromSearch ? 'translate-x-5' : 'translate-x-0'
-            }`}
-          />
-        </button>
-      </div>
-
-      {/* ── 1. Кто может находить меня в поиске ─────────────────────────── */}
-      <div className="flex flex-col gap-2.5 p-3.5 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)]">
-        <div>
-          <h3 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-2">
-            <Search size={15} className="text-[var(--accent)]" /> Кто может находить меня в поиске
-          </h3>
-          <p className="text-[12px] text-[var(--text-2)] mt-0.5">
-            Определяет, отображается ли профиль в поиске хаба и результатах автокомплита
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Кто может находить меня">
-          {ACCESS_OPTIONS.map((opt) => {
-            const active = (privacy.whoCanFind || 'everyone') === opt.id
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {DAY_VISIBILITY_OPTIONS.map((opt) => {
+            const Icon = opt.icon
+            const active = currentDayVis === opt.id
             return (
               <button
                 key={opt.id}
                 type="button"
-                role="radio"
-                aria-checked={active}
                 onClick={() => {
-                  playClick(sound)
+                  playClick(soundEnabled)
                   updatePrivacy({
-                    whoCanFind: opt.id,
-                    isHiddenFromSearch: opt.id === 'nobody',
-                    searchableByUsername: opt.id !== 'nobody',
+                    defaultDayVisibility: opt.id,
+                    defaultGroupId:
+                      opt.id === 'group'
+                        ? privacy.defaultGroupId || userGroups[0]?.id || null
+                        : null,
                   })
-                  onNotify(`Поиск: ${opt.label}`)
+                  onNotify(`Аудитория новых записей: ${opt.label}`)
                 }}
-                className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all text-center ${
+                className={`min-h-[38px] px-3 py-2 rounded-xl border text-[12px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                   active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-2)] hover:border-[var(--border-strong)]'
+                    ? 'bg-[#d76737] border-[#d76737] text-black'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                 }`}
               >
-                {opt.label}
+                <Icon size={13} />
+                <span>{opt.label}</span>
               </button>
             )
           })}
         </div>
-      </div>
 
-      {/* ── 2. Кто может писать мне личные сообщения ─────────────────────── */}
-      <div className="flex flex-col gap-2.5 p-3.5 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)]">
-        <div>
-          <h3 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-2">
-            <MessageSquare size={15} className="text-[var(--accent)]" /> Кто может писать мне сообщения
-          </h3>
-          <p className="text-[12px] text-[var(--text-2)] mt-0.5">
-            Применяется в интерфейсе и на уровне PostgreSQL RLS: кнопка «Написать» и отправка диалогов учитывают этот фильтр
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Кто может писать мне">
-          {ACCESS_OPTIONS.map((opt) => {
-            const currentMsgAudience = privacy.allowMessagesFrom ?? privacy.whoCanMessage ?? 'everyone'
-            const active = currentMsgAudience === opt.id
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => {
-                  playClick(sound)
-                  updatePrivacy({
-                    allowMessagesFrom: opt.id,
-                    whoCanMessage: opt.id,
-                    chatPolicy: opt.id,
-                  })
-                  onNotify(`Сообщения: ${opt.label}`)
+        {currentDayVis === 'group' && (
+          <div className="pt-1">
+            {userGroups.length > 0 ? (
+              <select
+                value={privacy.defaultGroupId || userGroups[0]?.id || ''}
+                onChange={(e) => {
+                  playClick(soundEnabled)
+                  updatePrivacy({ defaultGroupId: e.target.value || null })
+                  onNotify('Группа по умолчанию обновлена')
                 }}
-                className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all text-center ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-2)] hover:border-[var(--border-strong)]'
-                }`}
+                className="w-full rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[#d76737]"
               >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* ── 2.5. Кто может добавлять меня в группы ──────────────────────── */}
-      <div className="flex flex-col gap-2.5 p-3.5 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)]">
-        <div>
-          <h3 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-2">
-            <Users size={15} className="text-[var(--accent)]" /> Кто может добавлять меня в группы
-          </h3>
-          <p className="text-[12px] text-[var(--text-2)] mt-0.5">
-            В группы Winlog могут добавлять только взаимные друзья, или вы можете полностью отключить приглашения
-          </p>
-        </div>
-        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Кто может добавлять меня в группы">
-          {[
-            { id: 'friends' as const, label: 'Только друзья' },
-            { id: 'nobody' as const, label: 'Никто' },
-          ].map((opt) => {
-            const currentGroupPolicy = privacy.allowGroupInvitesFrom || 'friends'
-            const active = currentGroupPolicy === opt.id
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => {
-                  playClick(sound)
-                  updatePrivacy({ allowGroupInvitesFrom: opt.id })
-                  onNotify(`Группы: ${opt.label}`)
-                }}
-                className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all text-center ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-2)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* ── 3. Кто может звонить мне ───────────────────────────────────── */}
-      <div className="flex flex-col gap-2.5 p-3.5 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)]">
-        <div>
-          <h3 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-2">
-            <Phone size={15} className="text-[var(--accent)]" /> Кто может звонить мне
-          </h3>
-          <p className="text-[12px] text-[var(--text-2)] mt-0.5">
-            Проверяется RPC звонков: если звонящий не соответствует правилу, вызов автоматически отклоняется
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Кто может звонить мне">
-          {ACCESS_OPTIONS.map((opt) => {
-            const active = (privacy.whoCanCall || 'everyone') === opt.id
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => {
-                  playClick(sound)
-                  updatePrivacy({ whoCanCall: opt.id })
-                  onNotify(`Звонки: ${opt.label}`)
-                }}
-                className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all text-center ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-2)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* ── 4. Кто видит статус «в сети» ───────────────────────────────── */}
-      <div className="flex flex-col gap-2.5 p-3.5 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)]">
-        <div>
-          <h3 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-2">
-            <Radio size={15} className="text-[var(--accent)]" /> Кто видит мой статус «в сети»
-          </h3>
-          <p className="text-[12px] text-[var(--text-2)] mt-0.5">
-            Зелёный индикатор активности и время последнего визита
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Кто видит статус в сети">
-          {ACCESS_OPTIONS.map((opt) => {
-            const active = (privacy.whoCanSeeOnline || 'everyone') === opt.id
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => {
-                  playClick(sound)
-                  updatePrivacy({ whoCanSeeOnline: opt.id })
-                  onNotify(`Статус онлайн: ${opt.label}`)
-                }}
-                className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all text-center ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-2)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* ── 5. Аудитория записей по умолчанию ───────────────────────────── */}
-      <div className="flex flex-col gap-2.5 p-3.5 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)]">
-        <div>
-          <h3 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-2">
-            <Lock size={15} className="text-[var(--accent)]" /> Аудитория записей по умолчанию
-          </h3>
-          <p className="text-[12px] text-[var(--text-2)] mt-0.5">
-            Новые дни и гордости автоматически создаются с этой видимостью
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Аудитория записей по умолчанию">
-          {[
-            { id: 'private' as const, label: 'Лично' },
-            { id: 'friends' as const, label: 'Друзьям' },
-            { id: 'public' as const, label: 'Всем' },
-          ].map((opt) => {
-            const currentVis = privacy.defaultDayVisibility || 'public'
-            const active = currentVis === opt.id
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => {
-                  playClick(sound)
-                  updatePrivacy({ defaultDayVisibility: opt.id })
-                  onNotify(`Аудитория по умолчанию: ${opt.label}`)
-                }}
-                className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all text-center ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-2)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* ── 6. Список заблокированных пользователей ─────────────────────── */}
-      <div className="flex flex-col gap-3 p-3.5 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)]">
-        <div>
-          <h3 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-2">
-            <UserX size={15} className="text-rose-500" /> Заблокированные пользователи
-          </h3>
-          <p className="text-[12px] text-[var(--text-2)] mt-0.5">
-            Заблокированные пользователи не могут писать вам, звонить и находить в поиске
-          </p>
-        </div>
-
-        {loadingBlocked ? (
-          <div className="py-4 text-center text-xs text-[var(--text-3)]">Загрузка черного списка...</div>
-        ) : blockedUsers.length === 0 ? (
-          <div className="py-4 px-3 rounded-xl bg-[var(--bg)] border border-[var(--border)] text-center">
-            <UserCheck size={20} className="mx-auto text-[var(--text-3)] mb-1 opacity-70" />
-            <p className="text-xs text-[var(--text-2)] font-medium">Черный список пуст</p>
-            <p className="text-[11px] text-[var(--text-3)] mt-0.5">У вас нет заблокированных пользователей</p>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {blockedUsers.map((b) => (
-              <div
-                key={b.id}
-                className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border)]"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-full bg-zinc-800 text-zinc-300 flex items-center justify-center font-bold text-xs uppercase shrink-0">
-                    {b.display_name.slice(0, 1)}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[var(--text)] truncate">{b.display_name}</p>
-                    <p className="text-[11px] text-[var(--text-3)] truncate">@{b.username}</p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={unblockingId === b.id}
-                  onClick={() => handleUnblock(b)}
-                  className="px-3 py-1 rounded-full text-xs font-bold border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0"
-                >
-                  {unblockingId === b.id ? 'Разблокировка...' : 'Разблокировать'}
-                </button>
-              </div>
-            ))}
+                {userGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.avatarEmoji || '👥'} {g.title}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                У тебя пока нет групп — создай первую в разделе «Чаты», чтобы выбирать её по умолчанию.
+              </p>
+            )}
           </div>
         )}
       </div>
 
-      {/* ── 7. Дополнительные переключатели приватности ───────────────────── */}
-      <div className="flex flex-col gap-2 pt-2 border-t border-[var(--border)]">
-        <h3 className="text-[13px] font-bold text-[var(--text-2)] uppercase tracking-wider mb-1">
-          Видимость элементов профиля
-        </h3>
-        {TOGGLES.map((toggle) => {
-          const Icon = toggle.icon
-          const raw = privacy[toggle.key]
-          const visualOn = toggle.key === 'hideFromLeaderboards' ? !raw : raw
+      {/* 7. Видимость элементов профиля (чистые flex-строки без наложений) */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 divide-y divide-[var(--border-subtle)]">
+        {TOGGLES.map((item) => {
+          const Icon = item.icon
+          const checked = Boolean(privacy[item.key])
           return (
             <div
-              key={toggle.key}
-              className="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-elev)] border border-[var(--border)]"
+              key={item.key}
+              className="py-3 gap-4 flex items-center justify-between"
             >
-              <div className="min-w-0 pr-3">
-                <p className="text-[13px] font-bold text-[var(--text)] flex items-center gap-2">
-                  <Icon size={14} className="text-[var(--text-2)]" />
-                  <span>{visualOn ? toggle.onLabel : toggle.offLabel}</span>
-                </p>
-                <p className="text-[12px] text-[var(--text-2)] mt-0.5 break-words leading-tight">
-                  {visualOn ? toggle.onHint : toggle.offHint}
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+                  <Icon size={14} className="text-[#d76737] shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </div>
+                <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                  {item.hint}
                 </p>
               </div>
 
               <button
                 type="button"
                 role="switch"
-                aria-checked={visualOn}
-                aria-label={visualOn ? toggle.onLabel : toggle.offLabel}
-                onClick={() => handleToggle(toggle)}
-                className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-0.5 shrink-0 ${
-                  visualOn ? 'bg-[var(--accent)]' : 'bg-zinc-800'
+                aria-checked={checked}
+                aria-label={item.label}
+                onClick={() => {
+                  const next = !checked
+                  playClick(soundEnabled)
+                  updatePrivacy({ [item.key]: next } as Partial<PrivacySettings>)
+                  onNotify(next ? `${item.label}: включено` : `${item.label}: выключено`)
+                }}
+                className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-0.5 shrink-0 cursor-pointer ${
+                  checked ? 'bg-[#d76737]' : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
                 }`}
               >
                 <span
-                  className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
-                    visualOn ? 'translate-x-5' : 'translate-x-0'
+                  className={`w-5 h-5 rounded-full transition-transform ${
+                    checked ? 'translate-x-5 bg-black' : 'translate-x-0 bg-[var(--text-secondary)]'
                   }`}
                 />
               </button>
@@ -668,17 +406,54 @@ export function PrivacyPanel({ onNotify }: Props) {
         })}
       </div>
 
-      {/* ── Кнопка сброса ──────────────────────────────────────────────── */}
-      <div className="pt-2 flex justify-end">
-        <button
-          type="button"
-          onClick={handleReset}
-          disabled={isDefault}
-          className="px-4 py-2 rounded-full border border-[var(--border)] text-xs font-bold text-[var(--text-2)] hover:text-[var(--text)] hover:border-[var(--border-strong)] transition-colors flex items-center gap-1.5 disabled:opacity-40"
-        >
-          <RotateCcw size={13} />
-          <span>Сбросить приватность по умолчанию</span>
-        </button>
+      {/* 8. Список заблокированных пользователей */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <div>
+          <h3 className="text-[14px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+            <UserX size={15} className="text-rose-500 shrink-0" />
+            <span>Заблокированные пользователи</span>
+          </h3>
+          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+            Заблокированные пользователи не могут писать тебе и находить твой профиль в поиске
+          </p>
+        </div>
+
+        {loadingBlocked ? (
+          <div className="py-3 text-center text-xs text-[var(--text-secondary)]">Загрузка списка…</div>
+        ) : blockedUsers.length === 0 ? (
+          <div className="py-4 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-center">
+            <UserCheck size={18} className="mx-auto text-[var(--text-secondary)] mb-1" />
+            <p className="text-xs font-medium text-[var(--text-primary)]">Чёрный список пуст</p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {blockedUsers.map((b) => (
+              <div
+                key={b.id}
+                className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-full bg-[#d76737] text-black flex items-center justify-center font-bold text-xs uppercase shrink-0">
+                    {(b.display_name || b.username).slice(0, 1)}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[var(--text-primary)] truncate">{b.display_name}</p>
+                    <p className="text-[11px] text-[var(--text-secondary)] truncate">@{b.username}</p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={unblockingId === b.id}
+                  onClick={() => handleUnblock(b)}
+                  className="px-3 py-1 rounded-full text-xs font-bold border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
+                >
+                  {unblockingId === b.id ? 'Снятие…' : 'Разблокировать'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )
