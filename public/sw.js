@@ -1,11 +1,13 @@
-// Service Worker for «Winlog» PWA (v3 — Zero API Cache Policy)
-const CACHE_NAME = 'ogonek-pwa-v3'
+// Service Worker for «Winlog» PWA (v4 — Zero API Cache Policy + Winlog2 icons)
+const CACHE_NAME = 'ogonek-pwa-v4'
 const PRECACHE_ASSETS = [
   '/',
-  '/manifest.json',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/icons/icon-maskable.png',
+  '/manifest.json?v=winlog2',
+  '/favicon.svg?v=winlog2',
+  '/apple-icon.png?v=winlog2',
+  '/icons/icon-192.png?v=winlog2',
+  '/icons/icon-512.png?v=winlog2',
+  '/icons/icon-maskable.png?v=winlog2',
 ]
 
 self.addEventListener('install', (event) => {

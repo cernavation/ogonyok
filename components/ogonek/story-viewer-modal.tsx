@@ -1,12 +1,13 @@
 'use client'
 
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
+  Eye,
+  FileCode2,
   Flame,
   Heart,
   LayoutGrid,
@@ -14,6 +15,7 @@ import {
   MapPin,
   MessageCircle,
   Pause,
+  Pencil,
   Play,
   Send,
   Share2,
@@ -24,55 +26,74 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useBodyScrollLock } from '@/lib/ogonek/use-body-scroll-lock'
+import { formatRelativeTime } from '@/lib/ogonek/comments'
 import { buildStoryAttachment } from '@/lib/ogonek/messenger'
-import { BUILTIN_EMOJIS } from '@/lib/ogonek/reactions'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
-import type { ViewableStory } from '@/lib/ogonek/stories'
-import type { StoryPhoto } from '@/lib/ogonek/story-digest'
-import type { ChatAttachment } from '@/lib/ogonek/types'
 import {
+  buildCanvasDataFromSlide,
+  formatStoryEditedTooltip,
+  getRealStoryId,
+  isStoryEdited,
+  type ViewableStory,
+} from '@/lib/ogonek/stories'
+import type { StoryPhoto } from '@/lib/ogonek/story-digest'
+import {
+  buildStoryPermalink,
   buildStoryShareText,
-  buildTelegramShareUrl,
   downloadStoryCard,
+  downloadStoryCardSvg,
 } from '@/lib/ogonek/story-share'
+import type {
+  ChatAttachment,
+  MyStory,
+  StoryComment,
+  StoryEngagementUser,
+} from '@/lib/ogonek/types'
 import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
+import {
+  createStoryCommentInDb,
+  deleteStoryCommentInDb,
+  fetchStoryCommentsFromDb,
+  fetchStoryEngagementMeta,
+  fetchStoryLikesListFromDb,
+  fetchStoryViewsListFromDb,
+  recordStoryViewInDb,
+  subscribeToStoryInteractions,
+  toggleStoryLikeInDb,
+} from '@/lib/supabase/api'
 import { ForwardToChatModal } from './messenger'
+import { StoryCanvasStage } from './story-canvas-stage'
 import { UserAvatar, VerifiedBadge } from './ui'
 
 type Props = {
   stories: ViewableStory[]
   startIndex: number
+  startSlideIndex?: number
   /** Уже разрешённый src аватара пользователя (для «Моей истории») */
   myAvatarSrc: string | null
+  currentUserId?: string | null
   onClose: () => void
   /** Переход к профилю автора сторис */
   onOpenUserProfile?: (userId?: string | null) => void
   /** Помечает сторис друга просмотренной (кружок гаснет) */
   onStoryViewed?: (friendId: string) => void
+  /** Открывает Студию для редактирования выбранного личного кадра */
+  onEditStory?: (myStory: MyStory) => void
   /** Удаляет кадр личной истории */
   onDeleteStory?: (myStoryId: string) => void
-  /** Реакция на сторис: target = "story:<id>", emojiId */
+  /** Реакция на сторис (для обратной совместимости стора) */
   onToggleReaction?: (target: string, emojiId: string) => void
-  /** Список emojiId, которые пользователь поставил на цель */
   myReactionsFor?: (target: string) => string[]
-  /** Счётчики реакций по цели сторис */
   reactionCountsFor?: (target: string) => Record<string, number>
-  /** Сохраняет ответ в личку автору сторис (target = "story:<id>") */
+  /** Сохраняет ответ в личку автору сторис */
   onSendReply?: (target: string, text: string) => void
   onNotify: (message: string) => void
   soundEnabled?: boolean
 }
 
-const SLIDE_DURATION_MS = 5000
+const SLIDE_DURATION_MS = 6500
 const TICK_MS = 60
 
-/** Быстрые реакции «в один тап» под кадром */
-const QUICK_REACTION_IDS = ['fire', 'heart', 'muscle', 'clap', 'rocket', 'tada'] as const
-const QUICK_REACTIONS = QUICK_REACTION_IDS.map((id) => BUILTIN_EMOJIS.find((e) => e.id === id)).filter(
-  (e): e is (typeof BUILTIN_EMOJIS)[number] => Boolean(e)
-)
-
-/** Плитка фото-сетки: настоящий снимок дня или живописный процедурный кадр */
 function StoryPhotoTile({ photo }: { photo: StoryPhoto }) {
   const src = usePhotoUrl(photo.ref ?? null)
   return (
@@ -92,29 +113,18 @@ function StoryPhotoTile({ photo }: { photo: StoryPhoto }) {
   )
 }
 
-/** ЭТАП 9 — фото-фон кадра: снимок, приложенный при публикации гордости */
-function SlidePhotoBackdrop({ source }: { source: string }) {
-  const src = usePhotoUrl(source)
-  if (!src) return null
-  return (
-    <span className="story-viewer__bg-photo" aria-hidden="true">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="" />
-    </span>
-  )
-}
-
 export function StoryViewerModal({
   stories,
   startIndex,
+  startSlideIndex = 0,
   myAvatarSrc,
+  currentUserId = null,
   onClose,
   onOpenUserProfile,
   onStoryViewed,
+  onEditStory,
   onDeleteStory,
   onToggleReaction,
-  myReactionsFor,
-  reactionCountsFor,
   onSendReply,
   onNotify,
   soundEnabled = true,
@@ -125,41 +135,45 @@ export function StoryViewerModal({
   const [storyIndex, setStoryIndex] = useState(() =>
     Math.min(Math.max(startIndex, 0), Math.max(safeStories.length - 1, 0))
   )
-  const [slideIndex, setSlideIndex] = useState(0)
+  const [slideIndex, setSlideIndex] = useState(() => Math.max(0, startSlideIndex))
   const [progress, setProgress] = useState(0)
   const [paused, setPaused] = useState(false)
   const [reply, setReply] = useState('')
   const [replyFocused, setReplyFocused] = useState(false)
-  const [panel, setPanel] = useState<'none' | 'day' | 'share'>('none')
+  const [panel, setPanel] = useState<'none' | 'day' | 'share' | 'comments' | 'views'>('none')
+  const [viewsTab, setViewsTab] = useState<'views' | 'likes'>('views')
   const [lightbox, setLightbox] = useState<number | null>(null)
-  const [floats, setFloats] = useState<Array<{ key: number; char: string }>>([])
   const [sharing, setSharing] = useState(false)
   const [copiedText, setCopiedText] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
   const [forwardAttachment, setForwardAttachment] = useState<ChatAttachment | null>(null)
+
+  // Реальные данные Supabase для активного кадра
+  const [likeCount, setLikeCount] = useState(0)
+  const [likedByMe, setLikedByMe] = useState(false)
+  const [commentCount, setCommentCount] = useState(0)
+  const [viewCount, setViewCount] = useState(0)
+  const [comments, setComments] = useState<StoryComment[]>([])
+  const [commentsLoading, setCommentsLoading] = useState(false)
+  const [commentInput, setCommentInput] = useState('')
+  const [sendingComment, setSendingComment] = useState(false)
+  const [viewers, setViewers] = useState<StoryEngagementUser[]>([])
+  const [likers, setLikers] = useState<StoryEngagementUser[]>([])
+  const [viewsLoading, setViewsLoading] = useState(false)
+
   const replyRef = useRef<HTMLInputElement>(null)
-  const reduce = useReducedMotion()
+  const commentInputRef = useRef<HTMLInputElement>(null)
+  const recordedViewsRef = useRef<Set<string>>(new Set())
 
   const story = safeStories[Math.min(storyIndex, Math.max(safeStories.length - 1, 0))]
   const slide = story?.slides[Math.min(slideIndex, Math.max(story.slides.length - 1, 0))]
   const digest = story?.digest
-  const reactTarget = story ? `story:${story.id}` : ''
   const photos = digest?.photos ?? []
+  const realStoryId = slide ? getRealStoryId(slide) : ''
+  const reactTarget = story ? `story:${realStoryId || story.id}` : ''
 
-  const myReactionIds = useMemo(
-    () => (reactTarget && myReactionsFor ? myReactionsFor(reactTarget) : []),
-    [reactTarget, myReactionsFor]
-  )
-  const reactionCounts = useMemo(
-    () => (reactTarget && reactionCountsFor ? reactionCountsFor(reactTarget) : {}),
-    [reactTarget, reactionCountsFor]
-  )
-  const liked = myReactionIds.includes('heart')
+  const panelPaused = panel !== 'none' || lightbox !== null || replyFocused || Boolean(forwardAttachment)
 
-  // Пауза при любом открытом окне/поле — таймер не «убегает» от пользователя
-  const panelPaused = panel !== 'none' || lightbox !== null || replyFocused
-
-  // Если массив историй сократился (удаление кадра) — корректируем индексы
   useEffect(() => {
     if (safeStories.length === 0) {
       onClose()
@@ -172,12 +186,84 @@ export function StoryViewerModal({
     }
   }, [safeStories.length, storyIndex, onClose])
 
-  // Помечаем сторис просмотренной при открытии
+  // Фиксация просмотра сторис (кружок друга + запись в public.story_views)
   useEffect(() => {
     if (story?.kind === 'friend' && story.friendId) {
       onStoryViewed?.(story.friendId)
     }
-  }, [story?.id, story?.kind, story?.friendId, onStoryViewed])
+    if (realStoryId && story?.kind !== 'mine' && !recordedViewsRef.current.has(realStoryId)) {
+      recordedViewsRef.current.add(realStoryId)
+      void recordStoryViewInDb(realStoryId, currentUserId)
+    }
+  }, [story?.id, story?.kind, story?.friendId, realStoryId, currentUserId, onStoryViewed])
+
+  // Загрузка реальных счётчиков лайков, комментариев, просмотров из Supabase + Realtime
+  const refreshEngagement = useCallback(async () => {
+    if (!realStoryId) return
+    const meta = await fetchStoryEngagementMeta([realStoryId], currentUserId)
+    const entry = meta[realStoryId]
+    if (entry) {
+      setLikeCount(entry.likeCount)
+      setLikedByMe(entry.likedByMe)
+      setCommentCount(entry.commentCount)
+      setViewCount(entry.viewCount)
+    }
+  }, [realStoryId, currentUserId])
+
+  useEffect(() => {
+    setLikeCount(0)
+    setLikedByMe(false)
+    setCommentCount(0)
+    setViewCount(0)
+    setComments([])
+    void refreshEngagement()
+    const unsub = subscribeToStoryInteractions((hintId) => {
+      if (!hintId || hintId === realStoryId) {
+        void refreshEngagement()
+        if (panel === 'comments' && realStoryId) {
+          void fetchStoryCommentsFromDb(realStoryId).then(setComments)
+        }
+      }
+    })
+    return () => unsub()
+  }, [realStoryId, refreshEngagement, panel])
+
+  // Подгрузка списка комментариев при открытии шторки
+  useEffect(() => {
+    if (panel !== 'comments' || !realStoryId) return
+    let active = true
+    setCommentsLoading(true)
+    void fetchStoryCommentsFromDb(realStoryId).then((list) => {
+      if (active) {
+        setComments(list)
+        setCommentCount(list.length)
+        setCommentsLoading(false)
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [panel, realStoryId])
+
+  // Подгрузка списков просмотров и лайков при открытии шторки (для автора)
+  useEffect(() => {
+    if (panel !== 'views' || !realStoryId) return
+    let active = true
+    setViewsLoading(true)
+    void Promise.all([
+      fetchStoryViewsListFromDb(realStoryId),
+      fetchStoryLikesListFromDb(realStoryId),
+    ]).then(([vList, lList]) => {
+      if (active) {
+        setViewers(vList)
+        setLikers(lList)
+        setViewsLoading(false)
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [panel, realStoryId])
 
   const advance = useCallback(() => {
     if (!story) return
@@ -208,7 +294,6 @@ export function StoryViewerModal({
     }
   }, [story, slideIndex, storyIndex, safeStories])
 
-  /** Прыжок на конкретный кадр по клику на полоску прогресса */
   const jumpToSlide = useCallback(
     (index: number) => {
       if (!story) return
@@ -219,7 +304,6 @@ export function StoryViewerModal({
     [story, soundEnabled]
   )
 
-  // Автопрогресс
   useEffect(() => {
     if (paused || panelPaused || !story || !slide) return
     const step = (TICK_MS / SLIDE_DURATION_MS) * 100
@@ -229,19 +313,16 @@ export function StoryViewerModal({
     return () => clearInterval(id)
   }, [paused, panelPaused, story, slide, storyIndex, slideIndex])
 
-  // Переход при завершении кадра
   useEffect(() => {
     if (progress < 100 || !story) return
     const timer = setTimeout(advance, 180)
     return () => clearTimeout(timer)
   }, [progress, advance, story])
 
-  // Сброс прогресса при смене кадра
   useEffect(() => {
     setProgress(0)
   }, [storyIndex, slideIndex])
 
-  // Клавиатура
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       const tag = (event.target as HTMLElement | null)?.tagName?.toLowerCase()
@@ -267,39 +348,81 @@ export function StoryViewerModal({
     return () => window.removeEventListener('keydown', handler)
   }, [onClose, advance, goPrev, panel, lightbox])
 
-  const handleReaction = useCallback(
-    (emojiId: string, char: string, label: string) => {
-      if (!story || !onToggleReaction) return
-      const wasActive = myReactionIds.includes(emojiId)
-      onToggleReaction(reactTarget, emojiId)
-      playClick(soundEnabled)
-      if (!wasActive) {
-        const key = Date.now() + Math.random()
-        setFloats((prev) => [...prev, { key, char }])
-        setTimeout(() => setFloats((prev) => prev.filter((f) => f.key !== key)), 760)
-        onNotify(`${char} ${label} — @${story.username} увидит твою поддержку`)
-      } else {
-        onNotify(`Реакция ${char} снята`)
-      }
-    },
-    [story, onToggleReaction, myReactionIds, reactTarget, soundEnabled, onNotify]
-  )
+  const handleToggleHeart = async () => {
+    if (!realStoryId || !story) return
+    playClick(soundEnabled)
+    const prevLiked = likedByMe
+    const prevCount = likeCount
+    const nextLiked = !prevLiked
+    setLikedByMe(nextLiked)
+    setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)))
+    onToggleReaction?.(reactTarget, 'heart')
+
+    const res = await toggleStoryLikeInDb(realStoryId, currentUserId)
+    if (!res.ok) {
+      setLikedByMe(prevLiked)
+      setLikeCount(prevCount)
+      if (res.error) onNotify(res.error)
+      return
+    }
+    setLikedByMe(res.liked)
+    if (typeof res.count === 'number') setLikeCount(res.count)
+  }
+
+  const handleAddComment = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!realStoryId || sendingComment) return
+    const trimmed = commentInput.trim()
+    if (!trimmed) {
+      commentInputRef.current?.focus()
+      return
+    }
+    setSendingComment(true)
+    const res = await createStoryCommentInDb(realStoryId, trimmed, currentUserId)
+    setSendingComment(false)
+    if (!res.ok || !res.comment) {
+      onNotify(res.error || 'Не удалось отправить комментарий')
+      return
+    }
+    playSuccess(soundEnabled)
+    setCommentInput('')
+    setComments((prev) => [...prev, res.comment!])
+    setCommentCount((c) => c + 1)
+  }
+
+  const handleDeleteComment = async (commentId: string) => {
+    playClick(soundEnabled)
+    const res = await deleteStoryCommentInDb(commentId)
+    if (!res.ok) {
+      onNotify(res.error || 'Не удалось удалить комментарий')
+      return
+    }
+    setComments((prev) => prev.filter((c) => c.id !== commentId))
+    setCommentCount((c) => Math.max(0, c - 1))
+  }
 
   if (!story || !slide) return null
 
+  const resolvedAvatarUrl =
+    story.kind === 'mine' ? (myAvatarSrc || story.avatarUrl) : story.avatarUrl
+  const canvasData = buildCanvasDataFromSlide(slide)
   const shareText = buildStoryShareText(story.name, story.username, slide, digest)
-  const shareUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}#story-${story.id}`
-      : 'https://winlog.life'
+  const shareUrl = buildStoryPermalink(realStoryId || story.id)
   const shareCardInput = {
     name: story.name,
     username: story.username,
     verified: story.verified,
     initials: story.initials,
+    avatarUrl: resolvedAvatarUrl,
+    avatarColor: story.avatarColor,
     slide,
     digest: story.digest,
+    postedLabel: story.postedLabel,
   }
+
+  const edited = isStoryEdited(slide.createdAtISO, slide.updatedAtISO)
+  const currentMyStory: MyStory | null =
+    story.kind === 'mine' ? (story.myStories?.[slideIndex] ?? null) : null
 
   const handleReply = (e: FormEvent) => {
     e.preventDefault()
@@ -310,9 +433,16 @@ export function StoryViewerModal({
     }
     playSuccess(soundEnabled)
     onSendReply?.(reactTarget, trimmed)
-    onNotify(`Ответ отправлен в личку @${story.username} 💬`)
+    onNotify(`Ответ отправлен @${story.username} 💬`)
     setReply('')
     setReplyFocused(false)
+    replyRef.current?.blur()
+  }
+
+  const handleEdit = () => {
+    playClick(soundEnabled)
+    if (!currentMyStory || !onEditStory) return
+    onEditStory(currentMyStory)
   }
 
   const handleDelete = () => {
@@ -323,18 +453,18 @@ export function StoryViewerModal({
     onNotify('Кадр истории удалён')
   }
 
-  /** ЭТАП 13 — собрать карточку текущего кадра и открыть окно пересылки в чат */
   const handleForwardStory = () => {
     playClick(soundEnabled)
     setForwardAttachment(
       buildStoryAttachment({
-        storyId: `story-${story.id}`,
+        storyId: realStoryId || story.id,
         authorName: story.name,
         username: story.username,
         slide,
         slideIndex,
         totalSlides: story.slides.length,
         photo: slide.photo ?? null,
+        visibility: slide.visibility ?? 'public',
       })
     )
   }
@@ -344,7 +474,7 @@ export function StoryViewerModal({
     setSharing(true)
     try {
       await downloadStoryCard(shareCardInput)
-      onNotify('Карточка сторис сохранена — выкладывай куда угодно 📸')
+      onNotify('Карточка сторис сохранена (PNG 1080×1920) 📸')
     } catch {
       onNotify('Не удалось собрать карточку сторис')
     } finally {
@@ -352,13 +482,17 @@ export function StoryViewerModal({
     }
   }
 
-  const handleTelegram = () => {
+  const handleDownloadSvg = async () => {
     playClick(soundEnabled)
-    const url = buildTelegramShareUrl(shareText, shareUrl)
-    if (typeof window !== 'undefined') {
-      window.open(url, '_blank', 'noopener,noreferrer')
+    setSharing(true)
+    try {
+      await downloadStoryCardSvg(shareCardInput)
+      onNotify('Векторная карточка SVG сохранена ✨')
+    } catch {
+      onNotify('Не удалось собрать SVG-карточку')
+    } finally {
+      setSharing(false)
     }
-    onNotify('Открываю Telegram для отправки сторис ✈️')
   }
 
   const handleCopyText = async () => {
@@ -396,7 +530,7 @@ export function StoryViewerModal({
       }
       onNotify('Сторис готова к отправке ✨')
     } catch {
-      // Пользователь отменил системный диалог — это нормально
+      // Пользователь отменил системный диалог
     } finally {
       setSharing(false)
     }
@@ -405,6 +539,7 @@ export function StoryViewerModal({
   const bars = story.slides
   const currentProgress = (i: number) => (i < slideIndex ? 100 : i === slideIndex ? progress : 0)
   const activePhoto = lightbox !== null ? photos[lightbox] : undefined
+  const isTypingReply = replyFocused || reply.trim().length > 0
 
   return (
     <motion.div
@@ -434,20 +569,18 @@ export function StoryViewerModal({
         onPointerUp={() => setPaused(false)}
         onPointerLeave={() => setPaused(false)}
       >
-        {/* Фон текущего кадра */}
-        <div
-          className="story-viewer__bg"
-          style={{ background: `linear-gradient(150deg, ${slide.from}, ${slide.to})` }}
-          aria-hidden="true"
-        >
-          {slide.photo && <SlidePhotoBackdrop source={slide.photo} />}
-          <span
-            className="story-viewer__glow"
-            style={{ background: `radial-gradient(circle at 75% 8%, ${slide.accent}, transparent 62%)` }}
+        {/* Живой холст 9:16 с фоном, парящими эмодзи, фото и слоями пазла */}
+        <div className="story-viewer__bg">
+          <StoryCanvasStage
+            canvasData={canvasData}
+            fromColor={slide.from}
+            toColor={slide.to}
+            accentColor={slide.accent}
+            editable={false}
           />
         </div>
 
-        {/* Прогресс-бары (клик — прыжок на кадр) */}
+        {/* Прогресс-бары */}
         <div className="story-viewer__bars">
           {bars.map((s, i) => (
             <button
@@ -483,7 +616,7 @@ export function StoryViewerModal({
           >
             <span className="story-viewer__avatar shrink-0" aria-hidden="true">
               <UserAvatar
-                avatarUrl={story.kind === 'mine' ? (myAvatarSrc || story.avatarUrl) : story.avatarUrl}
+                avatarUrl={resolvedAvatarUrl}
                 avatarColor={story.avatarColor}
                 displayName={story.name}
                 username={story.username}
@@ -497,80 +630,69 @@ export function StoryViewerModal({
                 <span className="truncate">{story.name}</span>
                 {story.verified && <VerifiedBadge size="xs" />}
               </span>
-              <span className="story-viewer__meta flex items-center gap-1.5">
-                <span>@{story.username}</span>
+              <span className="story-viewer__meta flex items-center gap-1 truncate">
+                <span className="truncate">@{story.username}</span>
                 <span>·</span>
-                <span>{story.postedLabel}</span>
-                <span>·</span>
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-white/15 text-[11px] font-mono font-medium text-white/90">
-                  {Math.max(1, Math.ceil((1 - progress / 100) * (SLIDE_DURATION_MS / 1000)))}с
-                </span>
+                <span className="shrink-0">{story.postedLabel}</span>
+                {edited && (
+                  <>
+                    <span>·</span>
+                    <span
+                      title={formatStoryEditedTooltip(slide.updatedAtISO)}
+                      className="shrink-0 italic text-white/75"
+                    >
+                      изменено
+                    </span>
+                  </>
+                )}
               </span>
             </span>
           </button>
-          <button
-            type="button"
-            className="story-viewer__pause"
-            onClick={(e) => {
-              e.stopPropagation()
-              setPaused((p) => !p)
-            }}
-            aria-label={paused ? 'Продолжить' : 'Пауза'}
-          >
-            {paused ? <Play size={16} /> : <Pause size={16} />}
-          </button>
-          <button
-            type="button"
-            className="story-viewer__close"
-            onClick={onClose}
-            aria-label="Закрыть истории"
-          >
-            <X size={20} />
-          </button>
-        </header>
 
-        {/* Контент кадра */}
-        <div className="story-viewer__body">
-          <span className="story-viewer__kicker" style={{ color: slide.accent }}>
-            {slide.kicker}
-          </span>
-          <span className="story-viewer__emoji">{slide.emoji}</span>
-          <span
-            className="story-viewer__headline select-text text-lg sm:text-xl font-semibold leading-relaxed break-words"
-            style={{
-              fontSize:
-                (slide.headline?.length ?? 0) > 100
-                  ? 'clamp(16px, 3.2vw, 19px)'
-                  : (slide.headline?.length ?? 0) > 50
-                  ? 'clamp(18px, 3.6vw, 22px)'
-                  : 'clamp(20px, 4vw, 26px)',
-              lineHeight: 1.4,
-            }}
-          >
-            {slide.headline}
-          </span>
-          {slide.detail && (
-            <span className="story-viewer__detail select-text text-sm sm:text-base font-normal leading-relaxed break-words opacity-90 mt-1">
-              {slide.detail}
-            </span>
-          )}
-          {digest && (
+          <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+            {story.kind === 'mine' && currentMyStory && onEditStory && (
+              <button
+                type="button"
+                className="story-viewer__pause cursor-pointer"
+                onClick={handleEdit}
+                aria-label="Редактировать сторис"
+                title="Редактировать"
+              >
+                <Pencil size={15} />
+              </button>
+            )}
+            {story.kind === 'mine' && onDeleteStory && (
+              <button
+                type="button"
+                className="story-viewer__pause hover:!text-red-400 cursor-pointer"
+                onClick={handleDelete}
+                aria-label="Удалить кадр"
+                title="Удалить"
+              >
+                <Trash2 size={15} />
+              </button>
+            )}
             <button
               type="button"
-              className="story-viewer__peek"
-              style={{ borderColor: slide.accent, color: slide.accent }}
-              onClick={(e) => {
-                e.stopPropagation()
-                playClick(soundEnabled)
-                setPanel('day')
-              }}
+              className="story-viewer__pause cursor-pointer"
+              onClick={() => setPaused((p) => !p)}
+              aria-label={paused ? 'Продолжить' : 'Пауза'}
+              title={paused ? 'Продолжить' : 'Пауза'}
             >
-              <LayoutGrid size={14} /> День {digest.city || 'в огне'} · {photos.length} фото
+              {paused ? <Play size={15} /> : <Pause size={15} />}
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              className="story-viewer__close cursor-pointer"
+              onClick={onClose}
+              aria-label="Закрыть истории"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </header>
 
-        {/* Зоны тапа */}
+        {/* Зоны тапа влево / вправо */}
         <button
           type="button"
           className="story-viewer__tap story-viewer__tap--prev"
@@ -584,44 +706,48 @@ export function StoryViewerModal({
           aria-label="Вперёд"
         />
 
-        {/* Быстрые реакции */}
+        {/* Компактная полоса поверх нижней зоны: Прикреплённый день + Просмотры автора */}
         <div
-          className="story-viewer__reactions"
-          role="group"
-          aria-label="Быстрые реакции на сторис"
+          className="absolute left-3 right-3 bottom-[64px] z-20 flex items-center justify-between gap-2 pointer-events-none"
           onClick={(e) => e.stopPropagation()}
         >
-          {QUICK_REACTIONS.map((reaction) => {
-            const active = myReactionIds.includes(reaction.id)
-            const count = reactionCounts[reaction.id] ?? 0
-            return (
-              <button
-                key={reaction.id}
-                type="button"
-                className={`story-viewer__react ${active ? 'is-active' : ''}`}
-                onClick={() => handleReaction(reaction.id, reaction.char, reaction.label)}
-                aria-pressed={active}
-                aria-label={`${active ? 'Убрать' : 'Поставить'} реакцию ${reaction.label}`}
-              >
-                <span aria-hidden="true">{reaction.char}</span>
-                {count > 0 && <span className="story-viewer__react-count">{count}</span>}
-              </button>
-            )
-          })}
-          <button
-            type="button"
-            className="story-viewer__react story-viewer__react--day"
-            onClick={() => {
-              playClick(soundEnabled)
-              setPanel('day')
-            }}
-            aria-label="Открыть опубликованный день автора"
-          >
-            <Flame size={15} />
-          </button>
+          {digest ? (
+            <button
+              type="button"
+              className="pointer-events-auto inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-black/55 backdrop-blur-md border border-white/18 text-[12px] font-bold text-white/95 hover:bg-black/75 transition-colors cursor-pointer"
+              onClick={() => {
+                playClick(soundEnabled)
+                setPanel('day')
+              }}
+            >
+              <LayoutGrid size={13} className="text-[#d76737]" />
+              <span>
+                {digest.dayId ? `День #${digest.dayId}` : digest.city || 'День в огне'} · {photos.length} фото
+              </span>
+            </button>
+          ) : (
+            <span />
+          )}
+
+          {story.kind === 'mine' && (
+            <button
+              type="button"
+              className="pointer-events-auto inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-black/55 backdrop-blur-md border border-white/18 text-[12px] font-bold text-white hover:bg-black/75 transition-colors cursor-pointer tabular-nums"
+              onClick={() => {
+                playClick(soundEnabled)
+                setViewsTab('views')
+                setPanel('views')
+              }}
+              aria-label="Кто посмотрел и лайкнул"
+              title="Просмотры и лайки"
+            >
+              <Eye size={13} className="text-white/80" />
+              <span>{viewCount}</span>
+            </button>
+          )}
         </div>
 
-        {/* Нижняя панель */}
+        {/* Нижняя панель: Ответить @username + Белое сердце + Комментарии + Переслать + Поделиться */}
         <form
           className="story-viewer__foot"
           onSubmit={handleReply}
@@ -629,83 +755,283 @@ export function StoryViewerModal({
         >
           <input
             ref={replyRef}
-            className="story-viewer__reply"
-            placeholder={`Ответить @${story.username}…`}
+            className="story-viewer__reply text-[16px] sm:text-[14px]"
+            placeholder={`Ответить @${story.username}`}
             value={reply}
             onChange={(e) => setReply(e.target.value)}
             onFocus={() => setReplyFocused(true)}
             onBlur={() => setReplyFocused(false)}
             aria-label="Ответить на историю"
           />
-          {reply.trim() ? (
-            <button type="submit" className="story-viewer__icon" aria-label="Отправить ответ">
-              <Send size={17} />
+
+          {isTypingReply ? (
+            <button
+              type="submit"
+              onMouseDown={(e) => e.preventDefault()}
+              className="h-[42px] px-4 rounded-full bg-[#d76737] text-black font-bold text-xs flex items-center gap-1.5 shrink-0 cursor-pointer"
+              aria-label="Отправить ответ"
+            >
+              <Send size={15} />
+              <span>Отправить</span>
             </button>
           ) : (
-            <button
-              type="button"
-              className={`story-viewer__icon ${liked ? 'is-active text-white' : '!text-white/55 hover:!text-white'}`}
-              onClick={() => handleReaction('heart', '❤️', 'Любовь')}
-              aria-label={liked ? 'Убрать поддержку' : 'Поддержать'}
-              aria-pressed={liked}
-            >
-              <Heart size={17} className={liked ? 'fill-white text-white' : ''} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="story-viewer__icon"
-            onClick={handleForwardStory}
-            aria-label="Переслать кадр сторис другу в чат"
-            title="Переслать в чат"
-          >
-            <MessageCircle size={17} />
-          </button>
-          <button
-            type="button"
-            className="story-viewer__icon"
-            onClick={() => {
-              playClick(soundEnabled)
-              setPanel('share')
-            }}
-            aria-label="Поделиться сторис куда угодно"
-          >
-            <Share2 size={17} />
-          </button>
-          {story.kind === 'mine' && onDeleteStory && (
-            <button
-              type="button"
-              className="story-viewer__icon is-danger"
-              onClick={handleDelete}
-              aria-label="Удалить кадр"
-            >
-              <Trash2 size={17} />
-            </button>
+            <>
+              <button
+                type="button"
+                className={`h-[42px] px-3 rounded-full border border-white/15 bg-black/45 backdrop-blur-md flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                  likedByMe ? 'text-white border-white/40 bg-white/15' : 'text-white/75 hover:text-white'
+                }`}
+                onClick={handleToggleHeart}
+                aria-label={likedByMe ? 'Убрать лайк' : 'Поставить лайк'}
+                aria-pressed={likedByMe}
+              >
+                <Heart size={17} className={likedByMe ? 'fill-white text-white' : ''} />
+                {likeCount > 0 && (
+                  <span className="text-[12px] font-bold text-white tabular-nums">{likeCount}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="h-[42px] px-3 rounded-full border border-white/15 bg-black/45 backdrop-blur-md text-white/80 hover:text-white flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                onClick={() => {
+                  playClick(soundEnabled)
+                  setPanel('comments')
+                }}
+                aria-label="Комментарии под сторис"
+                title="Комментарии"
+              >
+                <MessageCircle size={17} />
+                {commentCount > 0 && (
+                  <span className="text-[12px] font-bold text-white tabular-nums">{commentCount}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="w-[42px] h-[42px] rounded-full border border-white/15 bg-black/45 backdrop-blur-md text-white/80 hover:text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                onClick={handleForwardStory}
+                aria-label="Отправить сторис другу в чат"
+                title="Отправить в чат"
+              >
+                <Send size={16} />
+              </button>
+
+              <button
+                type="button"
+                className="w-[42px] h-[42px] rounded-full border border-white/15 bg-black/45 backdrop-blur-md text-white/80 hover:text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                onClick={() => {
+                  playClick(soundEnabled)
+                  setPanel('share')
+                }}
+                aria-label="Поделиться сторис"
+                title="Поделиться"
+              >
+                <Share2 size={16} />
+              </button>
+            </>
           )}
         </form>
 
-        {/* Всплывающие эмодзи реакций */}
+        {/* ШТОРА 1: КОММЕНТАРИИ ПОД СТОРИС (public.story_comments) */}
         <AnimatePresence>
-          {floats.map((f) => (
-            <motion.span
-              key={f.key}
-              className="story-viewer__float"
-              initial={reduce ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.6 }}
-              animate={
-                reduce
-                  ? { opacity: 1 }
-                  : { opacity: [0, 1, 1, 0], y: -140, scale: [0.6, 1.4, 1.2, 1] }
-              }
-              exit={{ opacity: 0 }}
-              transition={{ duration: reduce ? 0.2 : 0.72, ease: 'easeOut' }}
-              aria-hidden="true"
+          {panel === 'comments' && (
+            <motion.section
+              className="absolute inset-x-0 bottom-0 z-30 max-h-[78%] flex flex-col bg-[#08080a]/95 backdrop-blur-2xl rounded-t-3xl border-t border-white/[0.12] shadow-[0_-24px_60px_rgba(0,0,0,0.85)]"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 32, stiffness: 320 }}
+              aria-label="Комментарии к сторис"
+              onClick={(e) => e.stopPropagation()}
             >
-              {f.char}
-            </motion.span>
-          ))}
+              <header className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.08] shrink-0">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-white">
+                  <MessageCircle size={15} className="text-[#d76737]" />
+                  <span>Комментарии</span>
+                  <span className="text-xs font-mono text-white/50">{comments.length}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPanel('none')}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                  aria-label="Закрыть комментарии"
+                >
+                  <X size={16} />
+                </button>
+              </header>
+
+              <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-3">
+                {commentsLoading ? (
+                  <p className="text-xs text-white/45 text-center py-6">Загрузка комментариев…</p>
+                ) : comments.length === 0 ? (
+                  <p className="text-xs text-white/50 text-center py-8">
+                    Пока нет комментариев. Поддержи автора первым ✨
+                  </p>
+                ) : (
+                  comments.map((c) => {
+                    const canDel =
+                      story.kind === 'mine' ||
+                      (currentUserId && c.userId.toLowerCase() === currentUserId.toLowerCase())
+                    return (
+                      <div key={c.id} className="flex items-start gap-2.5">
+                        <UserAvatar
+                          avatarUrl={c.avatarUrl}
+                          avatarColor={c.avatarColor}
+                          displayName={c.authorName}
+                          username={c.username}
+                          size={32}
+                          bordered={false}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[12.5px] font-bold text-white truncate">
+                              {c.authorName}
+                            </span>
+                            {c.verified && <VerifiedBadge size="xs" />}
+                            <span className="text-[11px] text-white/45 shrink-0">
+                              {formatRelativeTime(c.createdAtISO)}
+                            </span>
+                          </div>
+                          <p className="text-[13.5px] text-white/90 leading-snug break-words mt-0.5 select-text">
+                            {c.text}
+                          </p>
+                        </div>
+                        {canDel && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteComment(c.id)}
+                            className="w-7 h-7 rounded-full text-white/35 hover:text-red-400 hover:bg-red-500/10 flex items-center justify-center shrink-0 cursor-pointer"
+                            aria-label="Удалить комментарий"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+
+              <form
+                onSubmit={handleAddComment}
+                className="p-3 border-t border-white/[0.08] flex items-center gap-2 shrink-0 bg-black/50"
+              >
+                <input
+                  ref={commentInputRef}
+                  type="text"
+                  value={commentInput}
+                  onChange={(e) => setCommentInput(e.target.value)}
+                  maxLength={1000}
+                  placeholder="Написать комментарий…"
+                  className="flex-1 min-w-0 h-10 rounded-full border border-white/15 bg-white/[0.06] px-4 text-[16px] sm:text-[14px] text-white placeholder:text-white/45 focus:outline-none focus:border-[#d76737]"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingComment || !commentInput.trim()}
+                  className="h-10 px-4 rounded-full bg-[#d76737] disabled:opacity-45 text-black font-bold text-xs flex items-center gap-1 shrink-0 cursor-pointer"
+                  aria-label="Отправить комментарий"
+                >
+                  <Send size={14} />
+                </button>
+              </form>
+            </motion.section>
+          )}
         </AnimatePresence>
 
-        {/* Опубликованный день: фото-сетка + главная гордость */}
+        {/* ШТОРА 2: КТО ПОСМОТРЕЛ И КТО ЛАЙКНУЛ (ДЛЯ АВТОРА) */}
+        <AnimatePresence>
+          {panel === 'views' && (
+            <motion.section
+              className="absolute inset-x-0 bottom-0 z-30 max-h-[76%] flex flex-col bg-[#08080a]/95 backdrop-blur-2xl rounded-t-3xl border-t border-white/[0.12] shadow-[0_-24px_60px_rgba(0,0,0,0.85)]"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 32, stiffness: 320 }}
+              aria-label="Просмотры и лайки сторис"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.08] shrink-0">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setViewsTab('views')}
+                    className={`px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                      viewsTab === 'views' ? 'bg-white text-black' : 'bg-white/10 text-white/70'
+                    }`}
+                  >
+                    <Eye size={13} />
+                    <span>Просмотры ({viewers.length || viewCount})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewsTab('likes')}
+                    className={`px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                      viewsTab === 'likes' ? 'bg-white text-black' : 'bg-white/10 text-white/70'
+                    }`}
+                  >
+                    <Heart size={13} className={viewsTab === 'likes' ? 'fill-black' : ''} />
+                    <span>Лайки ({likers.length || likeCount})</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPanel('none')}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                  aria-label="Закрыть статистику"
+                >
+                  <X size={16} />
+                </button>
+              </header>
+
+              <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-2.5">
+                {viewsLoading ? (
+                  <p className="text-xs text-white/45 text-center py-8">Загрузка списка…</p>
+                ) : (viewsTab === 'views' ? viewers : likers).length === 0 ? (
+                  <p className="text-xs text-white/50 text-center py-8">
+                    {viewsTab === 'views' ? 'Пока никто не посмотрел этот кадр' : 'Пока нет лайков'}
+                  </p>
+                ) : (
+                  (viewsTab === 'views' ? viewers : likers).map((u) => (
+                    <button
+                      key={`${viewsTab}-${u.userId}`}
+                      type="button"
+                      onClick={() => {
+                        playClick(soundEnabled)
+                        onClose()
+                        onOpenUserProfile?.(u.userId)
+                      }}
+                      className="flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
+                    >
+                      <UserAvatar
+                        avatarUrl={u.avatarUrl}
+                        avatarColor={u.avatarColor}
+                        displayName={u.displayName}
+                        username={u.username}
+                        size={36}
+                        bordered={false}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[13px] font-bold text-white truncate">
+                            {u.displayName}
+                          </span>
+                          {u.verified && <VerifiedBadge size="xs" />}
+                        </div>
+                        <span className="text-[11px] text-white/50">@{u.username}</span>
+                      </div>
+                      <span className="text-[11px] text-white/45 shrink-0">
+                        {formatRelativeTime(u.atISO)}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </motion.section>
+          )}
+        </AnimatePresence>
+
+        {/* ШТОРА 3: ОПУБЛИКОВАННЫЙ ДЕНЬ АВТОРА */}
         <AnimatePresence>
           {panel === 'day' && digest && (
             <motion.section
@@ -738,7 +1064,6 @@ export function StoryViewerModal({
                   {digest.city ? ` · ${digest.city}` : ''}
                 </p>
 
-                {/* Главная гордость дня */}
                 <div className="story-viewer__pride" style={{ borderColor: slide.accent }}>
                   <span className="story-viewer__pride-kicker" style={{ color: slide.accent }}>
                     💪 Главная гордость дня
@@ -758,7 +1083,6 @@ export function StoryViewerModal({
                   </span>
                 </div>
 
-                {/* Красивая фото-сетка дня */}
                 <p className="story-viewer__label">
                   {digest.hasRealPhotos ? '📸 Фотографии дня' : '🎞 Вдохновение дня'}
                 </p>
@@ -780,7 +1104,6 @@ export function StoryViewerModal({
                   ))}
                 </div>
 
-                {/* Статистика пути */}
                 <div className="story-viewer__stats">
                   <div className="story-viewer__stat">
                     <span className="story-viewer__stat-val">🔥 {digest.streak}</span>
@@ -800,7 +1123,6 @@ export function StoryViewerModal({
                   )}
                 </div>
 
-                {/* Прочие гордости и благодарности */}
                 {digest.prides.length > 1 && (
                   <>
                     <p className="story-viewer__label">🔥 Ещё в этом дне</p>
@@ -857,7 +1179,7 @@ export function StoryViewerModal({
           )}
         </AnimatePresence>
 
-        {/* Шеринг «куда угодно» */}
+        {/* ШТОРА 4: ШЕРИНГ (БЕЗ TELEGRAM, ЧИСТЫЙ ЭКСПОРТ PNG/SVG И ССЫЛКА /app?story=...) */}
         <AnimatePresence>
           {panel === 'share' && (
             <motion.section
@@ -886,43 +1208,35 @@ export function StoryViewerModal({
 
               <div className="story-viewer__sheet-body">
                 <p className="story-viewer__sheet-meta">
-                  Карточка 9:16 (1080×1920) или мгновенная отправка — Telegram, буфер, системное
-                  меню.
+                  Чистая вертикальная карточка 9:16 (1080×1920), прямая ссылка в Winlog или отправка другу в чат.
                 </p>
 
                 <div className="story-viewer__share-actions">
                   <button
                     type="button"
-                    className="story-viewer__share-btn story-viewer__share-btn--primary"
+                    className="story-viewer__share-btn story-viewer__share-btn--primary !text-black"
                     onClick={handleDownloadCard}
                     disabled={sharing}
                   >
                     <Download size={18} />
-                    <span>{sharing ? 'Собираю карточку…' : 'Скачать карточку (PNG)'}</span>
+                    <span>{sharing ? 'Собираю PNG…' : 'Скачать карточку (PNG 1080×1920)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="story-viewer__share-btn"
+                    onClick={handleDownloadSvg}
+                    disabled={sharing}
+                  >
+                    <FileCode2 size={18} />
+                    <span>Скачать вектор (SVG)</span>
                   </button>
                   <button
                     type="button"
                     className="story-viewer__share-btn"
                     onClick={handleForwardStory}
                   >
-                    <MessageCircle size={18} />
-                    <span>Переслать другу в чат</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="story-viewer__share-btn"
-                    onClick={handleTelegram}
-                  >
                     <Send size={18} />
-                    <span>Отправить в Telegram</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="story-viewer__share-btn"
-                    onClick={handleCopyText}
-                  >
-                    <Copy size={18} />
-                    <span>{copiedText ? 'Текст скопирован!' : 'Скопировать текст'}</span>
+                    <span>Отправить другу в чат</span>
                   </button>
                   <button
                     type="button"
@@ -931,6 +1245,14 @@ export function StoryViewerModal({
                   >
                     <Link2 size={18} />
                     <span>{copiedLink ? 'Ссылка скопирована!' : 'Скопировать ссылку'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="story-viewer__share-btn"
+                    onClick={handleCopyText}
+                  >
+                    <Copy size={18} />
+                    <span>{copiedText ? 'Текст скопирован!' : 'Скопировать текст'}</span>
                   </button>
                   <button
                     type="button"

@@ -55,15 +55,19 @@ import {
 } from '@/lib/ogonek/cloud-diary-loader'
 import {
   getProfile,
+  getCachedProfileSync,
   getFriendshipCounts,
   checkFriendshipFollow,
   toggleFriendshipFollow,
   getMutualFriendsCount,
   getUserPosts,
   getUserChatGroupsFromDb,
+  subscribeToCommentsRealtime,
+  subscribeToReactionsRealtime,
   type ProfileRecord,
   type PostRecord,
 } from '@/lib/supabase/api'
+import { scopedDayCommentTarget } from '@/lib/ogonek/comments'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { useUserPresenceStatus } from '@/lib/supabase/presence'
 import { registerFriendProfile } from '@/lib/ogonek/friends'
@@ -150,7 +154,14 @@ export function ProfileView({
   const [targetFollowsMe, setTargetFollowsMe] = useState(false)
   const [mutualFriendsCount, setMutualFriendsCount] = useState(0)
   const [loadingForeign, setLoadingForeign] = useState(false)
-  const { ensureMutualFriendshipChat, syncSocialGraphFromCloud, startChatWithFriend } = useOgonekStore()
+  const lastForeignTargetRef = useRef<string | null>(null)
+  const {
+    ensureMutualFriendshipChat,
+    syncSocialGraphFromCloud,
+    startChatWithFriend,
+    loadReactionsForTargets,
+    loadCommentsForTargets,
+  } = useOgonekStore()
   const isMutualWithForeign = Boolean(!isOwnProfile && foreignProfile?.id && ((storeState.friendIds ?? []).includes(foreignProfile.id) || (isFollowingUser && targetFollowsMe)))
   const foreignStatus = useUserPresenceStatus(
     !isOwnProfile ? (foreignProfile?.id || targetUserId || null) : null,
@@ -185,55 +196,95 @@ export function ProfileView({
     storeState.followerIds,
   ])
 
-  // Загрузка чужого профиля из базы Supabase (Требование 2)
+  // Быстрая загрузка чужого профиля из Supabase (< 0.5с):
+  // 1) Параллельно грузим profile, статус дружбы/подписки и последние 25 доступных дней
+  // 2) Одним коротким батчем подтягиваем prides и gratitudes только для этих 25 дней
   useEffect(() => {
     if (isOwnProfile || !targetUserId) {
+      lastForeignTargetRef.current = null
       setForeignDaysLoaded(true)
       return
     }
 
     let cancelled = false
-    setLoadingForeign(true)
-    setForeignDaysLoaded(false)
-    setForeignDays([])
-    setForeignDaysCount(null)
+    const isTargetChanged = lastForeignTargetRef.current !== targetUserId
+    lastForeignTargetRef.current = targetUserId
+
+    const cachedProf = getCachedProfileSync(targetUserId)
+    if (isTargetChanged) {
+      setLoadingForeign(true)
+      setForeignDaysLoaded(false)
+      setForeignDays([])
+      setForeignDaysCount(null)
+      setForeignProfile(cachedProf)
+    }
+
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
     const loadForeign = async () => {
       try {
-        const prof = await getProfile(targetUserId)
-        if (cancelled) return
-        if (prof) {
-          setForeignProfile(prof)
-          registerFriendProfile({
-            id: prof.id,
-            name: prof.display_name || `@${prof.username}`,
-            username: prof.username,
-            initials: getInitials(prof.display_name, prof.username),
-            avatarUrl: prof.avatar_image || prof.avatar_url || null,
-            avatarColor: prof.avatar_color || '#FF5C00',
-            bio: prof.bio || '',
-            city: prof.city || '',
-            streak: prof.streak_count ?? prof.streak ?? 0,
-            together: 0,
-            mutual: 0,
-            verified: Boolean(prof.verified),
-            lastActive: 'недавно',
-            lastSeenAt: prof.last_seen_at || null,
-            presence: 'offline',
-          })
+        const currentUid = storeState.auth.activeAccountId
+        const supabase = getSupabase()
+        const knownUuid = UUID_RE.test(targetUserId) ? targetUserId : cachedProf?.id || null
 
-          const currentUid = storeState.auth.activeAccountId
-          const supabase = getSupabase()
+        let prof: ProfileRecord | null = null
+        let counts = { followingCount: 0, followersCount: 0 }
+        let followingStatus = false
+        let targetFollowsMeStatus = false
+        let mutualCount = 0
+        let posts: PostRecord[] = []
+        let viewerGroupsRes: { ok: boolean; groups: any[] } = { ok: true, groups: [] }
+        let daysData: any[] = []
+
+        if (knownUuid) {
           const [
-            counts,
-            followingStatus,
-            targetFollowsMeStatus,
-            mutualCount,
-            posts,
-            viewerGroupsRes,
+            fetchedProf,
+            fetchedCounts,
+            fetchedFollowing,
+            fetchedFollowsMe,
+            fetchedMutual,
+            fetchedPosts,
+            fetchedGroups,
             daysRes,
-            pridesRes,
-            gratsRes,
+          ] = await Promise.all([
+            getProfile(targetUserId),
+            getFriendshipCounts(knownUuid),
+            currentUid ? checkFriendshipFollow(currentUid, knownUuid) : Promise.resolve(false),
+            currentUid ? checkFriendshipFollow(knownUuid, currentUid) : Promise.resolve(false),
+            currentUid ? getMutualFriendsCount(currentUid, knownUuid) : Promise.resolve(0),
+            getUserPosts(knownUuid),
+            currentUid ? getUserChatGroupsFromDb(currentUid) : Promise.resolve({ ok: true, groups: [] }),
+            supabase
+              ? supabase
+                  .from('days')
+                  .select('*')
+                  .eq('user_id', knownUuid)
+                  .neq('visibility', 'private')
+                  .order('created_at', { ascending: false })
+                  .order('day_number', { ascending: false })
+                  .limit(25)
+              : Promise.resolve({ data: [] as any[], error: null }),
+          ])
+          prof = fetchedProf
+          counts = fetchedCounts
+          followingStatus = fetchedFollowing
+          targetFollowsMeStatus = fetchedFollowsMe
+          mutualCount = fetchedMutual
+          posts = fetchedPosts
+          viewerGroupsRes = fetchedGroups
+          daysData = Array.isArray((daysRes as any)?.data) ? (daysRes as any).data : []
+        } else {
+          prof = await getProfile(targetUserId)
+          if (cancelled || !prof) return
+          setForeignProfile(prof)
+          const [
+            fetchedCounts,
+            fetchedFollowing,
+            fetchedFollowsMe,
+            fetchedMutual,
+            fetchedPosts,
+            fetchedGroups,
+            daysRes,
           ] = await Promise.all([
             getFriendshipCounts(prof.id),
             currentUid ? checkFriendshipFollow(currentUid, prof.id) : Promise.resolve(false),
@@ -241,179 +292,283 @@ export function ProfileView({
             currentUid ? getMutualFriendsCount(currentUid, prof.id) : Promise.resolve(0),
             getUserPosts(prof.id),
             currentUid ? getUserChatGroupsFromDb(currentUid) : Promise.resolve({ ok: true, groups: [] }),
-            supabase ? fetchAllUserTableRows<any>(supabase, 'days', prof.id, 'day_number', false) : Promise.resolve({ rows: [] as any[] }),
-            supabase ? fetchAllUserTableRows<any>(supabase, 'prides', prof.id, 'position', true) : Promise.resolve({ rows: [] as any[] }),
-            supabase ? fetchAllUserTableRows<any>(supabase, 'gratitudes', prof.id, 'position', true) : Promise.resolve({ rows: [] as any[] }),
+            supabase
+              ? supabase
+                  .from('days')
+                  .select('*')
+                  .eq('user_id', prof.id)
+                  .neq('visibility', 'private')
+                  .order('created_at', { ascending: false })
+                  .order('day_number', { ascending: false })
+                  .limit(25)
+              : Promise.resolve({ data: [] as any[], error: null }),
           ])
-          const daysData = daysRes.rows
-          const allPrides = pridesRes.rows
-          const allGratitudes = gratsRes.rows
+          counts = fetchedCounts
+          followingStatus = fetchedFollowing
+          targetFollowsMeStatus = fetchedFollowsMe
+          mutualCount = fetchedMutual
+          posts = fetchedPosts
+          viewerGroupsRes = fetchedGroups
+          daysData = Array.isArray((daysRes as any)?.data) ? (daysRes as any).data : []
+        }
+
+        if (cancelled || !prof) return
+
+        setForeignProfile(prof)
+        registerFriendProfile({
+          id: prof.id,
+          name: prof.display_name || `@${prof.username}`,
+          username: prof.username,
+          initials: getInitials(prof.display_name, prof.username),
+          avatarUrl: prof.avatar_image || prof.avatar_url || null,
+          avatarColor: prof.avatar_color || '#FF5C00',
+          bio: prof.bio || '',
+          city: prof.city || '',
+          streak: Math.max(Number(prof.streak_count ?? 0) || 0, Number(prof.streak ?? 0) || 0),
+          together: 0,
+          mutual: 0,
+          verified: Boolean(prof.verified),
+          lastActive: 'недавно',
+          lastSeenAt: prof.last_seen_at || null,
+          presence: 'offline',
+        })
+
+        setForeignCounts(counts)
+        const mutualFriend = Boolean(followingStatus && targetFollowsMeStatus)
+        setIsFollowingUser(
+          followingStatus ||
+          (storeState.followingIds ?? []).includes(prof.id) ||
+          (storeState.exploreFollowingIds ?? []).includes(prof.id)
+        )
+        setTargetFollowsMe(targetFollowsMeStatus)
+        setMutualFriendsCount(mutualCount)
+        setForeignPosts(posts)
+
+        const viewerGroupIds = new Set<string>()
+        const groupNamesById = new Map<string, string>()
+        for (const g of viewerGroupsRes.groups || []) {
+          if (g.id) {
+            viewerGroupIds.add(String(g.id))
+            if (g.title) groupNamesById.set(String(g.id), g.title)
+          }
+        }
+        for (const [threadKey, th] of Object.entries(storeState.chatThreads || {})) {
+          if (th?.groupMeta || threadKey.startsWith('group-')) {
+            const rawId = th.groupMeta?.dbId || threadKey.replace(/^group-/, '')
+            if (rawId) {
+              viewerGroupIds.add(String(rawId))
+              if (th.groupMeta?.title && !groupNamesById.has(String(rawId))) {
+                groupNamesById.set(String(rawId), th.groupMeta.title)
+              }
+            }
+          }
+        }
+
+        if (daysData && daysData.length > 0 && supabase) {
+          const clientIds = Array.from(
+            new Set(
+              daysData.flatMap((d: any) => {
+                const list: string[] = []
+                if (d.client_id != null && String(d.client_id).trim() !== '') {
+                  list.push(String(d.client_id).trim())
+                }
+                if (d.day_number != null && String(d.day_number).trim() !== '') {
+                  list.push(String(d.day_number).trim())
+                }
+                return list
+              })
+            )
+          )
+          const dayUuids = Array.from(
+            new Set(daysData.map((d: any) => String(d.id || '')).filter((id) => UUID_RE.test(id)))
+          )
+
+          const [pridesByClientRes, gratsByClientRes, pridesByDayRes, gratsByDayRes] = await Promise.all([
+            clientIds.length > 0
+              ? supabase
+                  .from('prides')
+                  .select('*')
+                  .eq('user_id', prof.id)
+                  .in('day_client_id', clientIds)
+                  .neq('visibility', 'private')
+                  .order('position', { ascending: true })
+              : Promise.resolve({ data: [] as any[] }),
+            clientIds.length > 0
+              ? supabase
+                  .from('gratitudes')
+                  .select('*')
+                  .eq('user_id', prof.id)
+                  .in('day_client_id', clientIds)
+                  .neq('visibility', 'private')
+                  .order('position', { ascending: true })
+              : Promise.resolve({ data: [] as any[] }),
+            dayUuids.length > 0
+              ? supabase
+                  .from('prides')
+                  .select('*')
+                  .eq('user_id', prof.id)
+                  .in('day_id', dayUuids)
+                  .neq('visibility', 'private')
+                  .order('position', { ascending: true })
+              : Promise.resolve({ data: [] as any[] }),
+            dayUuids.length > 0
+              ? supabase
+                  .from('gratitudes')
+                  .select('*')
+                  .eq('user_id', prof.id)
+                  .in('day_id', dayUuids)
+                  .neq('visibility', 'private')
+                  .order('position', { ascending: true })
+              : Promise.resolve({ data: [] as any[] }),
+          ])
 
           if (cancelled) return
-          setForeignCounts(counts)
-          const mutualFriend = Boolean(followingStatus && targetFollowsMeStatus)
-          setIsFollowingUser(
-            followingStatus ||
-            (storeState.followingIds ?? []).includes(prof.id) ||
-            (storeState.exploreFollowingIds ?? []).includes(prof.id)
-          )
-          setTargetFollowsMe(targetFollowsMeStatus)
-          setMutualFriendsCount(mutualCount)
-          setForeignPosts(posts)
 
-          const viewerGroupIds = new Set<string>()
-          const groupNamesById = new Map<string, string>()
-          for (const g of viewerGroupsRes.groups || []) {
-            if (g.id) {
-              viewerGroupIds.add(String(g.id))
-              if (g.title) groupNamesById.set(String(g.id), g.title)
+          const dedupeRows = (a: any[], b: any[]) => {
+            const out: any[] = []
+            const seen = new Set<string>()
+            for (const row of [...(a || []), ...(b || [])]) {
+              const key = row?.id != null ? String(row.id) : `${row?.day_client_id}:${row?.position}:${row?.text}`
+              if (seen.has(key)) continue
+              seen.add(key)
+              out.push(row)
             }
-          }
-          for (const [threadKey, th] of Object.entries(storeState.chatThreads || {})) {
-            if (th?.groupMeta || threadKey.startsWith('group-')) {
-              const rawId = th.groupMeta?.dbId || threadKey.replace(/^group-/, '')
-              if (rawId) {
-                viewerGroupIds.add(String(rawId))
-                if (th.groupMeta?.title && !groupNamesById.has(String(rawId))) {
-                  groupNamesById.set(String(rawId), th.groupMeta.title)
-                }
-              }
-            }
+            return out
           }
 
-          if (daysData && daysData.length > 0) {
-            const indexedPrides = indexDayChildEntries(allPrides)
-            const indexedGratitudes = indexDayChildEntries(allGratitudes)
+          const allPrides = dedupeRows(pridesByClientRes.data || [], pridesByDayRes.data || [])
+          const allGratitudes = dedupeRows(gratsByClientRes.data || [], gratsByDayRes.data || [])
+          const indexedPrides = indexDayChildEntries(allPrides)
+          const indexedGratitudes = indexDayChildEntries(allGratitudes)
 
-            const isEntryVisibleToViewer = (
-              visRaw: string | null | undefined,
-              groupIds: string[]
-            ): boolean => {
-              const vis = visRaw || 'public'
-              if (vis === 'private') return false
-              if (vis === 'friends') return mutualFriend
-              if (vis === 'group') {
-                return groupIds.some((gid) => viewerGroupIds.has(gid))
-              }
-              return vis === 'public'
+          const isEntryVisibleToViewer = (
+            visRaw: string | null | undefined,
+            groupIds: string[]
+          ): boolean => {
+            const vis = visRaw || 'public'
+            if (vis === 'private') return false
+            if (vis === 'friends') return mutualFriend
+            if (vis === 'group') {
+              return groupIds.some((gid) => viewerGroupIds.has(gid))
             }
+            return vis === 'public'
+          }
 
-            const mapped: Day[] = []
-            for (const d of daysData as any[]) {
-              const dayVis = (d.visibility || 'public') as 'private' | 'friends' | 'group' | 'public'
-              const dayGroupIds = Array.from(
-                new Set(
-                  [
-                    ...(Array.isArray(d.target_group_ids) ? d.target_group_ids : []),
-                    ...(d.group_id ? [d.group_id] : []),
-                  ]
-                    .filter(Boolean)
-                    .map(String)
-                )
+          const mapped: Day[] = []
+          for (const d of daysData as any[]) {
+            const dayVis = (d.visibility || 'public') as 'private' | 'friends' | 'group' | 'public'
+            const dayGroupIds = Array.from(
+              new Set(
+                [
+                  ...(Array.isArray(d.target_group_ids) ? d.target_group_ids : []),
+                  ...(d.group_id ? [d.group_id] : []),
+                ]
+                  .filter(Boolean)
+                  .map(String)
               )
+            )
 
-              if (!isEntryVisibleToViewer(dayVis, dayGroupIds)) {
-                continue
-              }
-
-              const rawPrides = collectDayChildEntries(d, indexedPrides)
-              const rawGrats = collectDayChildEntries(d, indexedGratitudes)
-
-              const visiblePrides = rawPrides
-                .filter((p: any) => {
-                  const pGroupIds = Array.from(
-                    new Set(
-                      [
-                        ...(Array.isArray(p.target_group_ids) ? p.target_group_ids : []),
-                        ...(p.group_id ? [p.group_id] : []),
-                        ...dayGroupIds,
-                      ]
-                        .filter(Boolean)
-                        .map(String)
-                    )
-                  )
-                  return isEntryVisibleToViewer(p.visibility || dayVis, pGroupIds)
-                })
-                .map((p: any) => ({
-                  num: p.num || '01',
-                  text: p.text || '',
-                  scale: typeof p.scale === 'number' ? p.scale : 8,
-                  overcome: p.overcome ?? 1,
-                  aiComment: p.ai_comment || undefined,
-                  visibility: (p.visibility || dayVis) as 'private' | 'friends' | 'group' | 'public',
-                  groupId: p.group_id ? String(p.group_id) : (dayGroupIds[0] || null),
-                  targetGroupIds: Array.isArray(p.target_group_ids) ? p.target_group_ids.map(String) : dayGroupIds,
-                }))
-
-              const visibleGrats = rawGrats
-                .filter((g: any) => {
-                  const gGroupIds = Array.from(
-                    new Set(
-                      [
-                        ...(Array.isArray(g.target_group_ids) ? g.target_group_ids : []),
-                        ...(g.group_id ? [g.group_id] : []),
-                        ...dayGroupIds,
-                      ]
-                        .filter(Boolean)
-                        .map(String)
-                    )
-                  )
-                  return isEntryVisibleToViewer(g.visibility || dayVis, gGroupIds)
-                })
-                .map((g: any) => ({
-                  text: g.text || '',
-                  rating: g.rating ?? 9,
-                  visibility: (g.visibility || dayVis) as 'private' | 'friends' | 'group' | 'public',
-                  groupId: g.group_id ? String(g.group_id) : (dayGroupIds[0] || null),
-                  targetGroupIds: Array.isArray(g.target_group_ids) ? g.target_group_ids.map(String) : dayGroupIds,
-                }))
-
-              const dayPhotos = Array.isArray(d.photos) ? d.photos : []
-              if (visiblePrides.length === 0 && visibleGrats.length === 0 && dayPhotos.length === 0) {
-                continue
-              }
-
-              const primaryGroupId = d.group_id
-                ? String(d.group_id)
-                : dayGroupIds[0] || null
-
-              mapped.push({
-                id: d.day_number || parseInt(d.client_id, 10) || 1,
-                cloudId: d.id ? String(d.id) : undefined,
-                user_id: prof.id,
-                userId: prof.id,
-                dateISO: d.date_iso || d.created_at,
-                title: d.title || `День #${d.day_number || 1}`,
-                tags: Array.isArray(d.tags) ? d.tags : [],
-                photos: dayPhotos,
-                visibility: dayVis,
-                groupId: primaryGroupId,
-                groupName: primaryGroupId ? (groupNamesById.get(primaryGroupId) || undefined) : undefined,
-                targetGroupIds: dayGroupIds,
-                aiScore: typeof d.ai_score === 'number' ? d.ai_score : undefined,
-                aiVerdict: d.ai_verdict || undefined,
-                author: {
-                  id: prof.id,
-                  displayName: prof.display_name || (prof.username ? `@${prof.username}` : 'Пользователь'),
-                  username: prof.username || '',
-                  avatarUrl: prof.avatar_image || prof.avatar_url || null,
-                  avatarColor: prof.avatar_color || '#FF5C00',
-                  verified: Boolean(prof.verified),
-                  lastSeenAt: prof.last_seen_at || null,
-                },
-                prides: visiblePrides,
-                gratitudes: visibleGrats,
-              })
+            if (!isEntryVisibleToViewer(dayVis, dayGroupIds)) {
+              continue
             }
 
-            setForeignDays(mapped)
-            setForeignDaysCount(mapped.length)
-          } else {
-            setForeignDays([])
-            setForeignDaysCount(0)
+            const rawPrides = collectDayChildEntries(d, indexedPrides)
+            const rawGrats = collectDayChildEntries(d, indexedGratitudes)
+
+            const visiblePrides = rawPrides
+              .filter((p: any) => {
+                const pGroupIds = Array.from(
+                  new Set(
+                    [
+                      ...(Array.isArray(p.target_group_ids) ? p.target_group_ids : []),
+                      ...(p.group_id ? [p.group_id] : []),
+                      ...dayGroupIds,
+                    ]
+                      .filter(Boolean)
+                      .map(String)
+                  )
+                )
+                return isEntryVisibleToViewer(p.visibility || dayVis, pGroupIds)
+              })
+              .map((p: any) => ({
+                num: p.num || '01',
+                text: p.text || '',
+                scale: typeof p.scale === 'number' ? p.scale : 8,
+                overcome: p.overcome ?? 1,
+                aiComment: p.ai_comment || undefined,
+                visibility: (p.visibility || dayVis) as 'private' | 'friends' | 'group' | 'public',
+                groupId: p.group_id ? String(p.group_id) : (dayGroupIds[0] || null),
+                targetGroupIds: Array.isArray(p.target_group_ids) ? p.target_group_ids.map(String) : dayGroupIds,
+              }))
+
+            const visibleGrats = rawGrats
+              .filter((g: any) => {
+                const gGroupIds = Array.from(
+                  new Set(
+                    [
+                      ...(Array.isArray(g.target_group_ids) ? g.target_group_ids : []),
+                      ...(g.group_id ? [g.group_id] : []),
+                      ...dayGroupIds,
+                    ]
+                      .filter(Boolean)
+                      .map(String)
+                  )
+                )
+                return isEntryVisibleToViewer(g.visibility || dayVis, gGroupIds)
+              })
+              .map((g: any) => ({
+                text: g.text || '',
+                rating: g.rating ?? 9,
+                visibility: (g.visibility || dayVis) as 'private' | 'friends' | 'group' | 'public',
+                groupId: g.group_id ? String(g.group_id) : (dayGroupIds[0] || null),
+                targetGroupIds: Array.isArray(g.target_group_ids) ? g.target_group_ids.map(String) : dayGroupIds,
+              }))
+
+            const dayPhotos = Array.isArray(d.photos) ? d.photos : []
+            if (visiblePrides.length === 0 && visibleGrats.length === 0 && dayPhotos.length === 0) {
+              continue
+            }
+
+            const primaryGroupId = d.group_id
+              ? String(d.group_id)
+              : dayGroupIds[0] || null
+
+            mapped.push({
+              id: d.day_number || parseInt(d.client_id, 10) || 1,
+              cloudId: d.id ? String(d.id) : undefined,
+              user_id: prof.id,
+              userId: prof.id,
+              dateISO: d.date_iso || d.created_at,
+              title: d.title || `День #${d.day_number || 1}`,
+              tags: Array.isArray(d.tags) ? d.tags : [],
+              photos: dayPhotos,
+              visibility: dayVis,
+              groupId: primaryGroupId,
+              groupName: primaryGroupId ? (groupNamesById.get(primaryGroupId) || undefined) : undefined,
+              targetGroupIds: dayGroupIds,
+              aiScore: typeof d.ai_score === 'number' ? d.ai_score : undefined,
+              aiVerdict: d.ai_verdict || undefined,
+              author: {
+                id: prof.id,
+                displayName: prof.display_name || (prof.username ? `@${prof.username}` : 'Пользователь'),
+                username: prof.username || '',
+                avatarUrl: prof.avatar_image || prof.avatar_url || null,
+                avatarColor: prof.avatar_color || '#FF5C00',
+                verified: Boolean(prof.verified),
+                lastSeenAt: prof.last_seen_at || null,
+              },
+              prides: visiblePrides,
+              gratitudes: visibleGrats,
+            })
           }
-          setForeignDaysLoaded(true)
+
+          setForeignDays(mapped)
+          setForeignDaysCount(mapped.length)
+        } else {
+          setForeignDays([])
+          setForeignDaysCount(0)
         }
+        setForeignDaysLoaded(true)
       } catch (e) {
         console.error('Failed to load foreign profile:', e)
       } finally {
@@ -475,15 +630,26 @@ export function ProfileView({
     (foreignProfile?.display_name || '').toLowerCase().includes('cerna') ||
     (foreignProfile?.display_name || '').toLowerCase().includes('церна')
 
+  const ownStreakIfOwner = isOwnProfile
+    ? Math.max(
+        Number((storeState.profile as any)?.streak_count ?? 0) || 0,
+        Number((storeState.profile as any)?.streak ?? 0) || 0,
+        storeState.days.length,
+        isAuthorUser ? 720 : 0
+      )
+    : 0
+
+  const profileStreak = isOwnProfile
+    ? ownStreakIfOwner
+    : Math.max(
+        Number(foreignProfile?.streak ?? 0) || 0,
+        Number(foreignProfile?.streak_count ?? 0) || 0,
+        ownStreakIfOwner,
+        foreignDays.length
+      )
+
   const displayProfile: OgonekProfile = useMemo(() => {
-    const rawStreak = isOwnProfile
-      ? Math.max(
-          (storeState.profile as any)?.streak_count ?? 0,
-          (storeState.profile as any)?.streak ?? 0,
-          storeState.days.length
-        )
-      : (foreignProfile?.streak_count ?? foreignProfile?.streak ?? foreignDays.length)
-    const finalStreak = isOwnProfile && isAuthorUser ? Math.max(rawStreak, 720) : rawStreak
+    const finalStreak = profileStreak
 
     if (isOwnProfile) {
       return {
@@ -518,7 +684,7 @@ export function ProfileView({
       streak: finalStreak,
       subscription_tier: isAuthorUser ? 'ultra' : ((foreignProfile as any)?.subscription_tier || 'free'),
     }
-  }, [isOwnProfile, storeState.profile, storeState.days.length, foreignProfile, isAuthorUser])
+  }, [isOwnProfile, storeState.profile, profileStreak, foreignProfile, isAuthorUser])
 
   const effectiveDays: Day[] = useMemo(() => {
     const rawDays = isOwnProfile ? (Array.isArray(storeState?.days) ? storeState.days : []) : foreignDays
@@ -673,6 +839,100 @@ export function ProfileView({
   const paginatedDays = useMemo(() => {
     return filteredDays.slice(0, visibleCount)
   }, [filteredDays, visibleCount])
+
+  // Батч-загрузка реакций (🔥) и комментариев (💬) для видимых дней профиля + Realtime
+  const profileDayTargetHints = useMemo(() => {
+    const hints: Record<string, string | null> = {}
+    const fallbackOwner = isOwnProfile
+      ? storeState.auth?.activeAccountId || null
+      : foreignProfile?.id || (targetUserId && /^[0-9a-f-]{36}$/i.test(targetUserId) ? targetUserId : null)
+    for (const d of paginatedDays) {
+      const candidates = [d.user_id, d.userId, (d as any).author?.id, fallbackOwner]
+      const ownerId =
+        candidates.find(
+          (v) =>
+            typeof v === 'string' &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+        ) ||
+        candidates.find((v) => typeof v === 'string' && v.trim().length > 0) ||
+        null
+      const targetKey = scopedDayCommentTarget(d.id, ownerId)
+      hints[targetKey] = ownerId
+    }
+    return hints
+  }, [paginatedDays, isOwnProfile, storeState.auth?.activeAccountId, foreignProfile?.id, targetUserId])
+
+  const profileDayTargetsKey = useMemo(
+    () => Object.keys(profileDayTargetHints).sort().join('|'),
+    [profileDayTargetHints]
+  )
+
+  useEffect(() => {
+    const viewerUid = storeState.auth?.activeAccountId
+    if (!viewerUid || viewerUid.startsWith('anon-') || viewerUid.startsWith('acct-guest')) return
+    const targets = Object.keys(profileDayTargetHints)
+    if (targets.length === 0) return
+
+    let cancelled = false
+    const hydrate = () => {
+      if (cancelled) return
+      void loadReactionsForTargets(targets).catch(() => {})
+      void loadCommentsForTargets(targets, profileDayTargetHints).catch(() => {})
+    }
+    hydrate()
+
+    let rtReactTimer: ReturnType<typeof setTimeout> | null = null
+    const unsubscribeReactions = subscribeToReactionsRealtime(() => {
+      if (rtReactTimer) clearTimeout(rtReactTimer)
+      rtReactTimer = setTimeout(() => {
+        if (!cancelled) {
+          void loadReactionsForTargets(targets).catch(() => {})
+        }
+      }, 180)
+    })
+
+    let rtCommentTimer: ReturnType<typeof setTimeout> | null = null
+    const unsubscribeComments = subscribeToCommentsRealtime(() => {
+      if (rtCommentTimer) clearTimeout(rtCommentTimer)
+      rtCommentTimer = setTimeout(() => {
+        if (!cancelled) {
+          void loadCommentsForTargets(targets, profileDayTargetHints).catch(() => {})
+        }
+      }, 240)
+    })
+
+    const onAuthHydrated = () => hydrate()
+    if (typeof window !== 'undefined') {
+      window.addEventListener('ogonek:auth-hydrated', onAuthHydrated)
+    }
+
+    return () => {
+      cancelled = true
+      if (rtReactTimer) clearTimeout(rtReactTimer)
+      if (rtCommentTimer) clearTimeout(rtCommentTimer)
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('ogonek:auth-hydrated', onAuthHydrated)
+      }
+      unsubscribeReactions()
+      unsubscribeComments()
+    }
+  }, [
+    profileDayTargetsKey,
+    storeState.auth?.activeAccountId,
+    loadReactionsForTargets,
+    loadCommentsForTargets,
+    profileDayTargetHints,
+  ])
+
+  // Ленивая подгрузка полной истории (если пользователь пролистывает или открывает архив свыше 25 дней)
+  const loadFullForeignArchive = async () => {
+    const supabase = getSupabase()
+    if (!supabase || !foreignProfile?.id) return
+    const fullDaysRes = await fetchAllUserTableRows<any>(supabase, 'days', foreignProfile.id, 'day_number', false)
+    if (fullDaysRes.rows.length > foreignDays.length) {
+      setForeignDaysCount(fullDaysRes.rows.filter((d: any) => d.visibility !== 'private').length)
+    }
+  }
 
   // Collect all gratitudes across all days (never leaking private entries to viewers)
   const allGratitudes = useMemo(() => {
@@ -853,7 +1113,7 @@ export function ProfileView({
               {displayProfile.displayName}
             </h1>
             <p className="text-[13px] text-[var(--muted)] font-normal mt-1">
-              {profileDaysCount} {profileDaysCount === 1 ? 'день' : 'дней'} в летописи
+              {!isOwnProfile && !foreignProfile ? '...' : `${profileStreak} дн. в летописи`}
             </p>
           </div>
         </div>
@@ -1192,21 +1452,15 @@ export function ProfileView({
           )}
         </div>
 
-        {/* Ряд статистики (возраст убран по Требованию):
-            «N дней дневника · N записей · 🔥 Уровень N» */}
+        {/* Ряд статистики:
+            «🔥 N дн. стрик · Уровень N» */}
         <div className="flex items-center gap-3 text-[14px] text-[var(--text-2)] mb-4 flex-wrap">
           <span>
+            🔥{' '}
             <strong className="font-bold text-[var(--text)]">
-              {!isOwnProfile && !foreignDaysLoaded ? '...' : profileDaysCount}
+              {!isOwnProfile && !foreignProfile ? '...' : profileStreak}
             </strong>{' '}
-            дней дневника
-          </span>
-          <span>·</span>
-          <span>
-            <strong className="font-bold text-[var(--text)]">
-              {!isOwnProfile && !foreignDaysLoaded ? '...' : profileEntriesCount}
-            </strong>{' '}
-            записей
+            дн. стрик
           </span>
           {displayProfile.isAnonymous && (
             <>

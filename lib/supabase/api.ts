@@ -21,7 +21,16 @@ import {
   legacyTargetFromScoped,
 } from '../ogonek/comments.ts'
 import { getInitials } from '../ogonek/initials.ts'
-import type { ChatMessage, Comment, CommentReactionSummary } from '../ogonek/types.ts'
+import type {
+  ChatMessage,
+  Comment,
+  CommentReactionSummary,
+  StoryCanvasData,
+  StoryComment,
+  StoryEngagementSummary,
+  StoryEngagementUser,
+} from '../ogonek/types.ts'
+import type { FriendFeedPost } from '../ogonek/social.ts'
 
 export interface ProfileRecord {
   id: string
@@ -90,6 +99,11 @@ export function mapProfileRecord(row: any): ProfileRecord {
     (row.difficulty_level ? Number(row.difficulty_level) : null) ??
     1
 
+  const resolvedStreak = Math.max(
+    typeof row.streak_count === 'number' ? row.streak_count : (Number(row.streak_count) || 0),
+    typeof row.streak === 'number' ? row.streak : (Number(row.streak) || 0)
+  )
+
   return {
     ...row,
     level: userLevel,
@@ -115,8 +129,8 @@ export function mapProfileRecord(row: any): ProfileRecord {
     timezone: row.timezone ?? null,
     age: typeof row.age === 'number' ? row.age : (row.privacy?.age ? Number(row.privacy.age) : null),
     verified: Boolean(row.verified),
-    streak: typeof row.streak_count === 'number' ? row.streak_count : (typeof row.streak === 'number' ? row.streak : 0),
-    streak_count: typeof row.streak_count === 'number' ? row.streak_count : (typeof row.streak === 'number' ? row.streak : 0),
+    streak: resolvedStreak,
+    streak_count: resolvedStreak,
     is_anonymous: row.is_anonymous === true || row.privacy?.is_anonymous === true,
     who_can_find: resolveWhoCanFind(row),
     who_can_see_online: resolveWhoCanSeeOnline(row),
@@ -1898,7 +1912,7 @@ export async function migrateLegacyDaysToSupabase(
       .not('closed_at', 'is', null)
 
     const streakVal = closedCount || count
-    await supabase.from('profiles').update({ streak: streakVal }).eq('id', userId)
+    await supabase.from('profiles').update({ streak: streakVal, streak_count: streakVal }).eq('id', userId)
 
     return { success: true, migratedDays: count }
   } catch (err) {
@@ -2179,7 +2193,7 @@ export async function updateProfileLevel(
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
-   СТОРИС (public.stories) — СОХРАНЕНИЕ, 20-ЧАСОВОЙ ТАЙМЕР И REALTIME
+   СТОРИС (public.stories) — СТУДИЯ 9:16, ЛАЙКИ, КОММЕНТАРИИ, ПРОСМОТРЫ И REALTIME
    ══════════════════════════════════════════════════════════════════════════ */
 
 export interface StoryRecord {
@@ -2195,18 +2209,31 @@ export interface StoryRecord {
   to_color: string
   accent: string
   background_id?: string | null
+  background?: string | null
+  ambient_emojis?: string[] | null
+  canvas_data?: StoryCanvasData | null
   photo?: string | null
   slides?: any[]
   source_day_id?: number | null
   source_pride_index?: number | null
   visibility: string
   created_at: string
+  updated_at?: string | null
   expires_at: string
   author?: ProfileRecord
 }
 
+function stripExtendedStoryCols(payload: Record<string, any>): Record<string, any> {
+  const copy = { ...payload }
+  delete copy.canvas_data
+  delete copy.background
+  delete copy.ambient_emojis
+  delete copy.updated_at
+  return copy
+}
+
 /**
- * Публикация сторис в Supabase со строгим таймером 20 часов
+ * Публикация сторис в Supabase (12ч / 24ч / 48ч, canvas_data, background, ambient_emojis)
  */
 export async function publishStoryToDb(
   userId: string,
@@ -2221,11 +2248,15 @@ export async function publishStoryToDb(
     to?: string
     accent?: string
     backgroundId?: string
+    background?: string | null
+    ambientEmojis?: string[]
+    canvasData?: StoryCanvasData | null
     photo?: string | null
     sourceDayId?: number | null
     sourcePrideIndex?: number | null
     visibility?: string
     createdAtISO?: string
+    updatedAtISO?: string | null
     expires_at?: string
     expiresAtISO?: string
     expiresHours?: number
@@ -2236,7 +2267,6 @@ export async function publishStoryToDb(
 
   try {
     const createdAt = story.createdAtISO || new Date().toISOString()
-    // Время жизни: из story.expires_at / story.expiresAtISO, либо по часам, по умолчанию 24 часа
     const expiresAt =
       story.expires_at ||
       story.expiresAtISO ||
@@ -2245,49 +2275,143 @@ export async function publishStoryToDb(
         : new Date(new Date(createdAt).getTime() + 24 * 60 * 60 * 1000).toISOString())
     const storyId = story.id || story.client_id || `story-${Date.now()}`
 
-    const payload = {
+    const payload: Record<string, any> = {
       client_id: storyId,
       user_id: userId,
       emoji: story.emoji || '🔥',
       kicker: story.kicker || '',
-      headline: story.headline || '',
-      detail: story.detail || '',
-      from_color: story.from || '#2a1206',
-      to_color: story.to || '#7a2f0c',
-      accent: story.accent || '#ffa600',
-      background_id: story.backgroundId || null,
+      headline: (story.headline || '').slice(0, 600),
+      detail: (story.detail || '').slice(0, 600),
+      from_color: story.from || '#261109',
+      to_color: story.to || '#08080a',
+      accent: story.accent || '#d76737',
+      background_id: story.backgroundId || story.background || null,
+      background: story.background ?? story.backgroundId ?? null,
+      ambient_emojis: Array.isArray(story.ambientEmojis) ? story.ambientEmojis : [],
+      canvas_data: story.canvasData ?? null,
       photo: story.photo || null,
       slides: [],
       source_day_id: story.sourceDayId || null,
-      source_pride_index: story.sourcePrideIndex || null,
+      source_pride_index: story.sourcePrideIndex ?? null,
       visibility: story.visibility || 'public',
       created_at: createdAt,
+      updated_at: story.updatedAtISO || createdAt,
       expires_at: expiresAt,
     }
 
     const { data, error } = await supabase
       .from('stories')
-      .insert(payload)
+      .upsert(payload, { onConflict: 'user_id,client_id' })
       .select('*, author:profiles!stories_user_id_fkey(*)')
       .single()
 
-    if (error) {
-      // Попытка вставки без select foreign key при ошибке связи
-      const { data: fallbackData, error: fallbackError } = await supabase
-        .from('stories')
-        .insert(payload)
-        .select()
-        .single()
-
-      if (fallbackError) {
-        return { ok: false, error: fallbackError.message }
-      }
-      return { ok: true, story: fallbackData as StoryRecord }
+    if (!error && data) {
+      return { ok: true, story: data as StoryRecord }
     }
 
-    return { ok: true, story: data as StoryRecord }
+    // Фолбэк 1: без join author
+    const { data: plainData, error: plainErr } = await supabase
+      .from('stories')
+      .upsert(payload, { onConflict: 'user_id,client_id' })
+      .select()
+      .single()
+
+    if (!plainErr && plainData) {
+      return { ok: true, story: plainData as StoryRecord }
+    }
+
+    // Фолбэк 2: совместимость со старой схемой БД до применения SQL-миграции (без canvas_data / background / ambient_emojis)
+    const legacyPayload = stripExtendedStoryCols(payload)
+    const { data: legacyData, error: legacyError } = await supabase
+      .from('stories')
+      .insert(legacyPayload)
+      .select()
+      .single()
+
+    if (legacyError) {
+      return { ok: false, error: legacyError.message }
+    }
+    return { ok: true, story: legacyData as StoryRecord }
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Ошибка публикации сторис' }
+  }
+}
+
+/**
+ * Обновление уже опубликованной сторис в Supabase (ставит updated_at = now())
+ */
+export async function updateStoryInDb(
+  userId: string,
+  story: {
+    id: string
+    dbId?: string | null
+    emoji?: string
+    kicker?: string
+    headline?: string
+    detail?: string
+    from?: string
+    to?: string
+    accent?: string
+    backgroundId?: string
+    background?: string | null
+    ambientEmojis?: string[]
+    canvasData?: StoryCanvasData | null
+    photo?: string | null
+    visibility?: string
+    expiresAtISO?: string
+    expires_at?: string
+  }
+): Promise<{ ok: boolean; story?: StoryRecord; error?: string }> {
+  const supabase = getSupabase()
+  if (!supabase) return { ok: false, error: 'База данных не подключена' }
+
+  try {
+    const nowISO = new Date().toISOString()
+    const patch: Record<string, any> = {
+      emoji: story.emoji || '🔥',
+      kicker: story.kicker || '',
+      headline: (story.headline || '').slice(0, 600),
+      detail: (story.detail || '').slice(0, 600),
+      from_color: story.from || '#261109',
+      to_color: story.to || '#08080a',
+      accent: story.accent || '#d76737',
+      background_id: story.backgroundId || story.background || null,
+      background: story.background ?? story.backgroundId ?? null,
+      ambient_emojis: Array.isArray(story.ambientEmojis) ? story.ambientEmojis : [],
+      canvas_data: story.canvasData ?? null,
+      photo: story.photo ?? null,
+      visibility: story.visibility || 'public',
+      updated_at: nowISO,
+      client_updated_at: nowISO,
+    }
+    if (story.expiresAtISO || story.expires_at) {
+      patch.expires_at = story.expiresAtISO || story.expires_at
+    }
+
+    const matchTarget = story.dbId || story.id
+    const isUuid = UUID_REGEX.test(matchTarget)
+
+    const runUpdate = async (fields: Record<string, any>) => {
+      let q = supabase.from('stories').update(fields).eq('user_id', userId)
+      if (isUuid) {
+        q = q.or(`id.eq.${matchTarget},client_id.eq.${story.id}`)
+      } else {
+        q = q.eq('client_id', story.id)
+      }
+      return q.select().maybeSingle()
+    }
+
+    let res = await runUpdate(patch)
+    if (res.error) {
+      res = await runUpdate(stripExtendedStoryCols(patch))
+    }
+
+    if (res.error) {
+      return { ok: false, error: res.error.message }
+    }
+    return { ok: true, story: (res.data as StoryRecord) || undefined }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка обновления сторис' }
   }
 }
 
@@ -2299,7 +2423,7 @@ export async function deleteStoryFromDb(storyId: string): Promise<{ ok: boolean;
   if (!supabase) return { ok: false, error: 'База данных не подключена' }
 
   try {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(storyId)
+    const isUuid = UUID_REGEX.test(storyId)
     let q = supabase.from('stories').delete()
     if (isUuid) {
       q = q.or(`id.eq.${storyId},client_id.eq.${storyId}`)
@@ -2316,7 +2440,48 @@ export async function deleteStoryFromDb(storyId: string): Promise<{ ok: boolean;
 }
 
 /**
- * Загрузить активные сторис (живут строго менее 20 часов) от всех пользователей
+ * Загрузить одну сторис по id или client_id (для прямых ссылок ?story=<id>)
+ */
+export async function getStoryByIdFromDb(storyId: string): Promise<StoryRecord | null> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return null
+
+  try {
+    const clean = storyId.trim()
+    const isUuid = UUID_REGEX.test(clean)
+
+    const buildQuery = (withAuthor: boolean) => {
+      let q = supabase
+        .from('stories')
+        .select(withAuthor ? '*, author:profiles!stories_user_id_fkey(*)' : '*')
+      q = isUuid ? q.or(`id.eq.${clean},client_id.eq.${clean}`) : q.eq('client_id', clean)
+      return q.limit(1).maybeSingle()
+    }
+
+    const res = await buildQuery(true)
+    if (!res.error && res.data) {
+      const row = res.data as any
+      return {
+        ...row,
+        author: row.author ? mapProfileRecord(row.author) : undefined,
+      }
+    }
+
+    const plain = await buildQuery(false)
+    if (plain.error || !plain.data) return null
+    const row = plain.data as any
+    const author = row.user_id ? await getProfile(row.user_id).catch(() => null) : null
+    return {
+      ...row,
+      author: author ?? undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Загрузить активные сторис (по expires_at > now) от всех доступных пользователей
  */
 export async function getActiveStories(): Promise<StoryRecord[]> {
   const supabase = getSupabase()
@@ -2324,17 +2489,16 @@ export async function getActiveStories(): Promise<StoryRecord[]> {
 
   try {
     const nowISO = new Date().toISOString()
-    const twentyHoursAgoISO = new Date(Date.now() - 20 * 60 * 60 * 1000).toISOString()
+    const fallbackSinceISO = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
     // 1. Попытка запроса с join профиля автора
     try {
       const { data, error } = await supabase
         .from('stories')
         .select('*, author:profiles!stories_user_id_fkey(*)')
-        .gt('expires_at', nowISO)
-        .gte('created_at', twentyHoursAgoISO)
+        .or(`expires_at.gt.${nowISO},and(expires_at.is.null,created_at.gte.${fallbackSinceISO})`)
         .order('created_at', { ascending: false })
-        .limit(100)
+        .limit(120)
 
       if (!error && Array.isArray(data)) {
         return data.map((row: any) => ({
@@ -2348,37 +2512,360 @@ export async function getActiveStories(): Promise<StoryRecord[]> {
     const { data: plainData, error: plainError } = await supabase
       .from('stories')
       .select('*')
-      .gt('expires_at', nowISO)
-      .gte('created_at', twentyHoursAgoISO)
+      .or(`expires_at.gt.${nowISO},and(expires_at.is.null,created_at.gte.${fallbackSinceISO})`)
       .order('created_at', { ascending: false })
-      .limit(100)
+      .limit(120)
 
     if (plainError || !Array.isArray(plainData)) return []
 
     // Подгрузка авторов
     const userIds = Array.from(new Set(plainData.map((s: any) => s.user_id).filter(Boolean)))
-    let profilesMap = new Map<string, ProfileRecord>()
-
-    if (userIds.length > 0) {
-      const { data: profs } = await supabase
-        .from('profiles')
-        .select('*')
-        .in('id', userIds)
-
-      if (Array.isArray(profs)) {
-        for (const p of profs) {
-          profilesMap.set(p.id, mapProfileRecord(p))
-        }
-      }
-    }
+    const profilesMap = userIds.length > 0 ? await getProfilesByIds(userIds) : {}
 
     return plainData.map((row: any) => ({
       ...row,
-      author: profilesMap.get(row.user_id),
+      author: profilesMap[row.user_id],
     }))
   } catch (err) {
     console.error('getActiveStories error:', err)
     return []
+  }
+}
+
+async function resolveCurrentAuthUid(fallbackId?: string | null): Promise<string | null> {
+  const supabase = getSupabase()
+  if (!supabase) return null
+  try {
+    const { data } = await supabase.auth.getSession()
+    if (data?.session?.user?.id) return data.session.user.id
+  } catch {}
+  return fallbackId && UUID_REGEX.test(fallbackId) ? fallbackId : null
+}
+
+/**
+ * Загрузить агрегированные счётчики лайков, комментариев и просмотров для списка story_id
+ */
+export async function fetchStoryEngagementMeta(
+  storyIds: string[],
+  viewerId?: string | null
+): Promise<Record<string, StoryEngagementSummary>> {
+  const cleanIds = Array.from(new Set(storyIds.map((s) => s.trim()).filter(Boolean)))
+  const map: Record<string, StoryEngagementSummary> = {}
+  for (const id of cleanIds) {
+    map[id] = { storyId: id, likeCount: 0, likedByMe: false, commentCount: 0, viewCount: 0 }
+  }
+  const supabase = getSupabase()
+  if (!supabase || cleanIds.length === 0) return map
+
+  const effectiveUid = (await resolveCurrentAuthUid(viewerId))?.toLowerCase() ?? null
+
+  try {
+    const [likesRes, commentsRes, viewsRes] = await Promise.all([
+      supabase.from('story_likes').select('story_id, user_id').in('story_id', cleanIds),
+      supabase.from('story_comments').select('story_id').in('story_id', cleanIds),
+      supabase.from('story_views').select('story_id, viewer_id').in('story_id', cleanIds),
+    ])
+
+    if (!likesRes.error && Array.isArray(likesRes.data)) {
+      for (const row of likesRes.data as any[]) {
+        const sid = String(row.story_id || '')
+        const bucket = map[sid]
+        if (!bucket) continue
+        bucket.likeCount += 1
+        if (effectiveUid && String(row.user_id || '').toLowerCase() === effectiveUid) {
+          bucket.likedByMe = true
+        }
+      }
+    }
+
+    if (!commentsRes.error && Array.isArray(commentsRes.data)) {
+      for (const row of commentsRes.data as any[]) {
+        const sid = String(row.story_id || '')
+        if (map[sid]) map[sid].commentCount += 1
+      }
+    }
+
+    if (!viewsRes.error && Array.isArray(viewsRes.data)) {
+      for (const row of viewsRes.data as any[]) {
+        const sid = String(row.story_id || '')
+        if (map[sid]) map[sid].viewCount += 1
+      }
+    }
+  } catch {}
+
+  return map
+}
+
+/**
+ * Поставить или снять белый лайк (public.story_likes)
+ */
+export async function toggleStoryLikeInDb(
+  storyId: string,
+  viewerId?: string | null
+): Promise<{ ok: boolean; liked: boolean; count?: number; error?: string }> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return { ok: false, liked: false, error: 'База данных не подключена' }
+
+  const authUid = await resolveCurrentAuthUid(viewerId)
+  if (!authUid) {
+    return { ok: false, liked: false, error: 'Войдите в аккаунт, чтобы ставить лайки' }
+  }
+
+  try {
+    const { data: existing, error: checkErr } = await supabase
+      .from('story_likes')
+      .select('id')
+      .eq('story_id', storyId)
+      .eq('user_id', authUid)
+      .maybeSingle()
+
+    if (checkErr) {
+      return { ok: false, liked: false, error: checkErr.message }
+    }
+
+    let nextLiked = false
+    if (existing?.id) {
+      const { error: delErr } = await supabase.from('story_likes').delete().eq('id', existing.id)
+      if (delErr) return { ok: false, liked: true, error: delErr.message }
+      nextLiked = false
+    } else {
+      const { error: insErr } = await supabase
+        .from('story_likes')
+        .insert({ story_id: storyId, user_id: authUid })
+      if (insErr && insErr.code !== '23505') {
+        return { ok: false, liked: false, error: insErr.message }
+      }
+      nextLiked = true
+    }
+
+    const { data: rowsAfter } = await supabase
+      .from('story_likes')
+      .select('user_id')
+      .eq('story_id', storyId)
+
+    const count = Array.isArray(rowsAfter) ? rowsAfter.length : undefined
+    return { ok: true, liked: nextLiked, count }
+  } catch (err: any) {
+    return { ok: false, liked: false, error: err?.message || 'Ошибка лайка сторис' }
+  }
+}
+
+/**
+ * Записать просмотр сторис (public.story_views)
+ */
+export async function recordStoryViewInDb(
+  storyId: string,
+  viewerId?: string | null
+): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return
+
+  const authUid = await resolveCurrentAuthUid(viewerId)
+  if (!authUid) return
+
+  try {
+    await supabase
+      .from('story_views')
+      .upsert(
+        {
+          story_id: storyId,
+          viewer_id: authUid,
+          viewed_at: new Date().toISOString(),
+        },
+        { onConflict: 'story_id,viewer_id' }
+      )
+  } catch {}
+}
+
+/**
+ * Список пользователей, посмотревших сторис (public.story_views)
+ */
+export async function fetchStoryViewsListFromDb(storyId: string): Promise<StoryEngagementUser[]> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return []
+
+  try {
+    const { data, error } = await supabase
+      .from('story_views')
+      .select('viewer_id, viewed_at')
+      .eq('story_id', storyId)
+      .order('viewed_at', { ascending: false })
+      .limit(100)
+
+    if (error || !Array.isArray(data) || data.length === 0) return []
+    const ids = Array.from(new Set(data.map((r: any) => r.viewer_id).filter(Boolean)))
+    const profiles = await getProfilesByIds(ids)
+
+    return data.map((row: any) => {
+      const p = profiles[row.viewer_id]
+      return {
+        userId: row.viewer_id,
+        displayName: p?.display_name || p?.username || 'Пользователь',
+        username: p?.username || 'user',
+        avatarUrl: p?.avatar_image || p?.avatar_url || null,
+        avatarColor: p?.avatar_color || '#d76737',
+        verified: Boolean(p?.verified),
+        atISO: row.viewed_at || new Date().toISOString(),
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Список пользователей, лайкнувших сторис (public.story_likes)
+ */
+export async function fetchStoryLikesListFromDb(storyId: string): Promise<StoryEngagementUser[]> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return []
+
+  try {
+    const { data, error } = await supabase
+      .from('story_likes')
+      .select('user_id, created_at')
+      .eq('story_id', storyId)
+      .order('created_at', { ascending: false })
+      .limit(100)
+
+    if (error || !Array.isArray(data) || data.length === 0) return []
+    const ids = Array.from(new Set(data.map((r: any) => r.user_id).filter(Boolean)))
+    const profiles = await getProfilesByIds(ids)
+
+    return data.map((row: any) => {
+      const p = profiles[row.user_id]
+      return {
+        userId: row.user_id,
+        displayName: p?.display_name || p?.username || 'Пользователь',
+        username: p?.username || 'user',
+        avatarUrl: p?.avatar_image || p?.avatar_url || null,
+        avatarColor: p?.avatar_color || '#d76737',
+        verified: Boolean(p?.verified),
+        atISO: row.created_at || new Date().toISOString(),
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Загрузить комментарии к сторис (public.story_comments)
+ */
+export async function fetchStoryCommentsFromDb(storyId: string): Promise<StoryComment[]> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return []
+
+  try {
+    const { data, error } = await supabase
+      .from('story_comments')
+      .select('*')
+      .eq('story_id', storyId)
+      .order('created_at', { ascending: true })
+      .limit(200)
+
+    if (error || !Array.isArray(data) || data.length === 0) return []
+    const ids = Array.from(new Set(data.map((r: any) => r.user_id).filter(Boolean)))
+    const profiles = await getProfilesByIds(ids)
+
+    return data.map((row: any) => {
+      const p = profiles[row.user_id]
+      return {
+        id: String(row.id),
+        storyId: String(row.story_id),
+        userId: String(row.user_id),
+        authorName: p?.display_name || p?.username || 'Пользователь',
+        username: p?.username || 'user',
+        avatarUrl: p?.avatar_image || p?.avatar_url || null,
+        avatarColor: p?.avatar_color || '#d76737',
+        verified: Boolean(p?.verified),
+        text: String(row.text || ''),
+        createdAtISO: row.created_at || new Date().toISOString(),
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Создать комментарий к сторис (public.story_comments)
+ */
+export async function createStoryCommentInDb(
+  storyId: string,
+  text: string,
+  viewerId?: string | null
+): Promise<{ ok: boolean; comment?: StoryComment; error?: string }> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return { ok: false, error: 'База данных не подключена' }
+
+  const trimmed = (text || '').trim().slice(0, 1000)
+  if (!trimmed) return { ok: false, error: 'Введите комментарий' }
+
+  const authUid = await resolveCurrentAuthUid(viewerId)
+  if (!authUid) {
+    return { ok: false, error: 'Войдите в аккаунт, чтобы комментировать' }
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('story_comments')
+      .insert({
+        story_id: storyId,
+        user_id: authUid,
+        text: trimmed,
+      })
+      .select('*')
+      .single()
+
+    if (error || !data) {
+      return { ok: false, error: error?.message || 'Не удалось отправить комментарий' }
+    }
+
+    const p = getCachedProfileSync(authUid) || (await getProfile(authUid).catch(() => null))
+    return {
+      ok: true,
+      comment: {
+        id: String(data.id),
+        storyId: String(data.story_id),
+        userId: String(data.user_id),
+        authorName: p?.display_name || p?.username || 'Пользователь',
+        username: p?.username || 'user',
+        avatarUrl: p?.avatar_image || p?.avatar_url || null,
+        avatarColor: p?.avatar_color || '#d76737',
+        verified: Boolean(p?.verified),
+        text: String(data.text || trimmed),
+        createdAtISO: data.created_at || new Date().toISOString(),
+      },
+    }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка отправки комментария' }
+  }
+}
+
+/**
+ * Удалить комментарий к сторис (автор комментария или автор сторис по RLS)
+ */
+export async function deleteStoryCommentInDb(
+  commentId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = getSupabase()
+  if (!supabase || !commentId) return { ok: false, error: 'База данных не подключена' }
+
+  try {
+    const { data, error } = await supabase
+      .from('story_comments')
+      .delete()
+      .eq('id', commentId)
+      .select('id')
+
+    if (error) return { ok: false, error: error.message }
+    if (!Array.isArray(data) || data.length === 0) {
+      return { ok: false, error: 'Недостаточно прав или комментарий уже удалён' }
+    }
+    return { ok: true }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка удаления комментария' }
   }
 }
 
@@ -2397,6 +2884,44 @@ export function subscribeToStories(onChange: () => void) {
       { event: '*', schema: 'public', table: 'stories' },
       () => {
         onChange()
+      }
+    )
+    .subscribe()
+
+  return () => {
+    supabase.removeChannel(channel)
+  }
+}
+
+/**
+ * Подписка Realtime на лайки, комментарии и просмотры сторис
+ */
+export function subscribeToStoryInteractions(onChange: (storyId?: string | null) => void) {
+  const supabase = getSupabase()
+  if (!supabase) return () => {}
+
+  const channelName = `story_inter_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const channel = supabase
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'story_likes' },
+      (payload: any) => {
+        onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'story_comments' },
+      (payload: any) => {
+        onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'story_views' },
+      (payload: any) => {
+        onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
       }
     )
     .subscribe()
@@ -4442,5 +4967,782 @@ export function subscribeToOfficialBroadcasts(
 
   return () => {
     supabase.removeChannel(channel)
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   СИНХРОНИЗАЦИЯ РЕАКЦИЙ НА ДНИ (`public.reactions`) + REALTIME
+   ══════════════════════════════════════════════════════════════════════════ */
+
+function parseDayReactionTarget(targetKey: string): {
+  ownerId: string | null
+  dayClientId: string | null
+  targetKind: 'day' | 'pride' | 'gratitude'
+  position: number | null
+} {
+  const ownerId = parsePostAuthorIdFromTarget(targetKey)
+  const dayClientId = extractDayNumberFromTarget(targetKey)
+  const prideMatch = targetKey.match(/:pride:(\d+)$/)
+  if (prideMatch) {
+    return {
+      ownerId,
+      dayClientId,
+      targetKind: 'pride',
+      position: Number(prideMatch[1]),
+    }
+  }
+  const gratMatch = targetKey.match(/:grat:(\d+)$/)
+  if (gratMatch) {
+    return {
+      ownerId,
+      dayClientId,
+      targetKind: 'gratitude',
+      position: Number(gratMatch[1]),
+    }
+  }
+  return {
+    ownerId,
+    dayClientId,
+    targetKind: 'day',
+    position: null,
+  }
+}
+
+/**
+ * Батч-загрузка реакций из `public.reactions` для видимых `target_key`
+ * (канонический формат `u:<ownerUuid>:day:<dayClientId>` + совместимость с `day:<dayClientId>`).
+ */
+export async function fetchReactionsForTargets(
+  targets: string[],
+  viewerId?: string | null
+): Promise<{
+  ok: boolean
+  countsByTarget: Record<string, Record<string, number>>
+  myReactionsByTarget: Record<string, string[]>
+  error?: string
+}> {
+  const cleanTargets = Array.from(
+    new Set(targets.filter((t) => typeof t === 'string' && t.trim().length > 0))
+  )
+  if (cleanTargets.length === 0) {
+    return { ok: true, countsByTarget: {}, myReactionsByTarget: {} }
+  }
+
+  const supabase = getSupabase()
+  if (!supabase) {
+    return { ok: false, countsByTarget: {}, myReactionsByTarget: {}, error: 'База данных не подключена' }
+  }
+
+  let effectiveViewerId = viewerId && UUID_REGEX.test(viewerId) ? viewerId : null
+  try {
+    const { data: sessionData } = await supabase.auth.getSession()
+    if (sessionData?.session?.user?.id) {
+      effectiveViewerId = sessionData.session.user.id
+    }
+  } catch {}
+  const normalizedViewerId = effectiveViewerId ? effectiveViewerId.toLowerCase() : null
+
+  const queryKeys = new Set<string>()
+  const legacyToScoped = new Map<string, Array<{ canonical: string; ownerId: string | null }>>()
+
+  for (const canonical of cleanTargets) {
+    queryKeys.add(canonical)
+    const legacy = legacyTargetFromScoped(canonical)
+    if (legacy) {
+      queryKeys.add(legacy)
+      const ownerId = parsePostAuthorIdFromTarget(canonical)
+      const list = legacyToScoped.get(legacy) ?? []
+      list.push({ canonical, ownerId })
+      legacyToScoped.set(legacy, list)
+    }
+  }
+
+  const keyList = Array.from(queryKeys)
+  let rows: any[] = []
+  const primaryRes = await supabase
+    .from('reactions')
+    .select('*')
+    .in('target_key', keyList)
+
+  if (primaryRes.error) {
+    const fallbackRes = await supabase
+      .from('reactions')
+      .select('*')
+      .in('target_id', keyList)
+    if (fallbackRes.error) {
+      return {
+        ok: false,
+        countsByTarget: {},
+        myReactionsByTarget: {},
+        error: primaryRes.error.message,
+      }
+    }
+    rows = Array.isArray(fallbackRes.data) ? fallbackRes.data : []
+  } else {
+    rows = Array.isArray(primaryRes.data) ? primaryRes.data : []
+  }
+
+  const canonicalSet = new Set(cleanTargets)
+  const reactorsByTargetEmoji = new Map<string, Map<string, Set<string>>>()
+
+  for (const t of cleanTargets) {
+    reactorsByTargetEmoji.set(t, new Map())
+  }
+
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    if (typeof row.count === 'number' && row.count <= 0) continue
+    if (row.count == null && row.mine === false) continue
+
+    const rawKey = String(row.target_key || row.target_id || '').trim()
+    if (!rawKey) continue
+
+    let destination: string | null = null
+    if (canonicalSet.has(rawKey)) {
+      destination = rawKey
+    } else {
+      const candidates = legacyToScoped.get(rawKey)
+      if (candidates && candidates.length > 0) {
+        const rowUid = row.user_id ? String(row.user_id).toLowerCase() : null
+        const matched = candidates.find(
+          (c) => c.ownerId && rowUid && c.ownerId.toLowerCase() === rowUid
+        )
+        if (matched) {
+          destination = matched.canonical
+        } else if (candidates.length === 1) {
+          destination = candidates[0].canonical
+        }
+      }
+    }
+
+    if (!destination) continue
+    const emojiId = String(row.emoji_id || row.emoji || 'fire').trim()
+    if (!emojiId) continue
+    const reactorKey = row.user_id
+      ? String(row.user_id).toLowerCase()
+      : `anon:${String(row.id || row.client_id || Math.random())}`
+
+    let emojiMap = reactorsByTargetEmoji.get(destination)
+    if (!emojiMap) {
+      emojiMap = new Map()
+      reactorsByTargetEmoji.set(destination, emojiMap)
+    }
+    let userSet = emojiMap.get(emojiId)
+    if (!userSet) {
+      userSet = new Set()
+      emojiMap.set(emojiId, userSet)
+    }
+    userSet.add(reactorKey)
+  }
+
+  const countsByTarget: Record<string, Record<string, number>> = {}
+  const myReactionsByTarget: Record<string, string[]> = {}
+
+  for (const target of cleanTargets) {
+    const emojiMap = reactorsByTargetEmoji.get(target)
+    const counts: Record<string, number> = {}
+    const mine: string[] = []
+    if (emojiMap) {
+      for (const [emojiId, userSet] of emojiMap.entries()) {
+        if (userSet.size > 0) {
+          counts[emojiId] = userSet.size
+        }
+        if (normalizedViewerId && userSet.has(normalizedViewerId)) {
+          mine.push(emojiId)
+        }
+      }
+    }
+    countsByTarget[target] = counts
+    myReactionsByTarget[target] = mine
+  }
+
+  return { ok: true, countsByTarget, myReactionsByTarget }
+}
+
+/**
+ * Реальный INSERT / DELETE реакции на день в Supabase `public.reactions`.
+ */
+export async function toggleDayReactionInDb(params: {
+  userId?: string | null
+  targetKey: string
+  emojiId?: string
+  willReact: boolean
+}): Promise<{
+  ok: boolean
+  active: boolean
+  counts?: Record<string, number>
+  myReactions?: string[]
+  error?: string
+}> {
+  const supabase = getSupabase()
+  if (!supabase) {
+    return { ok: false, active: !params.willReact, error: 'База данных не подключена' }
+  }
+
+  const emojiId = (params.emojiId || 'fire').trim() || 'fire'
+  const targetKey = (params.targetKey || '').trim()
+  if (!targetKey) {
+    return { ok: false, active: !params.willReact, error: 'Некорректная цель реакции' }
+  }
+
+  let authUid = params.userId && UUID_REGEX.test(params.userId) ? params.userId : null
+  try {
+    const { data: sessionData } = await supabase.auth.getSession()
+    if (sessionData?.session?.user?.id) {
+      authUid = sessionData.session.user.id
+    }
+  } catch {}
+
+  if (!authUid || !UUID_REGEX.test(authUid)) {
+    return { ok: false, active: !params.willReact, error: 'Войдите в аккаунт, чтобы ставить огоньки' }
+  }
+
+  const parsed = parseDayReactionTarget(targetKey)
+  const legacyKey = legacyTargetFromScoped(targetKey)
+  const nowISO = new Date().toISOString()
+
+  if (params.willReact) {
+    const { data: existingRows } = await supabase
+      .from('reactions')
+      .select('id')
+      .eq('user_id', authUid)
+      .eq('target_key', targetKey)
+      .eq('emoji_id', emojiId)
+      .limit(1)
+
+    if (!Array.isArray(existingRows) || existingRows.length === 0) {
+      const insertPayload: Record<string, any> = {
+        user_id: authUid,
+        client_id: `${targetKey}::${emojiId}`,
+        target_key: targetKey,
+        target_kind: parsed.targetKind,
+        day_client_id: parsed.dayClientId,
+        position: parsed.position,
+        emoji_id: emojiId,
+        count: 1,
+        mine: true,
+        client_updated_at: nowISO,
+      }
+
+      let { error } = await supabase.from('reactions').insert(insertPayload)
+
+      if (error && error.code === '23505') {
+        const updateRes = await supabase
+          .from('reactions')
+          .update({
+            target_key: targetKey,
+            emoji_id: emojiId,
+            count: 1,
+            mine: true,
+            client_updated_at: nowISO,
+          })
+          .eq('user_id', authUid)
+          .eq('client_id', `${targetKey}::${emojiId}`)
+        error = updateRes.error
+      }
+
+      if (
+        error &&
+        (error.message?.includes('target_id') ||
+          error.message?.includes('emoji') ||
+          error.message?.includes('target_type') ||
+          error.code === '23502')
+      ) {
+        const compatRes = await supabase.from('reactions').insert({
+          ...insertPayload,
+          target_type: parsed.targetKind,
+          target_id: targetKey,
+          emoji: emojiId,
+        })
+        if (!compatRes.error || compatRes.error.code === '23505') {
+          error = null
+        } else {
+          error = compatRes.error
+        }
+      }
+
+      if (error) {
+        return { ok: false, active: false, error: error.message || 'Ошибка сохранения реакции' }
+      }
+    }
+  } else {
+    const deleteKeys =
+      legacyKey && parsed.ownerId && parsed.ownerId.toLowerCase() === authUid.toLowerCase()
+        ? [targetKey, legacyKey]
+        : [targetKey]
+
+    let { error } = await supabase
+      .from('reactions')
+      .delete()
+      .eq('user_id', authUid)
+      .in('target_key', deleteKeys)
+      .eq('emoji_id', emojiId)
+
+    if (error && (error.message?.includes('emoji_id') || error.message?.includes('target_key'))) {
+      const compatDel = await supabase
+        .from('reactions')
+        .delete()
+        .eq('user_id', authUid)
+        .in('target_id', deleteKeys)
+        .eq('emoji', emojiId)
+      error = compatDel.error
+    }
+
+    if (error) {
+      return { ok: false, active: true, error: error.message || 'Ошибка удаления реакции' }
+    }
+  }
+
+  try {
+    const fresh = await fetchReactionsForTargets([targetKey], authUid)
+    if (fresh.ok) {
+      return {
+        ok: true,
+        active: params.willReact,
+        counts: fresh.countsByTarget[targetKey] ?? {},
+        myReactions: fresh.myReactionsByTarget[targetKey] ?? [],
+      }
+    }
+  } catch {}
+
+  return { ok: true, active: params.willReact }
+}
+
+/**
+ * Realtime-подписка на все изменения таблицы `public.reactions`.
+ */
+export function subscribeToReactionsRealtime(
+  onEvent: (targetHint?: string | null) => void
+): () => void {
+  const supabase = getSupabase()
+  if (!supabase) return () => {}
+
+  const channelName = `reactions_rt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+  const channel = supabase
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'reactions' },
+      (payload: any) => {
+        const key =
+          (payload.new as any)?.target_key ||
+          (payload.new as any)?.target_id ||
+          (payload.old as any)?.target_key ||
+          (payload.old as any)?.target_id ||
+          null
+        onEvent(key)
+      }
+    )
+    .subscribe()
+
+  return () => {
+    try {
+      void supabase.removeChannel(channel)
+    } catch {}
+  }
+}
+
+/**
+ * Железобетонная загрузка лент «Друзья» и «Подписки» (API + прямой клиентский fallback в Supabase).
+ */
+export async function fetchSocialFeedWithFallback(options: {
+  viewerId?: string | null
+  tab: 'friends' | 'following'
+  groupId?: string | null
+  limit?: number
+  offset?: number
+}): Promise<FriendFeedPost[]> {
+  const limit = options.limit ?? 30
+  const offset = options.offset ?? 0
+  const tab = options.tab
+  const groupId = options.groupId ?? null
+
+  const supabase = getSupabase()
+  let viewerId = options.viewerId && UUID_REGEX.test(options.viewerId) ? options.viewerId : null
+  let headers: Record<string, string> = {}
+
+  if (supabase) {
+    try {
+      const { data: sData } = await supabase.auth.getSession()
+      const sessionUser = sData?.session?.user
+      if (sessionUser?.id) viewerId = sessionUser.id
+      const token = sData?.session?.access_token
+      if (token) headers = { Authorization: `Bearer ${token}` }
+    } catch {}
+  }
+
+  if (!viewerId) return []
+
+  // 1. Основной запрос к серверному роуту /api/friends/feed без кеширования
+  try {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+      tab,
+      viewerId,
+    })
+    if (groupId) params.set('groupId', groupId)
+    const res = await fetch(`/api/friends/feed?${params.toString()}`, {
+      headers,
+      cache: 'no-store',
+    })
+    if (res.ok) {
+      const json = await res.json()
+      if (Array.isArray(json.posts) && json.posts.length > 0) {
+        return json.posts
+      }
+    }
+  } catch {}
+
+  // 2. Прямой клиентский запрос к таблицам Supabase (если API вернул пустоту или ошибку)
+  if (!supabase) return []
+
+  const normGroup = (val?: string | null): string | null => {
+    if (!val || typeof val !== 'string') return null
+    const cleaned = val
+      .trim()
+      .replace(/^group:(group-)?/i, '')
+      .replace(/^group-/i, '')
+      .toLowerCase()
+    return cleaned || null
+  }
+  const requestedGroupUuid = groupId ? normGroup(groupId) : null
+
+  try {
+    const [followingRes, followersRes, legacyFriendsRes, blockRes, memberGroupsRes, ownedGroupsRes] =
+      await Promise.all([
+        supabase.from('follows').select('following_id').eq('follower_id', viewerId),
+        supabase.from('follows').select('follower_id').eq('following_id', viewerId),
+        supabase
+          .from('friendships')
+          .select('*')
+          .or(`user_id.eq.${viewerId},friend_id.eq.${viewerId}`),
+        supabase
+          .from('blocks')
+          .select('blocker_id, blocked_id')
+          .or(`blocker_id.eq.${viewerId},blocked_id.eq.${viewerId}`),
+        supabase.from('chat_group_members').select('group_id').eq('user_id', viewerId),
+        supabase.from('chat_groups').select('id, title, avatar_emoji').eq('creator_id', viewerId),
+      ])
+
+    const blockedSet = new Set<string>()
+    for (const b of blockRes.data || []) {
+      const other = b.blocker_id === viewerId ? b.blocked_id : b.blocker_id
+      if (other) blockedSet.add(String(other))
+    }
+
+    const followingSet = new Set<string>(
+      (followingRes.data || []).map((r: any) => String(r.following_id || '')).filter(Boolean)
+    )
+    const followersSet = new Set<string>(
+      (followersRes.data || []).map((r: any) => String(r.follower_id || '')).filter(Boolean)
+    )
+
+    const mutualSet = new Set<string>()
+    for (const fid of followersSet) {
+      if (fid !== viewerId && followingSet.has(fid) && !blockedSet.has(fid)) {
+        mutualSet.add(fid)
+      }
+    }
+    for (const f of (legacyFriendsRes.data || []) as Array<Record<string, any>>) {
+      const status = String(f.status || '').toLowerCase()
+      if (status !== 'accepted' && status !== 'friend') continue
+      const peerId: string = String(
+        f.user_id === viewerId
+          ? f.friend_id || f.addressee_id || ''
+          : f.friend_id === viewerId || f.addressee_id === viewerId
+          ? f.user_id || f.requester_id || ''
+          : ''
+      )
+      if (peerId && peerId !== viewerId && !blockedSet.has(peerId)) {
+        mutualSet.add(peerId)
+        followingSet.add(peerId)
+      }
+    }
+
+    const activeFollowingIds = Array.from(followingSet).filter(
+      (id) => id && id !== viewerId && !blockedSet.has(id)
+    )
+    const activeFriendIds = Array.from(mutualSet)
+
+    const viewerGroupSet = new Set<string>()
+    const groupMetaMap = new Map<string, { title: string; emoji?: string }>()
+    for (const m of memberGroupsRes.data || []) {
+      const gid = normGroup(m.group_id)
+      if (gid) viewerGroupSet.add(gid)
+    }
+    for (const g of ownedGroupsRes.data || []) {
+      const gid = normGroup(g.id)
+      if (gid) {
+        viewerGroupSet.add(gid)
+        groupMetaMap.set(gid, { title: g.title || 'Группа', emoji: g.avatar_emoji || '👥' })
+      }
+    }
+
+    let visibleDays: any[] = []
+
+    if (tab === 'following') {
+      if (activeFollowingIds.length > 0) {
+        const { data: pubDays } = await supabase
+          .from('days')
+          .select('*')
+          .in('user_id', activeFollowingIds)
+          .eq('visibility', 'public')
+          .order('created_at', { ascending: false })
+          .order('day_number', { ascending: false })
+          .range(offset, offset + limit - 1)
+        visibleDays = (pubDays || []).filter((d: any) => d.visibility === 'public')
+      }
+    } else if (requestedGroupUuid && viewerGroupSet.has(requestedGroupUuid)) {
+      const { data: gDays } = await supabase
+        .from('days')
+        .select('*')
+        .eq('visibility', 'group')
+        .order('created_at', { ascending: false })
+        .order('day_number', { ascending: false })
+        .limit(limit * 2)
+      visibleDays = (gDays || [])
+        .filter((d: any) => {
+          if (blockedSet.has(String(d.user_id || ''))) return false
+          const single = normGroup(d.group_id)
+          if (single === requestedGroupUuid) return true
+          if (Array.isArray(d.target_group_ids)) {
+            return d.target_group_ids.some((tid: string) => normGroup(tid) === requestedGroupUuid)
+          }
+          return false
+        })
+        .slice(0, limit)
+    } else {
+      const [friendDaysRes, groupDaysRes] = await Promise.all([
+        activeFriendIds.length > 0
+          ? supabase
+              .from('days')
+              .select('*')
+              .in('user_id', activeFriendIds)
+              .in('visibility', ['public', 'friends'])
+              .order('created_at', { ascending: false })
+              .order('day_number', { ascending: false })
+              .range(offset, offset + limit - 1)
+          : Promise.resolve({ data: [] as any[] }),
+        viewerGroupSet.size > 0
+          ? supabase
+              .from('days')
+              .select('*')
+              .eq('visibility', 'group')
+              .neq('user_id', viewerId)
+              .order('created_at', { ascending: false })
+              .order('day_number', { ascending: false })
+              .limit(limit * 2)
+          : Promise.resolve({ data: [] as any[] }),
+      ])
+
+      const byId = new Map<string, any>()
+      for (const d of friendDaysRes.data || []) {
+        if (d?.visibility === 'public' || d?.visibility === 'friends') {
+          byId.set(String(d.id), d)
+        }
+      }
+      for (const d of groupDaysRes.data || []) {
+        const uid = String(d?.user_id || '')
+        if (!uid || uid === viewerId || blockedSet.has(uid)) continue
+        const single = normGroup(d.group_id)
+        const inGroup =
+          (single && viewerGroupSet.has(single)) ||
+          (Array.isArray(d.target_group_ids) &&
+            d.target_group_ids.some((tid: string) => {
+              const n = normGroup(tid)
+              return Boolean(n && viewerGroupSet.has(n))
+            }))
+        if (inGroup) byId.set(String(d.id), d)
+      }
+      visibleDays = Array.from(byId.values())
+        .sort((a, b) => {
+          const tb = b?.created_at ? new Date(b.created_at).getTime() : 0
+          const ta = a?.created_at ? new Date(a.created_at).getTime() : 0
+          if (tb !== ta) return tb - ta
+          return Number(b?.day_number || 0) - Number(a?.day_number || 0)
+        })
+        .slice(0, limit)
+    }
+
+    if (visibleDays.length === 0) {
+      const rpcName = tab === 'following' ? 'get_following_feed_v1' : 'get_friend_feed_v1'
+      const { data: rpcRows, error: rpcErr } = await supabase.rpc(rpcName, {
+        p_limit: limit,
+        p_offset: offset,
+        p_viewer_id: viewerId,
+      })
+      if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
+        return rpcRows.map((r: any) => ({
+          id: String(r.day_id || r.day_client_id || r.day_uuid),
+          dayUuid: r.day_uuid || null,
+          dayNumber: Number(r.day_id || r.day_client_id) || 1,
+          userId: String(r.user_id),
+          username: r.username || 'user',
+          displayName: r.display_name || `@${r.username || 'user'}`,
+          avatarUrl: r.avatar_url || null,
+          avatarColor: r.avatar_color || '#FF5C00',
+          verified: Boolean(r.verified),
+          streak: Number(r.streak ?? 0),
+          lastSeenAt: r.last_seen_at || null,
+          dayDate: r.date_iso || r.day_date || r.created_at,
+          title: r.title || `День #${r.day_id || 1}`,
+          visibility: r.visibility || (tab === 'following' ? 'public' : 'friends'),
+          groupId: r.group_id || null,
+          groupName: r.group_name || null,
+          photos: Array.isArray(r.photos) ? r.photos : [],
+          score: typeof r.ai_score === 'number' ? r.ai_score : undefined,
+          aiScore: typeof r.ai_score === 'number' ? r.ai_score : undefined,
+          aiVerdict: r.ai_verdict || undefined,
+          createdAt: r.created_at,
+          prides: Array.isArray(r.prides) ? r.prides : [],
+          gratitudes: Array.isArray(r.gratitudes) ? r.gratitudes : [],
+        }))
+      }
+      return []
+    }
+
+    const dayAuthorIds = Array.from(new Set(visibleDays.map((d: any) => String(d.user_id))))
+    const dayClientIds = Array.from(
+      new Set(
+        visibleDays.flatMap((d: any) => {
+          const arr: string[] = []
+          if (d.client_id != null && String(d.client_id).trim() !== '') arr.push(String(d.client_id).trim())
+          if (d.day_number != null && String(d.day_number).trim() !== '') arr.push(String(d.day_number).trim())
+          return arr
+        })
+      )
+    )
+    const dayUuids = Array.from(
+      new Set(visibleDays.map((d: any) => String(d.id || '')).filter((id) => UUID_REGEX.test(id)))
+    )
+
+    const [profilesMap, pridesByClientRes, pridesByDayRes, gratsByClientRes, gratsByDayRes] =
+      await Promise.all([
+        getProfilesByIds(dayAuthorIds),
+        dayClientIds.length > 0
+          ? supabase
+              .from('prides')
+              .select('*')
+              .in('user_id', dayAuthorIds)
+              .in('day_client_id', dayClientIds)
+              .neq('visibility', 'private')
+              .order('position', { ascending: true })
+          : Promise.resolve({ data: [] as any[] }),
+        dayUuids.length > 0
+          ? supabase
+              .from('prides')
+              .select('*')
+              .in('user_id', dayAuthorIds)
+              .in('day_id', dayUuids)
+              .neq('visibility', 'private')
+              .order('position', { ascending: true })
+          : Promise.resolve({ data: [] as any[] }),
+        dayClientIds.length > 0
+          ? supabase
+              .from('gratitudes')
+              .select('*')
+              .in('user_id', dayAuthorIds)
+              .in('day_client_id', dayClientIds)
+              .neq('visibility', 'private')
+              .order('position', { ascending: true })
+          : Promise.resolve({ data: [] as any[] }),
+        dayUuids.length > 0
+          ? supabase
+              .from('gratitudes')
+              .select('*')
+              .in('user_id', dayAuthorIds)
+              .in('day_id', dayUuids)
+              .neq('visibility', 'private')
+              .order('position', { ascending: true })
+          : Promise.resolve({ data: [] as any[] }),
+      ])
+
+    const mergeChildRows = (rowsA: any[], rowsB: any[], d: any) => {
+      const out: any[] = []
+      const seen = new Set<string>()
+      const c1 = d.client_id != null ? String(d.client_id).trim() : null
+      const c2 = d.day_number != null ? String(d.day_number).trim() : null
+      const did = d.id != null ? String(d.id).trim() : null
+      for (const r of [...(rowsA || []), ...(rowsB || [])]) {
+        if (!r || String(r.user_id) !== String(d.user_id)) continue
+        const rc = r.day_client_id != null ? String(r.day_client_id).trim() : null
+        const rd = r.day_id != null ? String(r.day_id).trim() : null
+        const matches = (c1 && rc === c1) || (c2 && rc === c2) || (did && rd === did)
+        if (!matches) continue
+        const k = r.id != null ? String(r.id) : `${r.position ?? ''}:${r.text ?? ''}`
+        if (seen.has(k)) continue
+        seen.add(k)
+        out.push(r)
+      }
+      return out.sort((a, b) => Number(a?.position ?? 0) - Number(b?.position ?? 0))
+    }
+
+    return visibleDays.map((d: any) => {
+      const prof = profilesMap[String(d.user_id)]
+      const dayPrides = mergeChildRows(pridesByClientRes.data || [], pridesByDayRes.data || [], d)
+        .filter((p: any) => {
+          const itemVis = p.visibility || d.visibility || 'public'
+          if (itemVis === 'private') return false
+          if (tab === 'following' && itemVis !== 'public') return false
+          return true
+        })
+        .map((p: any) => ({
+          id: String(p.id),
+          text: p.text || '',
+          scale: typeof p.scale === 'number' ? p.scale : undefined,
+          overcome: typeof p.overcome === 'number' ? p.overcome : undefined,
+          visibility: p.visibility || d.visibility,
+          groupId: p.group_id || d.group_id || null,
+        }))
+
+      const dayGrats = mergeChildRows(gratsByClientRes.data || [], gratsByDayRes.data || [], d)
+        .filter((g: any) => {
+          const itemVis = g.visibility || d.visibility || 'public'
+          if (itemVis === 'private') return false
+          if (tab === 'following' && itemVis !== 'public') return false
+          return true
+        })
+        .map((g: any) => ({
+          id: String(g.id),
+          text: g.text || '',
+          rating: typeof g.rating === 'number' ? g.rating : undefined,
+          visibility: g.visibility || d.visibility,
+          groupId: g.group_id || d.group_id || null,
+        }))
+
+      const gKey = normGroup(d.group_id)
+      const gMeta = gKey ? groupMetaMap.get(gKey) : undefined
+      const parsedNum = Number(d.day_number || d.client_id) || 1
+      const profStreak = prof ? Math.max(Number(prof.streak_count ?? 0) || 0, Number(prof.streak ?? 0) || 0) : 0
+
+      return {
+        id: String(d.day_number || d.client_id || d.id),
+        dayUuid: String(d.id),
+        dayNumber: parsedNum,
+        userId: String(d.user_id),
+        username: prof?.username || 'user',
+        displayName: prof?.display_name || `@${prof?.username || 'user'}`,
+        avatarUrl: prof?.avatar_image || prof?.avatar_url || null,
+        avatarColor: prof?.avatar_color || '#FF5C00',
+        verified: Boolean(prof?.verified),
+        streak: profStreak,
+        lastSeenAt: prof?.last_seen_at || null,
+        dayDate: d.date_iso || d.day_date || d.created_at,
+        title: dayPrides[0]?.text || d.title || `День #${parsedNum}`,
+        visibility: d.visibility,
+        groupId: d.group_id || null,
+        groupName: gMeta?.title || null,
+        photos: Array.isArray(d.photos) ? d.photos : [],
+        score: typeof d.ai_score === 'number' ? d.ai_score : undefined,
+        aiScore: typeof d.ai_score === 'number' ? d.ai_score : undefined,
+        aiVerdict: d.ai_verdict || undefined,
+        createdAt: d.created_at,
+        prides: dayPrides,
+        gratitudes: dayGrats,
+      }
+    })
+  } catch {
+    return []
   }
 }

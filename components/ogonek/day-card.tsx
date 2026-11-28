@@ -24,7 +24,6 @@ import { memo, useMemo, useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { playClick } from '@/lib/ogonek/sound'
 import { resolvePhotoUrl } from '@/lib/ogonek/photos'
-import { dayTarget } from '@/lib/ogonek/reactions'
 import { filterRealComments, scopedDayCommentTarget } from '@/lib/ogonek/comments'
 import { buildGratitudeAttachment, buildPrideAttachment } from '@/lib/ogonek/messenger'
 import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
@@ -157,12 +156,20 @@ function DayCardComponent({
     updateDay,
   } = useOgonekStore()
 
+  const rawAuthorCandidates = [
+    day.user_id,
+    day.userId,
+    (day as any).author?.id,
+    currentUser?.id,
+    state.auth?.activeAccountId,
+  ]
   const postAuthorId =
-    day.user_id ||
-    day.userId ||
-    (day as any).author?.id ||
-    currentUser?.id ||
-    state.auth?.activeAccountId ||
+    rawAuthorCandidates.find(
+      (v) =>
+        typeof v === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+    ) ||
+    rawAuthorCandidates.find((v) => typeof v === 'string' && v.trim().length > 0) ||
     null
   const dayAuthor = (day as any).author as
     | {
@@ -181,10 +188,8 @@ function DayCardComponent({
           state.profile?.username &&
           dayAuthor.username.toLowerCase() !== state.profile.username.toLowerCase()))
   )
-  const target =
-    !isForeignDayAuthor || !postAuthorId || (currentUser?.id && postAuthorId === currentUser.id)
-      ? dayTarget(day.id)
-      : `u:${postAuthorId}:day:${day.id}`
+  // Единый канонический формат target_key везде: u:<ownerUuid>:day:<dayClientId>
+  const target = scopedDayCommentTarget(day.id, postAuthorId)
   const commentsTarget = scopedDayCommentTarget(day.id, postAuthorId)
   const commentsCount = filterRealComments(state.comments?.[commentsTarget] ?? []).length
   const reactionCounts = state.dayReactions[target] ?? {}
@@ -428,10 +433,12 @@ function DayCardComponent({
   }, [mediaIndex, photoUrls.length])
 
   const handleLike = () => {
-    const becameActive = toggleReaction(target, 'fire')
     playClick(soundEnabled)
     setLikeAnim('pressed')
     setTimeout(() => setLikeAnim('idle'), 400)
+    const becameActive = toggleReaction(target, 'fire', (errMsg) => {
+      onNotify?.(`❌ ${errMsg || 'Не удалось сохранить огонёк'}`)
+    })
     if (becameActive) onNotify?.('🔥 Лайк Winlog поставлен!')
   }
 
