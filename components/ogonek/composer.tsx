@@ -1368,30 +1368,30 @@ export function Composer({
       onClose={onClose}
       hideHeader
       closeOnEscape={storyModalIndex === null && !dateMenuOpen && !audienceMenuOpen && !showPublicWarning}
-      modalClassName="!w-full !max-w-[600px] !rounded-2xl !bg-[var(--bg-surface)] !border !border-[var(--border-subtle)]"
+      modalClassName="w-full! max-w-[min(100vw-20px,600px)]! sm:max-w-[600px]! overflow-x-hidden! box-border! p-2.5! min-[375px]:p-3.5! sm:p-[23px]! rounded-2xl! bg-[var(--bg-surface)]! border! border-[var(--border-subtle)]!"
     >
-      <div onClick={(e) => e.stopPropagation()} className="w-full">
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[100vw] overflow-x-hidden box-border">
       {/* ── X.COM CANONICAL COMPOSER ────────────────────────────────────────── */}
-      {/* 1. Хедер: крестик слева, «Записать» справа; сверху сегменты Гордость | Благодарность и прогресс-точки «3/5» */}
-      <div className="flex items-center justify-between pb-3 mb-2 border-b border-[var(--border)] gap-2">
+      {/* 1. Хедер: крестик слева, переключатель по центру, «Записать» справа (на мобиле 3 элемента без точек) */}
+      <div className="flex items-center justify-between pb-3 mb-2 border-b border-[var(--border)] gap-1 min-[360px]:gap-1.5 md:gap-2 w-full max-w-[100vw] overflow-x-hidden box-border">
         <button
           type="button"
           onClick={onClose}
           aria-label="Закрыть"
-          className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors min-h-[40px] min-w-[40px]"
+          className="w-8 h-8 min-w-[32px]! min-h-[32px]! min-[360px]:w-9 min-[360px]:h-9 min-[360px]:min-w-[36px]! min-[360px]:min-h-[36px]! md:w-10 md:h-10 md:min-w-[40px]! md:min-h-[40px]! -ml-1.5 md:-ml-1 rounded-full flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
         >
-          <X size={20} />
+          <X size={18} className="min-[360px]:w-5 min-[360px]:h-5" />
         </button>
 
-        {/* Сверху сегменты Гордость | Благодарность и прогресс-точки «3/5» */}
-        <div className="flex items-center gap-3">
-          <div className="flex rounded-full bg-[var(--bg-elev)] p-0.5 border border-[var(--border)]" role="tablist">
+        {/* По центру: компактный переключатель Гордость | Благодарность (+ прогресс-точки «3/5» на >= md) */}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center rounded-full bg-[var(--bg-elev)] p-0.5 border border-[var(--border)] min-w-0 max-w-full" role="tablist">
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'pride'}
               onClick={() => handleSwitchTab('pride')}
-              className={`px-3.5 py-1.5 rounded-full text-[13px] font-bold transition-all min-h-[34px] cursor-pointer ${
+              className={`px-1.5 min-[360px]:px-2 min-[390px]:px-2.5 md:px-3.5 py-1.5 rounded-full text-[10px] min-[360px]:text-[11px] min-[390px]:text-xs md:text-[13px] font-semibold md:font-bold transition-all min-h-[30px]! min-[360px]:min-h-[32px]! md:min-h-[34px]! whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'pride'
                   ? 'bg-[#d76737] text-black shadow-sm'
                   : 'text-[var(--text-2)] hover:text-[var(--text)]'
@@ -1405,7 +1405,7 @@ export function Composer({
               data-tour="composer-gratitude"
               aria-selected={tab === 'gratitude'}
               onClick={() => handleSwitchTab('gratitude')}
-              className={`px-3.5 py-1.5 rounded-full text-[13px] font-bold transition-all min-h-[34px] cursor-pointer ${
+              className={`px-1.5 min-[360px]:px-2 min-[390px]:px-2.5 md:px-3.5 py-1.5 rounded-full text-[10px] min-[360px]:text-[11px] min-[390px]:text-xs md:text-[13px] font-semibold md:font-bold transition-all min-h-[30px]! min-[360px]:min-h-[32px]! md:min-h-[34px]! whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'gratitude'
                   ? 'bg-[#d76737] text-black shadow-sm'
                   : 'text-[var(--text-2)] hover:text-[var(--text)]'
@@ -1416,7 +1416,7 @@ export function Composer({
           </div>
 
           <div
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-elev)] border border-[var(--border)]"
+            className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-elev)] border border-[var(--border)] shrink-0"
             title={`Заполнено ${tab === 'pride' ? filledPrides.length : filledGratitudes.length} из 5`}
           >
             {Array.from({ length: 5 }).map((_, idx) => {
@@ -1450,7 +1450,7 @@ export function Composer({
               ? `Заполните минимум ${userLevel} гордости`
               : 'Опубликовать день'
           }
-          className="px-4 py-1.5 rounded-full text-[14px] font-bold min-h-[34px] bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black disabled:opacity-40 shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          className="bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black font-semibold md:font-bold text-[10.5px] min-[360px]:text-xs md:text-[14px] px-2 min-[360px]:px-3 min-[390px]:px-3.5 md:px-4 h-8 min-h-[32px]! min-[360px]:h-9 min-[360px]:min-h-[36px]! md:min-h-[34px]! rounded-full shrink-0 whitespace-nowrap disabled:opacity-40 shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
         >
           {isPublishing ? (
             <>
@@ -1463,10 +1463,10 @@ export function Composer({
         </button>
       </div>
 
-      {/* Переключатель слотов пунктов 1..5 */}
-      <div className="flex items-center justify-between gap-2 py-1 mb-1 flex-wrap">
+      {/* Переключатель слотов пунктов 1..5 (Строка 2) + дата и приватность (Строка 3 на < md) */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 py-1 mb-1 w-full max-w-[100vw] overflow-x-hidden box-border">
         <div
-          className="flex items-center gap-1.5"
+          className="flex items-center gap-1.5 w-full md:w-auto min-w-0"
           role="group"
           aria-label="Пункты записи"
           data-tour="composer-slots"
@@ -1486,7 +1486,7 @@ export function Composer({
                   playClick(soundEnabled)
                   setActiveSlot(slot)
                 }}
-                className={`relative w-8 h-8 rounded-full font-mono text-[13px] font-bold transition-all flex items-center justify-center min-h-[34px] min-w-[34px] cursor-pointer ${
+                className={`relative w-8 h-8 min-w-[32px]! min-h-[32px]! md:min-h-[34px]! md:min-w-[34px]! rounded-full font-mono text-xs md:text-[13px] font-bold transition-all flex items-center justify-center shrink-0 cursor-pointer ${
                   isActive
                     ? 'bg-[#d76737] text-black shadow-sm ring-2 ring-[#d76737]/30'
                     : isFilled
@@ -1506,7 +1506,7 @@ export function Composer({
           })}
         </div>
 
-        <div className="relative flex items-center gap-2">
+        <div className="relative flex items-center gap-1.5 md:gap-2 flex-nowrap w-full md:w-auto min-w-0">
           {/* Компактная кнопка выбора даты дня (кастомный тёмный календарь в Portal) */}
           {!editingDay && (
             <button
@@ -1521,7 +1521,7 @@ export function Composer({
               aria-expanded={dateMenuOpen}
               aria-label="Выбрать дату дня"
               title="Дата записываемого дня"
-              className="relative h-8 px-2.5 rounded-full text-xs font-medium flex items-center gap-1.5 bg-white/[0.05] text-white/75 border border-white/[0.1] hover:border-white/25 hover:text-white transition-colors cursor-pointer"
+              className="relative h-8 min-h-[32px]! px-2.5 rounded-full text-xs font-medium flex items-center gap-1.5 bg-white/[0.05] text-white/75 border border-white/[0.1] hover:border-white/25 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <CalendarDays size={13} className="text-white/55 shrink-0" />
               <span>{formatShortDateRuFromKey(selectedDateKey)}</span>
@@ -1540,26 +1540,27 @@ export function Composer({
               setDateMenuOpen(false)
               setAudienceMenuOpen((prev) => !prev)
             }}
-            className="h-8 px-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors border bg-white/[0.06] text-white/85 border-white/[0.12] hover:bg-white/[0.1] hover:text-white cursor-pointer"
+            className="h-8 min-h-[32px]! px-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors border bg-white/[0.06] text-white/85 border-white/[0.12] hover:bg-white/[0.1] hover:text-white cursor-pointer whitespace-nowrap shrink-0 max-w-[135px] md:max-w-none"
             title="Выбрать аудиторию для этой записи"
             aria-expanded={audienceMenuOpen}
           >
-            {currentSlotVis === 'private' && <Lock size={12} className="text-white/55" />}
-            {currentSlotVis === 'friends' && <Users size={12} className="text-white/75" />}
-            {currentSlotVis === 'group' && <Users size={12} className="text-[#d76737]" />}
-            {currentSlotVis === 'public' && <Globe size={12} className="text-white/75" />}
-            <span>{currentSlotAudienceLabel}</span>
-            <ChevronDown size={11} className="opacity-70 ml-0.5" />
+            {currentSlotVis === 'private' && <Lock size={12} className="text-white/55 shrink-0" />}
+            {currentSlotVis === 'friends' && <Users size={12} className="text-white/75 shrink-0" />}
+            {currentSlotVis === 'group' && <Users size={12} className="text-[#d76737] shrink-0" />}
+            {currentSlotVis === 'public' && <Globe size={12} className="text-white/75 shrink-0" />}
+            <span className="truncate">{currentSlotAudienceLabel}</span>
+            <ChevronDown size={11} className="opacity-70 ml-0.5 shrink-0" />
           </button>
 
-          {/* Рядом компактная кнопка-ссылка: Применить ко всем */}
+          {/* Рядом компактная кнопка-ссылка: Ко всем (на мобиле) / Применить ко всем (десктоп) */}
           <button
             type="button"
             onClick={handleApplyToAll}
-            className="text-[11px] text-[#71767b] hover:text-white transition-colors whitespace-nowrap px-1 py-1 cursor-pointer"
+            className="whitespace-nowrap text-xs md:text-[11px] text-white/55 hover:text-white transition-colors ml-auto md:ml-0 shrink-0 min-h-[32px]! px-1 py-1 cursor-pointer"
             title={`Применить "${currentSlotAudienceLabel}" ко всем записям дня`}
           >
-            Применить ко всем
+            <span className="md:hidden">Ко всем</span>
+            <span className="hidden md:inline">Применить ко всем</span>
           </button>
         </div>
       </div>
@@ -2058,7 +2059,7 @@ export function Composer({
       )}
 
       {/* 3. Нижняя панель: слева только фото, справа компактная ?-подсказка и 1/5 */}
-      <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border)]">
+      <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border)] w-full max-w-[100vw] overflow-x-hidden box-border">
         <div className="flex items-center gap-1.5" role="group" aria-label="Инструменты записи">
           {/* Фото / Медиа */}
           <label
@@ -2075,7 +2076,7 @@ export function Composer({
                 onNotify?.('Прикрепление фото доступно на тарифе Премиум (на Базовом — 0 фото/день)')
               }
             }}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+            className="w-9 h-9 min-w-[36px]! min-h-[36px]! rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
             title="Прикрепить фото дня"
             aria-label="Прикрепить фото дня"
           >
@@ -2091,7 +2092,7 @@ export function Composer({
         </div>
 
         {/* Справа компактная подсказка ? + счётчик 1/5 */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Tooltip content="Как записывать гордости">
             <button
               type="button"
@@ -2103,7 +2104,7 @@ export function Composer({
               }}
               aria-expanded={showHelpGuide}
               aria-label="Как записывать гордости"
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-7 h-7 min-w-[28px]! min-h-[28px]! rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                 showHelpGuide
                   ? 'bg-white/[0.12] text-white'
                   : 'text-white/45 hover:text-white hover:bg-white/[0.06]'

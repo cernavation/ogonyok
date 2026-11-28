@@ -10,6 +10,7 @@ import {
   Clock,
   Copy,
   FileText,
+  Film,
   Flame,
   HelpCircle,
   Home,
@@ -208,6 +209,16 @@ export function MessengerChatPane({
   const [broadcastTotalUsers, setBroadcastTotalUsers] = useState<number | null>(null)
   const [broadcastConfirmOpen, setBroadcastConfirmOpen] = useState(false)
   const [broadcastSending, setBroadcastSending] = useState(false)
+  const [isCompactMobile, setIsCompactMobile] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(max-width: 767px)')
+    const sync = () => setIsCompactMobile(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
 
   const bodyRef = useRef<HTMLDivElement>(null)
   const headerMenuRef = useRef<HTMLDivElement>(null)
@@ -1370,7 +1381,7 @@ export function MessengerChatPane({
           Затем поле-пилюля flex:1 (мин 48px), плейсхолдер короткий «Написать сообщение».
           Внутри поля справа микрофон (превращается в стрелку отправки, когда есть текст).
       */}
-      <div className="w-full border-t border-[var(--border)] bg-[var(--bg)] px-3 sm:px-6 py-2.5 shrink-0 z-20">
+      <div className="w-full border-t border-[var(--border)] bg-[var(--bg)] px-2.5 sm:px-6 py-2.5 shrink-0 z-20">
         <div className="w-full max-w-[820px] mx-auto flex flex-col gap-1.5">
           {/* Полоска ответа / редактирования / пересылки */}
           {replyingTo && (
@@ -1651,7 +1662,7 @@ export function MessengerChatPane({
               <span>В этой группе только администраторы могут отправлять сообщения</span>
             </div>
           ) : (
-            <div className="relative flex items-end gap-2 w-full">
+            <div className="relative flex items-end gap-1.5 md:gap-2 w-full">
               {/* Единый слот пикера эмодзи (работает и с мобильного «+», и с десктопного «😊») */}
               {emojiOpen && (
                 <div className="absolute left-0 md:left-[96px] bottom-full mb-2 z-[70] max-w-[calc(100vw-24px)]">
@@ -1685,7 +1696,7 @@ export function MessengerChatPane({
                       setEmojiOpen(false)
                       setMobilePlusOpen((v) => !v)
                     }}
-                    className={`relative w-[42px] h-[42px] rounded-full border bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-all active:scale-95 shadow-sm ${
+                    className={`relative w-9 h-9 min-w-[36px]! min-h-[36px]! shrink-0 rounded-full border bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-all active:scale-95 shadow-sm ${
                       mobilePlusOpen
                         ? 'z-[90] border-[var(--accent)] text-[var(--accent)]'
                         : 'border-[var(--border)] text-[var(--text)]'
@@ -1695,7 +1706,7 @@ export function MessengerChatPane({
                     data-testid="mobile-chat-plus-btn"
                   >
                     <Plus
-                      size={20}
+                      size={18}
                       strokeWidth={2.2}
                       className={`transition-transform duration-200 ${mobilePlusOpen ? 'rotate-45' : ''}`}
                     />
@@ -1705,7 +1716,7 @@ export function MessengerChatPane({
                     <>
                       <div className="fixed inset-0 z-[75]" onClick={() => setMobilePlusOpen(false)} />
                       <div
-                        className="absolute left-0 bottom-full mb-2 w-60 max-w-[calc(100vw-24px)] rounded-2xl border border-white/[0.16] bg-[#121317] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] z-[90] text-[13px] font-medium text-white"
+                        className="absolute left-0 bottom-full mb-2 bg-[#0a0a0c]/95 backdrop-blur-2xl border border-white/[0.14] rounded-2xl p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.95)] min-w-[215px] max-w-[calc(100vw-24px)] z-[90] flex flex-col gap-0.5"
                         data-testid="mobile-chat-plus-menu"
                       >
                         <button
@@ -1714,10 +1725,12 @@ export function MessengerChatPane({
                             setMobilePlusOpen(false)
                             mediaInputRef.current?.click()
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
                         >
-                          <Paperclip size={16} className="text-[#1d9bf0] shrink-0" />
-                          <span>Файл / Медиа</span>
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <Paperclip className="w-4 h-4" />
+                          </span>
+                          <span className="text-[13px] font-medium text-white/90">Файл / Медиа</span>
                         </button>
                         <button
                           type="button"
@@ -1725,12 +1738,12 @@ export function MessengerChatPane({
                             setMobilePlusOpen(false)
                             setGifModalOpen(true)
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
                         >
-                          <span className="inline-flex h-4 w-4 items-center justify-center rounded bg-white/10 text-[9px] font-extrabold text-white shrink-0">
-                            GIF
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <Film className="w-4 h-4" />
                           </span>
-                          <span>GIF</span>
+                          <span className="text-[13px] font-medium text-white/90">GIF</span>
                         </button>
                         <button
                           type="button"
@@ -1738,10 +1751,12 @@ export function MessengerChatPane({
                             setMobilePlusOpen(false)
                             setEmojiOpen(true)
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
                         >
-                          <Smile size={16} className="text-[#ffad5a] shrink-0" />
-                          <span>Смайлики</span>
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <Smile className="w-4 h-4" />
+                          </span>
+                          <span className="text-[13px] font-medium text-white/90">Смайлики</span>
                         </button>
                         <button
                           type="button"
@@ -1749,10 +1764,12 @@ export function MessengerChatPane({
                             setMobilePlusOpen(false)
                             setPollModalOpen(true)
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
                         >
-                          <BarChart3 size={16} className="text-[#00ba7c] shrink-0" />
-                          <span>Опрос</span>
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <BarChart3 className="w-4 h-4" />
+                          </span>
+                          <span className="text-[13px] font-medium text-white/90">Опрос</span>
                         </button>
                         <button
                           type="button"
@@ -1760,10 +1777,12 @@ export function MessengerChatPane({
                             setMobilePlusOpen(false)
                             setAttachOpen(true)
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
                         >
-                          <Sparkles size={16} className="text-[var(--accent)] shrink-0" />
-                          <span>Карточка Winlog</span>
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <Flame className="w-4 h-4" />
+                          </span>
+                          <span className="text-[13px] font-medium text-white/90">Карточка Winlog</span>
                         </button>
                         {!isPriday && (
                           <button
@@ -1772,10 +1791,12 @@ export function MessengerChatPane({
                               setMobilePlusOpen(false)
                               setShowQuickChips((v) => !v)
                             }}
-                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/[0.08]"
+                            className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
                           >
-                            <Zap size={16} className="text-[#d76737] shrink-0" />
-                            <span>Быстрые действия</span>
+                            <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                              <Zap className="w-4 h-4" />
+                            </span>
+                            <span className="text-[13px] font-medium text-white/90">Быстрые действия</span>
                           </button>
                         )}
                       </div>
@@ -1793,7 +1814,7 @@ export function MessengerChatPane({
                         setEmojiOpen(false)
                         setPridayFaqOpen((v) => !v)
                       }}
-                      className={`relative w-[42px] h-[42px] rounded-full border bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-all active:scale-95 shadow-sm ${
+                      className={`relative w-9 h-9 min-w-[36px]! min-h-[36px]! shrink-0 rounded-full border bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-all active:scale-95 shadow-sm ${
                         pridayFaqOpen
                           ? 'z-[90] border-[var(--accent)] text-[var(--accent)]'
                           : 'border-[var(--border)] text-[var(--text)]'
@@ -1802,14 +1823,14 @@ export function MessengerChatPane({
                       aria-expanded={pridayFaqOpen}
                       data-testid="mobile-priday-faq-btn"
                     >
-                      <HelpCircle size={19} />
+                      <HelpCircle size={18} />
                     </button>
 
                     {pridayFaqOpen && (
                       <>
                         <div className="fixed inset-0 z-[75]" onClick={() => setPridayFaqOpen(false)} />
                         <div
-                          className="absolute -left-[48px] bottom-full mb-2 w-[min(19.5rem,calc(100vw-24px))] rounded-2xl border border-white/[0.16] bg-[#121317] p-2 shadow-[0_20px_60px_rgba(0,0,0,0.95)] z-[90] space-y-1"
+                          className="absolute -left-[42px] bottom-full mb-2 w-[min(19.5rem,calc(100vw-24px))] rounded-2xl border border-white/[0.14] bg-[#0a0a0c]/95 backdrop-blur-2xl p-2 shadow-[0_20px_50px_rgba(0,0,0,0.95)] z-[90] space-y-1"
                           data-testid="mobile-priday-faq-popover"
                         >
                           <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white/45">
@@ -1942,7 +1963,7 @@ export function MessengerChatPane({
               </div>
 
               {/* Поле-пилюля flex:1 */}
-              <div className="flex-1 min-w-0 md:min-w-[200px] min-h-[46px] md:min-h-[48px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-3.5 sm:px-4 py-2 flex items-center gap-2 focus-within:border-[var(--accent)] transition-colors relative shadow-inner">
+              <div className="flex-1 min-w-0 md:min-w-[200px] min-h-[42px] md:min-h-[48px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-2.5 md:px-4 py-1.5 md:py-2 flex items-center gap-1.5 md:gap-2 focus-within:border-[var(--accent)] transition-colors relative shadow-inner">
                 <textarea
                   ref={textareaRef}
                   value={draft}
@@ -1954,11 +1975,15 @@ export function MessengerChatPane({
                   onPaste={handlePaste}
                   placeholder={
                     isBroadcastMode
-                      ? 'Официальное объявление от имени Winlog... (Shift+Enter — перенос)'
+                      ? isCompactMobile
+                        ? 'Объявление Winlog...'
+                        : 'Официальное объявление от имени Winlog... (Shift+Enter — перенос)'
+                      : isCompactMobile
+                      ? 'Сообщение...'
                       : 'Написать сообщение...'
                   }
                   rows={1}
-                  className="flex-1 min-w-0 bg-transparent text-[16px] md:text-[15px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-2)] resize-none outline-none max-h-[160px]"
+                  className="flex-1 min-w-0 bg-transparent text-[16px] md:text-[15px] leading-snug md:leading-relaxed text-[var(--text)] placeholder:text-[var(--text-2)] resize-none outline-none max-h-[160px]"
                   aria-label="Текст сообщения"
                 />
 
@@ -1984,7 +2009,7 @@ export function MessengerChatPane({
                       type="button"
                       disabled={!canSend && !editingMessage}
                       onClick={() => handleSend()}
-                      className={`w-[36px] h-[36px] rounded-full flex items-center justify-center transition-all ${
+                      className={`w-[34px] h-[34px] md:w-[36px] md:h-[36px] min-w-[34px]! min-h-[34px]! md:min-w-[36px]! md:min-h-[36px]! shrink-0 rounded-full flex items-center justify-center transition-all ${
                         canSend || editingMessage
                           ? 'bg-[var(--accent)] text-[var(--accent-text)] shadow-md hover:opacity-90 active:scale-95'
                           : 'bg-white/10 text-[var(--text-2)] opacity-50 cursor-not-allowed'

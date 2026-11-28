@@ -533,63 +533,105 @@ function DayCardComponent({
 
           {/* Content */}
           <div className="contents md:block md:flex-1 md:min-w-0">
-            {/* Header row: Name, handle, date, Day badge, score, options */}
-            <div className="col-start-2 row-start-1 min-w-0 flex items-start justify-between gap-2 mb-2.5 md:mb-2">
-              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                <button
-                  type="button"
-                  onClick={handleNavigateAuthor}
-                  className="font-bold text-[15px] text-[var(--text)] tracking-tight hover:underline text-left cursor-pointer"
-                >
-                  {displayName}
-                </button>
-                {isAuthorVerified && <VerifiedBadge size="sm" />}
-                {isOwner && dayVisibility !== 'public' && (
-                  <span title={dayVisibility === 'private' ? 'Личный день' : dayVisibility === 'friends' ? 'Только для друзей' : 'Для группы'} className="text-[var(--muted)] flex-none" aria-label="Приватность">
-                    <Lock size={13} />
+            {/* Header row: 2 clean rows on mobile (< md) at avatar height; inline wrap on desktop (>= md) */}
+            <div className="col-start-2 row-start-1 min-w-0 mb-2">
+              {/* Row 1: Name + VerifiedBadge on left, День #id + ⋯ on right */}
+              <div className="flex items-center justify-between gap-1.5 md:gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 md:flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleNavigateAuthor}
+                    className="font-bold text-[14.5px] md:text-[15px] leading-tight text-[var(--text)] tracking-tight hover:underline text-left cursor-pointer truncate min-w-0 min-h-0! md:overflow-visible"
+                  >
+                    {displayName}
+                  </button>
+                  {isAuthorVerified && <VerifiedBadge size="sm" />}
+                  {isOwner && dayVisibility !== 'public' && (
+                    <span
+                      title={dayVisibility === 'private' ? 'Личный день' : dayVisibility === 'friends' ? 'Только для друзей' : 'Для группы'}
+                      className="text-[var(--muted)] shrink-0"
+                      aria-label="Приватность"
+                    >
+                      <Lock size={13} />
+                    </span>
+                  )}
+
+                  {/* Desktop inline metadata (>= md) */}
+                  <button
+                    type="button"
+                    onClick={handleNavigateAuthor}
+                    className="hidden md:inline-block text-[13px] text-[var(--muted)] font-normal hover:underline cursor-pointer"
+                  >
+                    @{username} · {dateStr}
+                  </button>
+                  {averageScore !== null && (
+                    <span
+                      className="hidden md:inline-flex items-center gap-0.5 text-[12px] text-[var(--text-secondary)] font-semibold bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full"
+                      title={`Балл дня: ${Number(day.score ?? averageScore).toFixed(1)}/10`}
+                    >
+                      ★ {Number(day.score ?? averageScore).toFixed(1)}
+                    </span>
+                  )}
+                  <span
+                    className="hidden md:inline-flex text-[12px] px-2 py-0.5 rounded-full font-semibold bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                  >
+                    День #{day.id}
                   </span>
-                )}
+                  {dayVisibility === 'group' && resolvedGroupName && (
+                    <span
+                      className="hidden md:inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]"
+                      title={`Аудитория: группа «${resolvedGroupName}»`}
+                    >
+                      👥 {resolvedGroupName}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
+                  <span
+                    className="md:hidden shrink-0 text-[11px] leading-tight px-2 py-0.5 rounded-full font-semibold bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] whitespace-nowrap"
+                  >
+                    День #{day.id}
+                  </span>
+                  {isOwner && (
+                    <IconButton
+                      icon={<MoreHorizontal size={18} />}
+                      label="Опции дня"
+                      size="sm"
+                      data-testid="day-options-btn"
+                      className="min-h-0! -mr-1.5 md:mr-0 [&>span]:w-7! [&>span]:h-7! md:[&>span]:w-[34px]! md:[&>span]:h-[34px]!"
+                      onClick={() => setOptionsModalOpen(true)}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Row 2 (mobile < md): @username · date + ★ score strictly in 1 row */}
+              <div className="flex md:hidden items-center gap-1.5 text-xs text-[var(--muted)] mt-0.5 min-w-0 flex-nowrap">
                 <button
                   type="button"
                   onClick={handleNavigateAuthor}
-                  className="text-[13px] text-[var(--muted)] font-normal hover:underline cursor-pointer"
+                  className="text-xs leading-tight text-[var(--muted)] font-normal hover:underline text-left cursor-pointer truncate min-w-0 min-h-0!"
                 >
                   @{username} · {dateStr}
                 </button>
                 {averageScore !== null && (
                   <span
-                    className="inline-flex items-center gap-0.5 text-[12px] text-[var(--text-secondary)] font-semibold bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full"
+                    className="inline-flex items-center gap-0.5 shrink-0 text-[11px] leading-tight text-[var(--text-secondary)] font-semibold bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-1.5 py-0.5 rounded-full whitespace-nowrap"
                     title={`Балл дня: ${Number(day.score ?? averageScore).toFixed(1)}/10`}
                   >
                     ★ {Number(day.score ?? averageScore).toFixed(1)}
                   </span>
                 )}
-                <span
-                  className="text-[12px] px-2 py-0.5 rounded-full font-semibold bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-                >
-                  День #{day.id}
-                </span>
                 {dayVisibility === 'group' && resolvedGroupName && (
                   <span
-                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]"
+                    className="inline-flex items-center gap-0.5 shrink-0 truncate max-w-[96px] text-[11px] leading-tight px-1.5 py-0.5 rounded-full font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]"
                     title={`Аудитория: группа «${resolvedGroupName}»`}
                   >
                     👥 {resolvedGroupName}
                   </span>
                 )}
               </div>
-
-              {isOwner && (
-                <div className="flex items-center gap-1 flex-none">
-                  <IconButton
-                    icon={<MoreHorizontal size={18} />}
-                    label="Опции дня"
-                    size="sm"
-                    data-testid="day-options-btn"
-                    onClick={() => setOptionsModalOpen(true)}
-                  />
-                </div>
-              )}
             </div>
 
             {/* Body wrapper: 100% card width on < md, normal column child on >= md */}
