@@ -558,20 +558,20 @@ function DayCardComponent({
                 </button>
                 {averageScore !== null && (
                   <span
-                    className="inline-flex items-center gap-0.5 text-[12px] text-white/75 font-semibold bg-white/[0.06] border border-white/[0.1] px-2 py-0.5 rounded-full"
+                    className="inline-flex items-center gap-0.5 text-[12px] text-[var(--text-secondary)] font-semibold bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full"
                     title={`Балл дня: ${Number(day.score ?? averageScore).toFixed(1)}/10`}
                   >
                     ★ {Number(day.score ?? averageScore).toFixed(1)}
                   </span>
                 )}
                 <span
-                  className="text-[12px] px-2 py-0.5 rounded-full font-semibold bg-white/[0.06] border border-white/[0.1] text-white/80"
+                  className="text-[12px] px-2 py-0.5 rounded-full font-semibold bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                 >
                   День #{day.id}
                 </span>
                 {dayVisibility === 'group' && resolvedGroupName && (
                   <span
-                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold bg-white/[0.06] text-white/75 border border-white/[0.1]"
+                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]"
                     title={`Аудитория: группа «${resolvedGroupName}»`}
                   >
                     👥 {resolvedGroupName}
@@ -607,13 +607,13 @@ function DayCardComponent({
                 const nextFirstVis = effectiveFirstVis === 'private' ? 'public' : 'private'
                 return (
                   <div className="flex flex-col-reverse md:flex-row md:items-start md:justify-between gap-1.5 md:gap-3 mt-1 mb-2">
-                    <p className="w-full md:w-auto md:flex-1 text-[15px] leading-[1.45] md:leading-relaxed text-[var(--text)] break-words">
+                    <p className="winlog-post-text w-full md:w-auto md:flex-1 text-[15px] leading-[1.45] md:leading-relaxed text-[var(--text-primary)] break-words">
                       {firstPride?.text || day.title}
                     </p>
                     {showFirstBadges && (
                       <div className="flex items-center justify-between md:justify-end gap-2 w-full md:w-auto flex-none mb-1 md:mb-0">
                         {hasFirstScore && firstPride && (
-                          <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-white/[0.06] border border-white/[0.1] text-white/75">
+                          <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
                             {Number(firstPride.score ?? firstPride.scale).toFixed(1)}★
                           </span>
                         )}
@@ -673,16 +673,16 @@ function DayCardComponent({
                           return (
                             <div
                               key={p.num || pIdx}
-                              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2 md:flex-nowrap md:items-start md:justify-start md:gap-2 md:py-1 text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)]"
+                              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2 md:flex-nowrap md:items-start md:justify-start md:gap-2 md:py-1 winlog-post-text text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text-primary)]"
                             >
                               <div className="flex items-center gap-2 md:contents">
-                                <span className="font-mono text-[var(--muted)] text-[13px] font-normal md:w-4 md:text-right flex-none md:pt-0.5 md:order-1">
+                                <span className="font-mono text-[var(--text-secondary)] text-[13px] font-normal md:w-4 md:text-right flex-none md:pt-0.5 md:order-1">
                                   <span className="md:hidden">#</span>
                                   {p.num || pIdx + 2}
                                 </span>
                                 {((typeof p.score === 'number' && p.score > 0) ||
                                   (typeof p.scale === 'number' && p.scale > 0)) && (
-                                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-white/[0.06] border border-white/[0.1] text-white/75 md:order-3">
+                                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] md:order-3">
                                     {Number(p.score ?? p.scale).toFixed(1)}★
                                   </span>
                                 )}
@@ -704,7 +704,7 @@ function DayCardComponent({
                                   />
                                 </span>
                               )}
-                              <span className="w-full basis-full md:basis-auto md:w-auto md:flex-1 break-words text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)] md:order-2">
+                              <span className="w-full basis-full md:basis-auto md:w-auto md:flex-1 break-words winlog-post-text text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text-primary)] md:order-2">
                                 {p.text}
                               </span>
                             </div>

@@ -54,7 +54,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
   )
   const isOwner = (state.profile.username || '').toLowerCase() === 'cernavation'
 
-  // Честный расчет стрика текущего пользователя (с гарантией не менее 720 для автора летописи)
+  // Честный расчет стрика текущего пользователя (720 дней — только для создателя летописи cernavation)
   const myStreak = Math.max(
     Number(state.profile.streak_count) || 0,
     Number(state.profile.streak) || 0,
@@ -63,10 +63,14 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
       return Number.isFinite(parsedNum) ? Math.max(max, parsedNum) : max
     }, 0),
     state.days.length,
-    720
+    isOwner ? 720 : 0
   )
 
-  const inLeaderboard = state.profile.inLeaderboard ?? true
+  const showInLeaderboard =
+    state.privacy?.showInLeaderboard ??
+    (state.privacy?.hideFromLeaderboards || state.profile.inLeaderboard === false ? 'nobody' : 'everyone')
+  const inLeaderboard = showInLeaderboard !== 'nobody'
+  const currentUserId = state.auth?.activeAccountId || null
 
   const handleCopyInvite = () => {
     playSuccess(soundEnabled)
@@ -82,7 +86,14 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
     let cancelled = false
     setLoading(true)
 
-    fetch(`/api/leaderboard?scope=${tab}&period=${period}&limit=50`)
+    const qs = new URLSearchParams({
+      scope: tab,
+      period,
+      limit: '50',
+      ...(currentUserId ? { viewerId: currentUserId } : {}),
+    })
+
+    fetch(`/api/leaderboard?${qs.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (!cancelled && json?.users) {
@@ -99,7 +110,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
     return () => {
       cancelled = true
     }
-  }, [tab, period])
+  }, [tab, period, currentUserId])
 
   // Объединяем пользователей с базы с текущим авторизованным пользователем
   const currentList = useMemo(() => {
@@ -158,7 +169,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
         username: state.profile.username,
         display_name: state.profile.displayName,
         avatar_url: state.profile.avatarImage || undefined,
-        avatar_color: state.profile.avatarColor || '#FF5C00',
+        avatar_color: state.profile.avatarColor || '#d76737',
         verified: Boolean(state.profile.verified),
         city: state.profile.city || 'Москва',
         streak: period === 'week' ? Math.min(7, meStreak) : period === 'month' ? Math.min(30, meStreak) : meStreak,
@@ -339,7 +350,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
 
                   <UserAvatar
                     avatarUrl={isAnonForOther ? null : user.avatar_url}
-                    avatarColor={isAnonForOther ? '#27272a' : (user.avatar_color || (isMe ? state.profile.avatarColor : '#FF5C00'))}
+                    avatarColor={isAnonForOther ? '#27272a' : (user.avatar_color || (isMe ? state.profile.avatarColor : '#d76737'))}
                     displayName={displayName}
                     username={handle}
                     size={40}

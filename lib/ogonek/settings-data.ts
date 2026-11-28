@@ -1,16 +1,16 @@
-import {
-  Bell,
-  Database,
-  Info,
-  Lock,
-  MessageSquare,
-  Palette,
-  Play,
-  ShieldCheck,
-  Sparkles,
-  User,
-} from 'lucide-react'
 import type { ComponentType } from 'react'
+import {
+  User,
+  Palette,
+  ShieldCheck,
+  Bell,
+  MessageSquare,
+  Lock,
+  Database,
+  Sparkles,
+  Play,
+  Info,
+} from 'lucide-react'
 
 export type SettingsSection =
   | 'profile'
@@ -24,72 +24,72 @@ export type SettingsSection =
   | 'tour'
   | 'about'
 
-export interface SettingsSectionItem {
+export type SettingsSectionMeta = {
   id: SettingsSection
   label: string
   hint: string
   icon: ComponentType<{ size?: number; className?: string }>
 }
 
-export const SETTINGS_SECTIONS: readonly SettingsSectionItem[] = [
+export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   {
     id: 'profile',
     label: 'Профиль',
-    hint: 'Никнейм, имя, bio и сложность',
+    hint: 'Имя, @ник, страна и город, фото и темп дней',
     icon: User,
   },
   {
     id: 'appearance',
     label: 'Внешний вид',
-    hint: 'Тема, шрифт, плотность и звуки',
+    hint: 'Тема оформления, масштаб текста и тактильный отклик',
     icon: Palette,
   },
   {
     id: 'privacy',
     label: 'Приватность',
-    hint: 'Кто находит, пишет, звонит и онлайн',
+    hint: 'Поиск, рейтинг, личные сообщения, группы и статус «в сети»',
     icon: ShieldCheck,
   },
   {
     id: 'notifications',
-    label: 'Уведомления',
-    hint: 'Звуки, громкость и напоминания',
+    label: 'Уведомления и Telegram',
+    hint: 'Звуки, тихие часы и точные напоминания в Telegram',
     icon: Bell,
   },
   {
     id: 'chats',
     label: 'Чаты',
-    hint: 'Медиа, отправка и кэш диалогов',
+    hint: 'Клавиша отправки сообщений, черновики и кэш',
     icon: MessageSquare,
   },
   {
     id: 'security',
     label: 'Безопасность',
-    hint: 'ПИН-код, пароль и сессии',
+    hint: 'Смена пароля и активные сессии',
     icon: Lock,
   },
   {
     id: 'data',
-    label: 'Данные',
-    hint: 'Экспорт, сброс и удаление',
+    label: 'Данные и резервные копии',
+    hint: 'Экспорт, импорт JSON и управление аккаунтом',
     icon: Database,
   },
   {
     id: 'tariff',
     label: 'Тариф',
-    hint: 'Free, Pro, Ultra и подписка',
+    hint: 'Текущий план Winlog и управление подпиской',
     icon: Sparkles,
   },
   {
     id: 'tour',
-    label: 'Тур',
-    hint: 'Обучающий тур по 13 возможностям',
+    label: 'Обучающий тур',
+    hint: 'Короткий гайд по Winlog из 4 шагов',
     icon: Play,
   },
   {
     id: 'about',
-    label: 'О приложении',
-    hint: 'Манифест, версия и соглашения',
+    label: 'О Winlog',
+    hint: 'Winlog · v1.0 и связь с поддержкой',
     icon: Info,
   },
-] as const
+]

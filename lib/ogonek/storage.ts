@@ -443,8 +443,10 @@ export const DEFAULT_PROFILE: OgonekProfile = {
   displayName: '',
   username: '',
   bio: '',
+  country: '',
   city: '',
   website: '',
+  phone: null,
   joinedLabel: '',
   avatarImage: null,
   avatarColor: 'linear-gradient(145deg, #7f95a3 0%, #7f95a3 35%, #d9ae8b 36%, #d9ae8b 66%, #29384b 67%)',
@@ -455,11 +457,16 @@ export const DEFAULT_PROFILE: OgonekProfile = {
   monthlyGoal: '',
   monthlyGoalUpdatedAtISO: '',
   verified: false,
+  usernameChangedAtISO: null,
   level: 1,
+  levelChangesUsed: 0,
   levelChangedAtISO: null,
   showDifficultyLevel: false,
   levelHistory: [],
   telegramChatId: null,
+  telegramReminderTime: '21:00',
+  telegramReminderEnabled: false,
+  timezone: null,
   reminderTimes: ['21:00'],
   inLeaderboard: true,
   age: null,
@@ -488,8 +495,10 @@ export function sanitizeProfile(value: unknown): OgonekProfile {
     displayName: str(p.displayName, '', 80),
     username: cleanUsername,
     bio: typeof p.bio === 'string' ? p.bio.slice(0, 400) : '',
+    country: typeof p.country === 'string' ? p.country.slice(0, 80) : '',
     city: typeof p.city === 'string' ? p.city.slice(0, 80) : '',
     website: typeof p.website === 'string' ? p.website.slice(0, 300) : '',
+    phone: typeof p.phone === 'string' && p.phone.trim() ? p.phone.trim().slice(0, 40) : null,
     joinedLabel: str(p.joinedLabel, '', 40),
     avatarImage: image(p.avatarImage),
     avatarColor: str(p.avatarColor, DEFAULT_PROFILE.avatarColor, 300),
@@ -502,11 +511,26 @@ export function sanitizeProfile(value: unknown): OgonekProfile {
     monthlyGoalUpdatedAtISO:
       typeof p.monthlyGoalUpdatedAtISO === 'string' ? p.monthlyGoalUpdatedAtISO.slice(0, 40) : '',
     verified: typeof p.verified === 'boolean' ? p.verified : (cleanUsername.toLowerCase() === 'cernavation' ? true : false),
+    usernameChangedAtISO: typeof p.usernameChangedAtISO === 'string' ? p.usernameChangedAtISO : null,
     level: typeof p.level === 'number' && p.level >= 1 && p.level <= 5 ? p.level : 1,
+    difficultyLevel: typeof p.difficultyLevel === 'number' && p.difficultyLevel >= 1 && p.difficultyLevel <= 5
+      ? p.difficultyLevel
+      : typeof p.level === 'number' && p.level >= 1 && p.level <= 5
+      ? p.level
+      : 1,
+    levelChangesUsed: typeof p.levelChangesUsed === 'number' && Number.isFinite(p.levelChangesUsed)
+      ? Math.max(0, Math.floor(p.levelChangesUsed))
+      : 0,
     levelChangedAtISO: typeof p.levelChangedAtISO === 'string' ? p.levelChangedAtISO : null,
     showDifficultyLevel: typeof p.showDifficultyLevel === 'boolean' ? p.showDifficultyLevel : false,
     levelHistory: Array.isArray(p.levelHistory) ? p.levelHistory : [],
     telegramChatId: typeof p.telegramChatId === 'string' ? p.telegramChatId : null,
+    telegramReminderTime:
+      typeof p.telegramReminderTime === 'string' && /^\d{2}:\d{2}$/.test(p.telegramReminderTime)
+        ? p.telegramReminderTime
+        : '21:00',
+    telegramReminderEnabled: typeof p.telegramReminderEnabled === 'boolean' ? p.telegramReminderEnabled : false,
+    timezone: typeof p.timezone === 'string' ? p.timezone.slice(0, 80) : null,
     reminderTimes: Array.isArray(p.reminderTimes) ? p.reminderTimes : ['21:00'],
     inLeaderboard: typeof p.inLeaderboard === 'boolean' ? p.inLeaderboard : true,
     age: typeof p.age === 'number' && Number.isFinite(p.age) && p.age >= 1 && p.age <= 150 ? Math.round(p.age) : null,

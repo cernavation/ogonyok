@@ -30,7 +30,7 @@ export function Avatar({
   const ringClass = hasStory
     ? storySeen
       ? 'p-[2px] bg-white/20'
-      : 'p-[2.5px] bg-gradient-to-tr from-[#FF5C00] via-[#FF7A18] to-[#f91880]'
+      : 'p-[2.5px] bg-gradient-to-tr from-[#d76737] via-[#e0784b] to-[#f91880]'
     : ''
 
   return (

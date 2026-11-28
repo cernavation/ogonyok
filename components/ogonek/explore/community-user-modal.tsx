@@ -206,16 +206,18 @@ export function CommunityUserModal({
             </p>
             <div className="flex items-center gap-2">
               <p className="xh-user__handle">@{profile.username}</p>
-              <DifficultyLevelBadge
-                level={profile.level || profile.settings?.level || profile.difficulty_level || 1}
-                isInteractive={false}
-                showNumber={true}
-              />
+              {(isMe || profile.privacy?.showDifficultyLevelPublicly !== false) && (
+                <DifficultyLevelBadge
+                  level={profile.level || profile.settings?.level || profile.difficulty_level || 1}
+                  isInteractive={false}
+                  showNumber={true}
+                />
+              )}
             </div>
             <div className="flex items-center gap-2 text-xs text-[var(--text-2)] mt-0.5">
-              {profile.city && (
+              {(profile.country || profile.city) && (
                 <span className="flex items-center gap-1">
-                  <MapPin size={12} /> {profile.city}
+                  <MapPin size={12} /> {[profile.country, profile.city].filter(Boolean).join(', ')}
                 </span>
               )}
               {profile.age && (
@@ -228,16 +230,20 @@ export function CommunityUserModal({
         {profile.bio && <p className="xh-user__bio">{profile.bio}</p>}
 
         <div className="xh-user__stats">
-          <div className="xh-user__stat">
-            <span className="xh-user__stat-value">🔥 {profile.streak}</span>
-            <span className="xh-user__stat-label">дней подряд</span>
-          </div>
-          <div className="xh-user__stat">
-            <span className="xh-user__stat-value">
-              <Award size={16} /> {profile.level || profile.settings?.level || profile.difficulty_level || 1}
-            </span>
-            <span className="xh-user__stat-label">уровень</span>
-          </div>
+          {(isMe || profile.privacy?.showStreakPublicly !== false) && (
+            <div className="xh-user__stat">
+              <span className="xh-user__stat-value">🔥 {profile.streak}</span>
+              <span className="xh-user__stat-label">дней подряд</span>
+            </div>
+          )}
+          {(isMe || profile.privacy?.showDifficultyLevelPublicly !== false) && (
+            <div className="xh-user__stat">
+              <span className="xh-user__stat-value">
+                <Award size={16} /> {profile.level || profile.settings?.level || profile.difficulty_level || 1}
+              </span>
+              <span className="xh-user__stat-label">уровень</span>
+            </div>
+          )}
           <div className="xh-user__stat">
             <span className="xh-user__stat-value">
               <CalendarDays size={16} /> {publicDays.length}

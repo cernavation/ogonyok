@@ -4,24 +4,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { TOUR_STEPS } from '../lib/ogonek/tour-data.ts'
 
-describe('Step 15 — Интерактивный онбординг-тур с прожектором и маскотом', () => {
-  it('содержит ровно 13 канонических шагов из OLD_SPEC в правильном порядке', () => {
-    assert.equal(TOUR_STEPS.length, 13, 'Должно быть ровно 13 шагов')
+describe('Step 15 — Короткий онбординг-тур из 4 шагов с прожектором', () => {
+  it('содержит ровно 4 канонических шага в правильном порядке', () => {
+    assert.equal(TOUR_STEPS.length, 4, 'Должно быть ровно 4 шага')
 
     const expectedTargets = [
       'composer-pride',
-      'composer-slots',
-      'composer-gratitude',
-      'composer-help',
       'composer-audience',
       'nav-streak',
-      'nav-friends',
       'nav-messages',
-      'nav-vault',
-      'nav-analytics',
-      'nav-premium',
-      'nav-settings',
-      'composer-save',
     ]
 
     TOUR_STEPS.forEach((step, idx) => {

@@ -309,20 +309,26 @@ export async function signUpWithUsername(params: {
       return { ok: false, error: 'Не удалось создать пользователя' }
     }
 
-    // Гарантируем строку в public.profiles
+    // Гарантируем строку в public.profiles (новые аккаунты запускают 3-шаговый мастер настройки)
     try {
-      await client.from('profiles').upsert(
-        {
-          id: data.user.id,
-          username: cleanNick,
-          display_name: displayName,
-          level,
-          streak: 0,
-          avatar_color: params.avatarColor || '#FF6A1A',
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'id' }
-      )
+      const profilePayload: Record<string, any> = {
+        id: data.user.id,
+        username: cleanNick,
+        display_name: displayName,
+        level,
+        streak: 0,
+        avatar_color: params.avatarColor || '#d76737',
+        onboarding_completed: false,
+        tour_completed: false,
+        settings: { level, onboarding_completed: false, tour_completed: false },
+        privacy: { onboarding_completed: false },
+        updated_at: new Date().toISOString(),
+      }
+      const { error: upErr } = await client.from('profiles').upsert(profilePayload, { onConflict: 'id' })
+      if (upErr && /onboarding_completed/i.test(upErr.message || '')) {
+        delete profilePayload.onboarding_completed
+        await client.from('profiles').upsert(profilePayload, { onConflict: 'id' })
+      }
     } catch (profErr) {
       console.warn('Профиль будет синхронизирован триггером или фоновым sync:', profErr)
     }
@@ -342,14 +348,14 @@ export async function signInWithUsername(params: {
   username: string
   password: string
 }): Promise<{ ok: boolean; user?: User | null; session?: Session | null; error?: string }> {
-  const cleanNick = (params.username || '')
-    .trim()
+  const rawInput = (params.username || '').trim().toLowerCase()
+  const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawInput)
+  const cleanNick = rawInput
     .replace(/^@+/, '')
-    .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '')
 
-  if (!cleanNick) {
-    return { ok: false, error: 'Введи никнейм' }
+  if (!looksLikeEmail && !cleanNick) {
+    return { ok: false, error: 'Введи никнейм или email' }
   }
   if (!params.password) {
     return { ok: false, error: 'Введи пароль' }
@@ -365,7 +371,7 @@ export async function signInWithUsername(params: {
   const primaryDomain = isCerna ? LEGACY_VIRTUAL_EMAIL_DOMAIN : VIRTUAL_EMAIL_DOMAIN
   const secondaryDomain = isCerna ? VIRTUAL_EMAIL_DOMAIN : LEGACY_VIRTUAL_EMAIL_DOMAIN
 
-  const primaryEmail = usernameToEmail(cleanNick, primaryDomain)
+  const primaryEmail = looksLikeEmail ? rawInput : usernameToEmail(cleanNick, primaryDomain)
 
   try {
     let { data, error } = await client.auth.signInWithPassword({
@@ -375,6 +381,7 @@ export async function signInWithUsername(params: {
 
     // Если вход с первичным доменом не удался, пробуем вторичный
     if (
+      !looksLikeEmail &&
       error &&
       (error.message?.includes('Invalid login credentials') ||
         (error as any).code === 'invalid_credentials' ||

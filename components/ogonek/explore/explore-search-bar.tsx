@@ -11,6 +11,7 @@ import {
   type ExploreCategoryId,
 } from '@/lib/ogonek/explore-content'
 import { searchProfiles, type ProfileRecord } from '@/lib/supabase/api'
+import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { getInitials } from '@/lib/ogonek/initials'
 import { CommunityAvatar } from './community-avatar'
 
@@ -50,6 +51,8 @@ export function ExploreSearchBar({
   const [focused, setFocused] = useState(false)
   const [liveUsers, setLiveUsers] = useState<ProfileRecord[]>([])
   const wrapRef = useRef<HTMLDivElement>(null)
+  const { state } = useOgonekStore()
+  const viewerKey = state.auth?.activeAccountId || state.profile?.username || undefined
 
   const results = useMemo(() => searchExplore(value, 6), [value])
   const hasQuery = value.trim().length > 0
@@ -63,7 +66,7 @@ export function ExploreSearchBar({
     let cancelled = false
     const timer = setTimeout(async () => {
       try {
-        const list = await searchProfiles(clean)
+        const list = await searchProfiles(clean, viewerKey)
         if (!cancelled) setLiveUsers(list.slice(0, 4))
       } catch {
         if (!cancelled) setLiveUsers([])
@@ -73,7 +76,7 @@ export function ExploreSearchBar({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [value])
+  }, [value, viewerKey])
 
   const showPanel = focused && (hasQuery ? (results.total > 0 || liveUsers.length > 0) : recentSearches.length > 0)
 

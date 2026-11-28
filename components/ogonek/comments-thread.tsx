@@ -492,7 +492,7 @@ export function CommentsThread({
                   handleNavigateProfile(cleanHandle)
                 }
               }}
-              className="text-[#ff6b35] font-medium hover:underline cursor-pointer inline"
+              className="text-[var(--accent)] font-medium hover:underline cursor-pointer inline"
             >
               {token}
             </button>
@@ -565,12 +565,12 @@ export function CommentsThread({
                 <button
                   type="button"
                   onClick={() => handleNavigateProfile(node.authorId)}
-                  className="text-[13px] font-bold text-[#e7e9ea] hover:underline truncate cursor-pointer"
+                  className="text-[13px] font-bold text-[var(--text-primary)] hover:underline truncate cursor-pointer"
                 >
                   {displayName}
                 </button>
               ) : (
-                <span className="text-[13px] font-bold text-[#e7e9ea] truncate">
+                <span className="text-[13px] font-bold text-[var(--text-primary)] truncate">
                   {displayName}
                 </span>
               )}
@@ -578,20 +578,20 @@ export function CommentsThread({
               {verified && <VerifiedBadge size="xs" />}
 
               {username && (
-                <span className="text-[12px] text-[#71767b] truncate">
+                <span className="text-[12px] text-[var(--text-secondary)] truncate">
                   @{username.replace(/^@/, '')}
                 </span>
               )}
 
               <Tooltip content={formatCommentStamp(node.createdAt)} side="top">
-                <span className="text-[12px] text-[#71767b] shrink-0">
+                <span className="text-[12px] text-[var(--text-secondary)] shrink-0">
                   · {formatRelativeTime(node.createdAt)}
                 </span>
               </Tooltip>
             </div>
 
             {visibleText && (
-              <p className="text-[14px] leading-[20px] text-[#e7e9ea] mt-1 whitespace-pre-wrap break-words">
+              <p className="winlog-comment-text text-[var(--text-primary)] mt-1 whitespace-pre-wrap break-words">
                 {renderCommentText(visibleText)}
               </p>
             )}
