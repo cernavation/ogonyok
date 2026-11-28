@@ -28,7 +28,12 @@ import { DEFAULT_CUSTOM_EMOJIS } from './reactions.ts'
 import { DEFAULT_PRIVACY, sanitizePrivacySettings } from './privacy.ts'
 import { DEFAULT_SECURITY_STATE, sanitizeSecurityState } from './security.ts'
 import { DEFAULT_STREAK_SETTINGS, sanitizeStreakSettings } from './streak.ts'
-import { buildDemoMyStories } from './stories.ts'
+import {
+  buildDemoMyStories,
+  MAX_STORY_TEXT_LENGTH,
+  sanitizeAmbientEmojis,
+  sanitizeStoryCanvasData,
+} from './stories.ts'
 import { normalizeVisibility } from './visibility.ts'
 import type {
   AchievementEvidenceFile,
@@ -363,23 +368,35 @@ export function sanitizeMyStories(value: unknown): MyStory[] {
   for (const raw of value) {
     if (!raw || typeof raw !== 'object') continue
     const s = raw as Partial<MyStory>
-    const headline = typeof s.headline === 'string' ? s.headline.trim().slice(0, 160) : ''
+    const canvasData = sanitizeStoryCanvasData(s.canvasData)
+    const rawHeadline = typeof s.headline === 'string' ? s.headline.trim().slice(0, MAX_STORY_TEXT_LENGTH) : ''
+    const hasCanvasContent = Boolean(canvasData && canvasData.items.length > 0)
+    const headline = rawHeadline || (hasCanvasContent ? 'Сторис' : '')
     if (!headline) continue
     const id =
       typeof s.id === 'string' && s.id ? s.id.slice(0, 80) : `my-story-${result.length}`
     if (seen.has(id)) continue
     seen.add(id)
+    const lifetimeHours =
+      s.lifetimeHours === 12 || s.lifetimeHours === 24 || s.lifetimeHours === 48
+        ? s.lifetimeHours
+        : undefined
     result.push({
       id,
+      dbId: typeof s.dbId === 'string' && s.dbId ? s.dbId.slice(0, 80) : null,
       createdAtISO: typeof s.createdAtISO === 'string' ? s.createdAtISO : new Date().toISOString(),
-      emoji: typeof s.emoji === 'string' && s.emoji.trim() ? s.emoji.trim().slice(0, 8) : '✨',
+      updatedAtISO: typeof s.updatedAtISO === 'string' ? s.updatedAtISO : null,
+      expires_at: typeof s.expires_at === 'string' ? s.expires_at : undefined,
+      expiresAtISO: typeof s.expiresAtISO === 'string' ? s.expiresAtISO : undefined,
+      lifetimeHours,
+      emoji: typeof s.emoji === 'string' && s.emoji.trim() ? s.emoji.trim().slice(0, 12) : '✨',
       kicker:
-        typeof s.kicker === 'string' && s.kicker.trim() ? s.kicker.trim().slice(0, 40) : 'СТОРИС',
+        typeof s.kicker === 'string' && s.kicker.trim() ? s.kicker.trim().slice(0, 60) : 'СТОРИС',
       headline,
-      detail: typeof s.detail === 'string' ? s.detail.slice(0, 240) : '',
-      from: typeof s.from === 'string' && s.from ? s.from.slice(0, 40) : '#2a1206',
-      to: typeof s.to === 'string' && s.to ? s.to.slice(0, 40) : '#7a2f0c',
-      accent: typeof s.accent === 'string' && s.accent ? s.accent.slice(0, 40) : '#ffa600',
+      detail: typeof s.detail === 'string' ? s.detail.slice(0, MAX_STORY_TEXT_LENGTH) : '',
+      from: typeof s.from === 'string' && s.from ? s.from.slice(0, 40) : '#261109',
+      to: typeof s.to === 'string' && s.to ? s.to.slice(0, 40) : '#08080a',
+      accent: typeof s.accent === 'string' && s.accent ? s.accent.slice(0, 40) : '#d76737',
       sourceDayId:
         typeof s.sourceDayId === 'number' && Number.isFinite(s.sourceDayId)
           ? s.sourceDayId
@@ -388,7 +405,10 @@ export function sanitizeMyStories(value: unknown): MyStory[] {
         typeof s.sourcePrideIndex === 'number' && Number.isFinite(s.sourcePrideIndex)
           ? s.sourcePrideIndex
           : null,
-      backgroundId: typeof s.backgroundId === 'string' && s.backgroundId ? s.backgroundId.slice(0, 40) : undefined,
+      backgroundId: typeof s.backgroundId === 'string' && s.backgroundId ? s.backgroundId.slice(0, 60) : undefined,
+      background: typeof s.background === 'string' && s.background ? s.background.slice(0, 120) : null,
+      ambientEmojis: sanitizeAmbientEmojis(s.ambientEmojis),
+      canvasData,
       photo: typeof s.photo === 'string' && s.photo ? s.photo.slice(0, 2000) : null,
       visibility: normalizeVisibility(s.visibility),
     })

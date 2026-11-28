@@ -4751,8 +4751,15 @@ kbd {
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(0, 0, 0, 0.35);
   color: #fff;
-  padding: 0 16px;
-  font-size: 14px;
+  padding: 0 13px;
+  font-size: 16px;
+  text-overflow: ellipsis;
+}
+@media (min-width: 640px) {
+  .story-viewer__reply {
+    padding: 0 15px;
+    font-size: 14px;
+  }
 }
 .story-viewer__reply::placeholder {
   color: rgba(255, 255, 255, 0.55);
@@ -5623,6 +5630,29 @@ kbd {
     rgba(0, 0, 0, 0.16) 42%,
     rgba(0, 0, 0, 0.82) 100%
   );
+}
+
+/* Летающие эмодзи-частицы на заднем плане Сторис */
+@keyframes winlogStoryFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(var(--float-dx, 14px), var(--float-dy, -22px), 0) scale(1.08);
+  }
+}
+
+.story-ambient-particle {
+  animation-name: winlogStoryFloat;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story-ambient-particle {
+    animation: none !important;
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════

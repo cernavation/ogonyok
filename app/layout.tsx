@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   metadataBase: new URL('https://winlog.life'),
   title: 'Winlog — Твой личный дневник силы',
   description: 'Без фальши и токсичной продуктивности. Стрик, который никогда не сгорает.',
-  manifest: '/manifest.json',
+  manifest: '/manifest.json?v=winlog2',
   openGraph: {
     title: 'Winlog — Твой личный дневник силы',
     description: 'Без фальши и токсичной продуктивности. Стрик, который никогда не сгорает.',
@@ -49,21 +49,41 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       {
-        url: '/icons/icon-192.png',
+        url: '/favicon.svg?v=winlog2',
+        type: 'image/svg+xml',
+        sizes: 'any',
+      },
+      {
+        url: '/icon-light-32x32.png?v=winlog2',
+        media: '(prefers-color-scheme: light)',
+        sizes: '32x32',
+        type: 'image/png',
+      },
+      {
+        url: '/icon-dark-32x32.png?v=winlog2',
+        media: '(prefers-color-scheme: dark)',
+        sizes: '32x32',
+        type: 'image/png',
+      },
+      {
+        url: '/icons/icon-192.png?v=winlog2',
         sizes: '192x192',
         type: 'image/png',
       },
       {
-        url: '/icons/icon-512.png',
+        url: '/icons/icon-512.png?v=winlog2',
         sizes: '512x512',
         type: 'image/png',
       },
+    ],
+    shortcut: '/favicon.svg?v=winlog2',
+    apple: [
       {
-        url: '/icons/icon-192.svg',
-        type: 'image/svg+xml',
+        url: '/apple-icon.png?v=winlog2',
+        sizes: '180x180',
+        type: 'image/png',
       },
     ],
-    apple: '/apple-icon.png',
   },
 }
 

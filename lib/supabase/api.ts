@@ -21,7 +21,15 @@ import {
   legacyTargetFromScoped,
 } from '../ogonek/comments.ts'
 import { getInitials } from '../ogonek/initials.ts'
-import type { ChatMessage, Comment, CommentReactionSummary } from '../ogonek/types.ts'
+import type {
+  ChatMessage,
+  Comment,
+  CommentReactionSummary,
+  StoryCanvasData,
+  StoryComment,
+  StoryEngagementSummary,
+  StoryEngagementUser,
+} from '../ogonek/types.ts'
 import type { FriendFeedPost } from '../ogonek/social.ts'
 
 export interface ProfileRecord {
@@ -2185,7 +2193,7 @@ export async function updateProfileLevel(
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
-   СТОРИС (public.stories) — СОХРАНЕНИЕ, 20-ЧАСОВОЙ ТАЙМЕР И REALTIME
+   СТОРИС (public.stories) — СТУДИЯ 9:16, ЛАЙКИ, КОММЕНТАРИИ, ПРОСМОТРЫ И REALTIME
    ══════════════════════════════════════════════════════════════════════════ */
 
 export interface StoryRecord {
@@ -2201,18 +2209,31 @@ export interface StoryRecord {
   to_color: string
   accent: string
   background_id?: string | null
+  background?: string | null
+  ambient_emojis?: string[] | null
+  canvas_data?: StoryCanvasData | null
   photo?: string | null
   slides?: any[]
   source_day_id?: number | null
   source_pride_index?: number | null
   visibility: string
   created_at: string
+  updated_at?: string | null
   expires_at: string
   author?: ProfileRecord
 }
 
+function stripExtendedStoryCols(payload: Record<string, any>): Record<string, any> {
+  const copy = { ...payload }
+  delete copy.canvas_data
+  delete copy.background
+  delete copy.ambient_emojis
+  delete copy.updated_at
+  return copy
+}
+
 /**
- * Публикация сторис в Supabase со строгим таймером 20 часов
+ * Публикация сторис в Supabase (12ч / 24ч / 48ч, canvas_data, background, ambient_emojis)
  */
 export async function publishStoryToDb(
   userId: string,
@@ -2227,11 +2248,15 @@ export async function publishStoryToDb(
     to?: string
     accent?: string
     backgroundId?: string
+    background?: string | null
+    ambientEmojis?: string[]
+    canvasData?: StoryCanvasData | null
     photo?: string | null
     sourceDayId?: number | null
     sourcePrideIndex?: number | null
     visibility?: string
     createdAtISO?: string
+    updatedAtISO?: string | null
     expires_at?: string
     expiresAtISO?: string
     expiresHours?: number
@@ -2242,7 +2267,6 @@ export async function publishStoryToDb(
 
   try {
     const createdAt = story.createdAtISO || new Date().toISOString()
-    // Время жизни: из story.expires_at / story.expiresAtISO, либо по часам, по умолчанию 24 часа
     const expiresAt =
       story.expires_at ||
       story.expiresAtISO ||
@@ -2251,49 +2275,143 @@ export async function publishStoryToDb(
         : new Date(new Date(createdAt).getTime() + 24 * 60 * 60 * 1000).toISOString())
     const storyId = story.id || story.client_id || `story-${Date.now()}`
 
-    const payload = {
+    const payload: Record<string, any> = {
       client_id: storyId,
       user_id: userId,
       emoji: story.emoji || '🔥',
       kicker: story.kicker || '',
-      headline: story.headline || '',
-      detail: story.detail || '',
-      from_color: story.from || '#2a1206',
-      to_color: story.to || '#7a2f0c',
-      accent: story.accent || '#ffa600',
-      background_id: story.backgroundId || null,
+      headline: (story.headline || '').slice(0, 600),
+      detail: (story.detail || '').slice(0, 600),
+      from_color: story.from || '#261109',
+      to_color: story.to || '#08080a',
+      accent: story.accent || '#d76737',
+      background_id: story.backgroundId || story.background || null,
+      background: story.background ?? story.backgroundId ?? null,
+      ambient_emojis: Array.isArray(story.ambientEmojis) ? story.ambientEmojis : [],
+      canvas_data: story.canvasData ?? null,
       photo: story.photo || null,
       slides: [],
       source_day_id: story.sourceDayId || null,
-      source_pride_index: story.sourcePrideIndex || null,
+      source_pride_index: story.sourcePrideIndex ?? null,
       visibility: story.visibility || 'public',
       created_at: createdAt,
+      updated_at: story.updatedAtISO || createdAt,
       expires_at: expiresAt,
     }
 
     const { data, error } = await supabase
       .from('stories')
-      .insert(payload)
+      .upsert(payload, { onConflict: 'user_id,client_id' })
       .select('*, author:profiles!stories_user_id_fkey(*)')
       .single()
 
-    if (error) {
-      // Попытка вставки без select foreign key при ошибке связи
-      const { data: fallbackData, error: fallbackError } = await supabase
-        .from('stories')
-        .insert(payload)
-        .select()
-        .single()
-
-      if (fallbackError) {
-        return { ok: false, error: fallbackError.message }
-      }
-      return { ok: true, story: fallbackData as StoryRecord }
+    if (!error && data) {
+      return { ok: true, story: data as StoryRecord }
     }
 
-    return { ok: true, story: data as StoryRecord }
+    // Фолбэк 1: без join author
+    const { data: plainData, error: plainErr } = await supabase
+      .from('stories')
+      .upsert(payload, { onConflict: 'user_id,client_id' })
+      .select()
+      .single()
+
+    if (!plainErr && plainData) {
+      return { ok: true, story: plainData as StoryRecord }
+    }
+
+    // Фолбэк 2: совместимость со старой схемой БД до применения SQL-миграции (без canvas_data / background / ambient_emojis)
+    const legacyPayload = stripExtendedStoryCols(payload)
+    const { data: legacyData, error: legacyError } = await supabase
+      .from('stories')
+      .insert(legacyPayload)
+      .select()
+      .single()
+
+    if (legacyError) {
+      return { ok: false, error: legacyError.message }
+    }
+    return { ok: true, story: legacyData as StoryRecord }
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Ошибка публикации сторис' }
+  }
+}
+
+/**
+ * Обновление уже опубликованной сторис в Supabase (ставит updated_at = now())
+ */
+export async function updateStoryInDb(
+  userId: string,
+  story: {
+    id: string
+    dbId?: string | null
+    emoji?: string
+    kicker?: string
+    headline?: string
+    detail?: string
+    from?: string
+    to?: string
+    accent?: string
+    backgroundId?: string
+    background?: string | null
+    ambientEmojis?: string[]
+    canvasData?: StoryCanvasData | null
+    photo?: string | null
+    visibility?: string
+    expiresAtISO?: string
+    expires_at?: string
+  }
+): Promise<{ ok: boolean; story?: StoryRecord; error?: string }> {
+  const supabase = getSupabase()
+  if (!supabase) return { ok: false, error: 'База данных не подключена' }
+
+  try {
+    const nowISO = new Date().toISOString()
+    const patch: Record<string, any> = {
+      emoji: story.emoji || '🔥',
+      kicker: story.kicker || '',
+      headline: (story.headline || '').slice(0, 600),
+      detail: (story.detail || '').slice(0, 600),
+      from_color: story.from || '#261109',
+      to_color: story.to || '#08080a',
+      accent: story.accent || '#d76737',
+      background_id: story.backgroundId || story.background || null,
+      background: story.background ?? story.backgroundId ?? null,
+      ambient_emojis: Array.isArray(story.ambientEmojis) ? story.ambientEmojis : [],
+      canvas_data: story.canvasData ?? null,
+      photo: story.photo ?? null,
+      visibility: story.visibility || 'public',
+      updated_at: nowISO,
+      client_updated_at: nowISO,
+    }
+    if (story.expiresAtISO || story.expires_at) {
+      patch.expires_at = story.expiresAtISO || story.expires_at
+    }
+
+    const matchTarget = story.dbId || story.id
+    const isUuid = UUID_REGEX.test(matchTarget)
+
+    const runUpdate = async (fields: Record<string, any>) => {
+      let q = supabase.from('stories').update(fields).eq('user_id', userId)
+      if (isUuid) {
+        q = q.or(`id.eq.${matchTarget},client_id.eq.${story.id}`)
+      } else {
+        q = q.eq('client_id', story.id)
+      }
+      return q.select().maybeSingle()
+    }
+
+    let res = await runUpdate(patch)
+    if (res.error) {
+      res = await runUpdate(stripExtendedStoryCols(patch))
+    }
+
+    if (res.error) {
+      return { ok: false, error: res.error.message }
+    }
+    return { ok: true, story: (res.data as StoryRecord) || undefined }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка обновления сторис' }
   }
 }
 
@@ -2305,7 +2423,7 @@ export async function deleteStoryFromDb(storyId: string): Promise<{ ok: boolean;
   if (!supabase) return { ok: false, error: 'База данных не подключена' }
 
   try {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(storyId)
+    const isUuid = UUID_REGEX.test(storyId)
     let q = supabase.from('stories').delete()
     if (isUuid) {
       q = q.or(`id.eq.${storyId},client_id.eq.${storyId}`)
@@ -2322,7 +2440,48 @@ export async function deleteStoryFromDb(storyId: string): Promise<{ ok: boolean;
 }
 
 /**
- * Загрузить активные сторис (живут строго менее 20 часов) от всех пользователей
+ * Загрузить одну сторис по id или client_id (для прямых ссылок ?story=<id>)
+ */
+export async function getStoryByIdFromDb(storyId: string): Promise<StoryRecord | null> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return null
+
+  try {
+    const clean = storyId.trim()
+    const isUuid = UUID_REGEX.test(clean)
+
+    const buildQuery = (withAuthor: boolean) => {
+      let q = supabase
+        .from('stories')
+        .select(withAuthor ? '*, author:profiles!stories_user_id_fkey(*)' : '*')
+      q = isUuid ? q.or(`id.eq.${clean},client_id.eq.${clean}`) : q.eq('client_id', clean)
+      return q.limit(1).maybeSingle()
+    }
+
+    const res = await buildQuery(true)
+    if (!res.error && res.data) {
+      const row = res.data as any
+      return {
+        ...row,
+        author: row.author ? mapProfileRecord(row.author) : undefined,
+      }
+    }
+
+    const plain = await buildQuery(false)
+    if (plain.error || !plain.data) return null
+    const row = plain.data as any
+    const author = row.user_id ? await getProfile(row.user_id).catch(() => null) : null
+    return {
+      ...row,
+      author: author ?? undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Загрузить активные сторис (по expires_at > now) от всех доступных пользователей
  */
 export async function getActiveStories(): Promise<StoryRecord[]> {
   const supabase = getSupabase()
@@ -2330,17 +2489,16 @@ export async function getActiveStories(): Promise<StoryRecord[]> {
 
   try {
     const nowISO = new Date().toISOString()
-    const twentyHoursAgoISO = new Date(Date.now() - 20 * 60 * 60 * 1000).toISOString()
+    const fallbackSinceISO = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
     // 1. Попытка запроса с join профиля автора
     try {
       const { data, error } = await supabase
         .from('stories')
         .select('*, author:profiles!stories_user_id_fkey(*)')
-        .gt('expires_at', nowISO)
-        .gte('created_at', twentyHoursAgoISO)
+        .or(`expires_at.gt.${nowISO},and(expires_at.is.null,created_at.gte.${fallbackSinceISO})`)
         .order('created_at', { ascending: false })
-        .limit(100)
+        .limit(120)
 
       if (!error && Array.isArray(data)) {
         return data.map((row: any) => ({
@@ -2354,37 +2512,360 @@ export async function getActiveStories(): Promise<StoryRecord[]> {
     const { data: plainData, error: plainError } = await supabase
       .from('stories')
       .select('*')
-      .gt('expires_at', nowISO)
-      .gte('created_at', twentyHoursAgoISO)
+      .or(`expires_at.gt.${nowISO},and(expires_at.is.null,created_at.gte.${fallbackSinceISO})`)
       .order('created_at', { ascending: false })
-      .limit(100)
+      .limit(120)
 
     if (plainError || !Array.isArray(plainData)) return []
 
     // Подгрузка авторов
     const userIds = Array.from(new Set(plainData.map((s: any) => s.user_id).filter(Boolean)))
-    let profilesMap = new Map<string, ProfileRecord>()
-
-    if (userIds.length > 0) {
-      const { data: profs } = await supabase
-        .from('profiles')
-        .select('*')
-        .in('id', userIds)
-
-      if (Array.isArray(profs)) {
-        for (const p of profs) {
-          profilesMap.set(p.id, mapProfileRecord(p))
-        }
-      }
-    }
+    const profilesMap = userIds.length > 0 ? await getProfilesByIds(userIds) : {}
 
     return plainData.map((row: any) => ({
       ...row,
-      author: profilesMap.get(row.user_id),
+      author: profilesMap[row.user_id],
     }))
   } catch (err) {
     console.error('getActiveStories error:', err)
     return []
+  }
+}
+
+async function resolveCurrentAuthUid(fallbackId?: string | null): Promise<string | null> {
+  const supabase = getSupabase()
+  if (!supabase) return null
+  try {
+    const { data } = await supabase.auth.getSession()
+    if (data?.session?.user?.id) return data.session.user.id
+  } catch {}
+  return fallbackId && UUID_REGEX.test(fallbackId) ? fallbackId : null
+}
+
+/**
+ * Загрузить агрегированные счётчики лайков, комментариев и просмотров для списка story_id
+ */
+export async function fetchStoryEngagementMeta(
+  storyIds: string[],
+  viewerId?: string | null
+): Promise<Record<string, StoryEngagementSummary>> {
+  const cleanIds = Array.from(new Set(storyIds.map((s) => s.trim()).filter(Boolean)))
+  const map: Record<string, StoryEngagementSummary> = {}
+  for (const id of cleanIds) {
+    map[id] = { storyId: id, likeCount: 0, likedByMe: false, commentCount: 0, viewCount: 0 }
+  }
+  const supabase = getSupabase()
+  if (!supabase || cleanIds.length === 0) return map
+
+  const effectiveUid = (await resolveCurrentAuthUid(viewerId))?.toLowerCase() ?? null
+
+  try {
+    const [likesRes, commentsRes, viewsRes] = await Promise.all([
+      supabase.from('story_likes').select('story_id, user_id').in('story_id', cleanIds),
+      supabase.from('story_comments').select('story_id').in('story_id', cleanIds),
+      supabase.from('story_views').select('story_id, viewer_id').in('story_id', cleanIds),
+    ])
+
+    if (!likesRes.error && Array.isArray(likesRes.data)) {
+      for (const row of likesRes.data as any[]) {
+        const sid = String(row.story_id || '')
+        const bucket = map[sid]
+        if (!bucket) continue
+        bucket.likeCount += 1
+        if (effectiveUid && String(row.user_id || '').toLowerCase() === effectiveUid) {
+          bucket.likedByMe = true
+        }
+      }
+    }
+
+    if (!commentsRes.error && Array.isArray(commentsRes.data)) {
+      for (const row of commentsRes.data as any[]) {
+        const sid = String(row.story_id || '')
+        if (map[sid]) map[sid].commentCount += 1
+      }
+    }
+
+    if (!viewsRes.error && Array.isArray(viewsRes.data)) {
+      for (const row of viewsRes.data as any[]) {
+        const sid = String(row.story_id || '')
+        if (map[sid]) map[sid].viewCount += 1
+      }
+    }
+  } catch {}
+
+  return map
+}
+
+/**
+ * Поставить или снять белый лайк (public.story_likes)
+ */
+export async function toggleStoryLikeInDb(
+  storyId: string,
+  viewerId?: string | null
+): Promise<{ ok: boolean; liked: boolean; count?: number; error?: string }> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return { ok: false, liked: false, error: 'База данных не подключена' }
+
+  const authUid = await resolveCurrentAuthUid(viewerId)
+  if (!authUid) {
+    return { ok: false, liked: false, error: 'Войдите в аккаунт, чтобы ставить лайки' }
+  }
+
+  try {
+    const { data: existing, error: checkErr } = await supabase
+      .from('story_likes')
+      .select('id')
+      .eq('story_id', storyId)
+      .eq('user_id', authUid)
+      .maybeSingle()
+
+    if (checkErr) {
+      return { ok: false, liked: false, error: checkErr.message }
+    }
+
+    let nextLiked = false
+    if (existing?.id) {
+      const { error: delErr } = await supabase.from('story_likes').delete().eq('id', existing.id)
+      if (delErr) return { ok: false, liked: true, error: delErr.message }
+      nextLiked = false
+    } else {
+      const { error: insErr } = await supabase
+        .from('story_likes')
+        .insert({ story_id: storyId, user_id: authUid })
+      if (insErr && insErr.code !== '23505') {
+        return { ok: false, liked: false, error: insErr.message }
+      }
+      nextLiked = true
+    }
+
+    const { data: rowsAfter } = await supabase
+      .from('story_likes')
+      .select('user_id')
+      .eq('story_id', storyId)
+
+    const count = Array.isArray(rowsAfter) ? rowsAfter.length : undefined
+    return { ok: true, liked: nextLiked, count }
+  } catch (err: any) {
+    return { ok: false, liked: false, error: err?.message || 'Ошибка лайка сторис' }
+  }
+}
+
+/**
+ * Записать просмотр сторис (public.story_views)
+ */
+export async function recordStoryViewInDb(
+  storyId: string,
+  viewerId?: string | null
+): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return
+
+  const authUid = await resolveCurrentAuthUid(viewerId)
+  if (!authUid) return
+
+  try {
+    await supabase
+      .from('story_views')
+      .upsert(
+        {
+          story_id: storyId,
+          viewer_id: authUid,
+          viewed_at: new Date().toISOString(),
+        },
+        { onConflict: 'story_id,viewer_id' }
+      )
+  } catch {}
+}
+
+/**
+ * Список пользователей, посмотревших сторис (public.story_views)
+ */
+export async function fetchStoryViewsListFromDb(storyId: string): Promise<StoryEngagementUser[]> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return []
+
+  try {
+    const { data, error } = await supabase
+      .from('story_views')
+      .select('viewer_id, viewed_at')
+      .eq('story_id', storyId)
+      .order('viewed_at', { ascending: false })
+      .limit(100)
+
+    if (error || !Array.isArray(data) || data.length === 0) return []
+    const ids = Array.from(new Set(data.map((r: any) => r.viewer_id).filter(Boolean)))
+    const profiles = await getProfilesByIds(ids)
+
+    return data.map((row: any) => {
+      const p = profiles[row.viewer_id]
+      return {
+        userId: row.viewer_id,
+        displayName: p?.display_name || p?.username || 'Пользователь',
+        username: p?.username || 'user',
+        avatarUrl: p?.avatar_image || p?.avatar_url || null,
+        avatarColor: p?.avatar_color || '#d76737',
+        verified: Boolean(p?.verified),
+        atISO: row.viewed_at || new Date().toISOString(),
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Список пользователей, лайкнувших сторис (public.story_likes)
+ */
+export async function fetchStoryLikesListFromDb(storyId: string): Promise<StoryEngagementUser[]> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return []
+
+  try {
+    const { data, error } = await supabase
+      .from('story_likes')
+      .select('user_id, created_at')
+      .eq('story_id', storyId)
+      .order('created_at', { ascending: false })
+      .limit(100)
+
+    if (error || !Array.isArray(data) || data.length === 0) return []
+    const ids = Array.from(new Set(data.map((r: any) => r.user_id).filter(Boolean)))
+    const profiles = await getProfilesByIds(ids)
+
+    return data.map((row: any) => {
+      const p = profiles[row.user_id]
+      return {
+        userId: row.user_id,
+        displayName: p?.display_name || p?.username || 'Пользователь',
+        username: p?.username || 'user',
+        avatarUrl: p?.avatar_image || p?.avatar_url || null,
+        avatarColor: p?.avatar_color || '#d76737',
+        verified: Boolean(p?.verified),
+        atISO: row.created_at || new Date().toISOString(),
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Загрузить комментарии к сторис (public.story_comments)
+ */
+export async function fetchStoryCommentsFromDb(storyId: string): Promise<StoryComment[]> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return []
+
+  try {
+    const { data, error } = await supabase
+      .from('story_comments')
+      .select('*')
+      .eq('story_id', storyId)
+      .order('created_at', { ascending: true })
+      .limit(200)
+
+    if (error || !Array.isArray(data) || data.length === 0) return []
+    const ids = Array.from(new Set(data.map((r: any) => r.user_id).filter(Boolean)))
+    const profiles = await getProfilesByIds(ids)
+
+    return data.map((row: any) => {
+      const p = profiles[row.user_id]
+      return {
+        id: String(row.id),
+        storyId: String(row.story_id),
+        userId: String(row.user_id),
+        authorName: p?.display_name || p?.username || 'Пользователь',
+        username: p?.username || 'user',
+        avatarUrl: p?.avatar_image || p?.avatar_url || null,
+        avatarColor: p?.avatar_color || '#d76737',
+        verified: Boolean(p?.verified),
+        text: String(row.text || ''),
+        createdAtISO: row.created_at || new Date().toISOString(),
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Создать комментарий к сторис (public.story_comments)
+ */
+export async function createStoryCommentInDb(
+  storyId: string,
+  text: string,
+  viewerId?: string | null
+): Promise<{ ok: boolean; comment?: StoryComment; error?: string }> {
+  const supabase = getSupabase()
+  if (!supabase || !storyId) return { ok: false, error: 'База данных не подключена' }
+
+  const trimmed = (text || '').trim().slice(0, 1000)
+  if (!trimmed) return { ok: false, error: 'Введите комментарий' }
+
+  const authUid = await resolveCurrentAuthUid(viewerId)
+  if (!authUid) {
+    return { ok: false, error: 'Войдите в аккаунт, чтобы комментировать' }
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('story_comments')
+      .insert({
+        story_id: storyId,
+        user_id: authUid,
+        text: trimmed,
+      })
+      .select('*')
+      .single()
+
+    if (error || !data) {
+      return { ok: false, error: error?.message || 'Не удалось отправить комментарий' }
+    }
+
+    const p = getCachedProfileSync(authUid) || (await getProfile(authUid).catch(() => null))
+    return {
+      ok: true,
+      comment: {
+        id: String(data.id),
+        storyId: String(data.story_id),
+        userId: String(data.user_id),
+        authorName: p?.display_name || p?.username || 'Пользователь',
+        username: p?.username || 'user',
+        avatarUrl: p?.avatar_image || p?.avatar_url || null,
+        avatarColor: p?.avatar_color || '#d76737',
+        verified: Boolean(p?.verified),
+        text: String(data.text || trimmed),
+        createdAtISO: data.created_at || new Date().toISOString(),
+      },
+    }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка отправки комментария' }
+  }
+}
+
+/**
+ * Удалить комментарий к сторис (автор комментария или автор сторис по RLS)
+ */
+export async function deleteStoryCommentInDb(
+  commentId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = getSupabase()
+  if (!supabase || !commentId) return { ok: false, error: 'База данных не подключена' }
+
+  try {
+    const { data, error } = await supabase
+      .from('story_comments')
+      .delete()
+      .eq('id', commentId)
+      .select('id')
+
+    if (error) return { ok: false, error: error.message }
+    if (!Array.isArray(data) || data.length === 0) {
+      return { ok: false, error: 'Недостаточно прав или комментарий уже удалён' }
+    }
+    return { ok: true }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка удаления комментария' }
   }
 }
 
@@ -2403,6 +2884,44 @@ export function subscribeToStories(onChange: () => void) {
       { event: '*', schema: 'public', table: 'stories' },
       () => {
         onChange()
+      }
+    )
+    .subscribe()
+
+  return () => {
+    supabase.removeChannel(channel)
+  }
+}
+
+/**
+ * Подписка Realtime на лайки, комментарии и просмотры сторис
+ */
+export function subscribeToStoryInteractions(onChange: (storyId?: string | null) => void) {
+  const supabase = getSupabase()
+  if (!supabase) return () => {}
+
+  const channelName = `story_inter_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const channel = supabase
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'story_likes' },
+      (payload: any) => {
+        onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'story_comments' },
+      (payload: any) => {
+        onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'story_views' },
+      (payload: any) => {
+        onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
       }
     )
     .subscribe()

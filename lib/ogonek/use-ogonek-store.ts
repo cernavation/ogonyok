@@ -10,6 +10,7 @@ import {
   clearProfileMemoryCache,
   getEvidenceVaultStatus,
   publishStoryToDb,
+  updateStoryInDb,
   deleteStoryFromDb,
   sendDirectMessageToDb,
   getAllUserDirectMessages,
@@ -3873,14 +3874,75 @@ export function useOgonekStore() {
       if (!story) return
       updateStore((prev) => ({
         ...prev,
-        myStories: [story, ...(prev.myStories ?? [])].slice(0, 30),
+        myStories: [story, ...(prev.myStories ?? []).filter((s) => s.id !== story.id)].slice(0, 30),
       }))
 
       const activeId = getSnapshot().auth?.activeAccountId
       if (activeId && !activeId.startsWith('anon-') && !activeId.startsWith('acct-guest')) {
-        publishStoryToDb(activeId, story).catch((err) => {
-          console.warn('[Ogonek] Publish story to DB error:', err)
-        })
+        publishStoryToDb(activeId, story)
+          .then((res) => {
+            if (res.ok && res.story?.id) {
+              updateStore((prev) => ({
+                ...prev,
+                myStories: (prev.myStories ?? []).map((s) =>
+                  s.id === story.id
+                    ? {
+                        ...s,
+                        dbId: res.story!.id,
+                        createdAtISO: res.story!.created_at || s.createdAtISO,
+                        expiresAtISO: res.story!.expires_at || s.expiresAtISO,
+                      }
+                    : s
+                ),
+              }))
+            }
+          })
+          .catch((err) => {
+            console.warn('[Ogonek] Publish story to DB error:', err)
+          })
+      }
+    },
+    [updateStore]
+  )
+
+  /** Обновляет уже опубликованный кадр «Моей истории» и проставляет updatedAtISO */
+  const updateMyStory = useCallback(
+    (story: MyStory) => {
+      if (!story) return
+      const nowISO = new Date().toISOString()
+      const nextStory: MyStory = {
+        ...story,
+        updatedAtISO: story.updatedAtISO || nowISO,
+      }
+      updateStore((prev) => ({
+        ...prev,
+        myStories: (prev.myStories ?? []).map((s) =>
+          s.id === nextStory.id || (nextStory.dbId && s.dbId === nextStory.dbId) ? nextStory : s
+        ),
+      }))
+
+      const activeId = getSnapshot().auth?.activeAccountId
+      if (activeId && !activeId.startsWith('anon-') && !activeId.startsWith('acct-guest')) {
+        updateStoryInDb(activeId, nextStory)
+          .then((res) => {
+            if (res.ok && res.story) {
+              updateStore((prev) => ({
+                ...prev,
+                myStories: (prev.myStories ?? []).map((s) =>
+                  s.id === nextStory.id
+                    ? {
+                        ...s,
+                        dbId: res.story!.id || s.dbId,
+                        updatedAtISO: res.story!.updated_at || nextStory.updatedAtISO,
+                      }
+                    : s
+                ),
+              }))
+            }
+          })
+          .catch((err) => {
+            console.warn('[Ogonek] Update story in DB error:', err)
+          })
       }
     },
     [updateStore]
@@ -9125,6 +9187,7 @@ export function useOgonekStore() {
     markStoriesViewed,
     resetStoryViews,
     postMyStory,
+    updateMyStory,
     removeMyStory,
     clearMyStories,
     importState,
