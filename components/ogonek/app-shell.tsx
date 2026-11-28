@@ -1214,6 +1214,14 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       }
 
       const params = new URLSearchParams(window.location.search)
+      const storyId = params.get('story')
+      if (storyId) {
+        setView('home')
+        setViewProfileUserId(null)
+        window.dispatchEvent(new CustomEvent('ogonek:open-story', { detail: { storyId } }))
+        return
+      }
+
       if (params.get('modal') === 'premium') {
         setPremiumModalOpen(true)
         params.delete('modal')
@@ -1875,7 +1883,15 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     return (
       <LandingPage
         onAuthenticated={(accountId) => {
+          const storyId =
+            typeof window !== 'undefined'
+              ? new URLSearchParams(window.location.search).get('story')
+              : null
           navigate('home')
+          if (storyId && typeof window !== 'undefined') {
+            window.history.replaceState(null, '', `/app?story=${encodeURIComponent(storyId)}`)
+            window.dispatchEvent(new CustomEvent('ogonek:open-story', { detail: { storyId } }))
+          }
         }}
         onNotify={notify}
       />

@@ -2,13 +2,21 @@
 
 import { Check, ImagePlus, Loader2, Lock, Sparkles, Trash2, Upload } from 'lucide-react'
 import { useMemo, useState, type ChangeEvent } from 'react'
-import { savePhoto } from '@/lib/ogonek/photos'
+import { savePhoto, uploadDayPhotoToStorage } from '@/lib/ogonek/photos'
+import { compressToWebP } from '@/lib/ogonek/profile-media-service'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
-import { STORY_BACKGROUNDS, createPrideStory, getStoryBackground } from '@/lib/ogonek/stories'
+import {
+  getSmartStoryTypography,
+  getStoryBackground,
+  MAX_STORY_TEXT_LENGTH,
+  STORY_STUDIO_BACKGROUNDS,
+  createPrideStory,
+} from '@/lib/ogonek/stories'
 import type { MyStory, VisibilityLevel } from '@/lib/ogonek/types'
 import { normalizeVisibility, visibilityMeta } from '@/lib/ogonek/visibility'
 import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
 import { ModalShell } from './modal-shell'
+import { VerifiedBadge } from './ui'
 import { VisibilitySwitcher } from './visibility-switcher'
 
 type Props = {
@@ -58,10 +66,10 @@ export function PublishPrideStoryModal({
   onNotify,
   soundEnabled = true,
 }: Props) {
-  const [backgroundId, setBackgroundId] = useState(() => STORY_BACKGROUNDS[0].id)
+  const [backgroundId, setBackgroundId] = useState(() => STORY_STUDIO_BACKGROUNDS[1].id)
   const [photo, setPhoto] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
-  const [headline, setHeadline] = useState(() => prideText.slice(0, 120))
+  const [headline, setHeadline] = useState(() => prideText.slice(0, MAX_STORY_TEXT_LENGTH))
   const [detail, setDetail] = useState('')
   const [visibility, setVisibility] = useState<VisibilityLevel>(() =>
     normalizeVisibility(defaultVisibility)
@@ -74,6 +82,7 @@ export function PublishPrideStoryModal({
   const clampScale = typeof scale === 'number' && scale > 0 ? Math.min(10, Math.max(1, Math.round(scale))) : null
 
   const previewHeadline = headline.trim() || prideText || 'Гордость дня'
+  const smartTypo = useMemo(() => getSmartStoryTypography(previewHeadline), [previewHeadline])
   const detailFallback = `Гордость №${prideIndex + 1}${clampScale ? ` · ${clampScale}/10` : ''}${
     dayLabel ? ` · ${dayLabel}` : ''
   }`
@@ -85,8 +94,14 @@ export function PublishPrideStoryModal({
     playClick(soundEnabled)
     setUploading(true)
     try {
-      const id = await savePhoto(file)
-      setPhoto(id)
+      const { blob } = await compressToWebP(file, 1_500_000)
+      const uploaded = await uploadDayPhotoToStorage(blob, file.name || 'pride-story.webp')
+      if (uploaded.ok && uploaded.url) {
+        setPhoto(uploaded.url)
+      } else {
+        const id = await savePhoto(blob)
+        setPhoto(id)
+      }
       onNotify('Фото добавлено в кадр')
     } catch {
       onNotify('Не удалось добавить фото')
@@ -165,11 +180,7 @@ export function PublishPrideStoryModal({
                 <span className="min-w-0">
                   <span className="flex items-center gap-1 truncate text-[11px] font-extrabold text-white">
                     {displayName}
-                    {verified && (
-                      <span className="flex h-3.5 w-3.5 flex-none items-center justify-center rounded-full bg-[#1d9bf0] text-white">
-                        <Check size={8} strokeWidth={3} />
-                      </span>
-                    )}
+                    {verified && <VerifiedBadge size="xs" />}
                   </span>
                   <span className="block truncate text-[9px] text-white/60">@{username} · сторис</span>
                 </span>
@@ -182,13 +193,18 @@ export function PublishPrideStoryModal({
                 >
                   ГОРДОСТЬ ДНЯ
                 </span>
-                <span className="mb-1.5 block text-[26px] leading-[1.02]" aria-hidden="true">
-                  💪
-                </span>
-                <span className="block break-words text-[22px] font-black leading-[1.03] text-white">
+                <span
+                  className={`block break-words whitespace-pre-wrap text-white ${
+                    smartTypo.recommendGlass
+                      ? 'bg-black/45 backdrop-blur-md border border-white/15 rounded-xl p-2.5 text-[10.5px] leading-snug font-medium'
+                      : smartTypo.tier === 'medium'
+                        ? 'text-[13px] leading-snug font-bold'
+                        : 'text-[17px] leading-tight font-black'
+                  }`}
+                >
                   {previewHeadline}
                 </span>
-                <span className="mt-1.5 block text-[11px] leading-[15px] text-white/80">
+                <span className="mt-1.5 block text-[10px] leading-[13px] text-white/75">
                   {previewDetail}
                 </span>
               </div>
@@ -209,17 +225,17 @@ export function PublishPrideStoryModal({
           {/* Выбор фона */}
           <div>
             <p className="mb-2 flex items-center gap-1.5 text-[12px] font-bold text-[#71767b]">
-              <Sparkles size={13} /> Фон кадра
+              <Sparkles size={13} className="text-[#d76737]" /> Фон кадра
             </p>
             <div className="flex flex-wrap gap-2">
-              {STORY_BACKGROUNDS.map((background) => {
+              {STORY_STUDIO_BACKGROUNDS.map((background) => {
                 const active = background.id === backgroundId
                 return (
                   <button
                     key={background.id}
                     type="button"
                     className={`h-10 w-10 rounded-xl border-2 transition-transform duration-150 hover:scale-105 ${
-                      active ? 'border-white' : 'border-transparent'
+                      active ? 'border-[#d76737]' : 'border-white/10'
                     }`}
                     style={{ background: `linear-gradient(150deg, ${background.from}, ${background.to})` }}
                     onClick={() => {
@@ -239,9 +255,9 @@ export function PublishPrideStoryModal({
           <div className="flex items-center gap-2">
             <label className="flex flex-1 cursor-pointer items-center gap-2.5 rounded-xl border border-zinc-800/80 px-3 py-2.5 transition-colors hover:bg-white/[0.03]">
               {uploading ? (
-                <Loader2 size={18} className="flex-none animate-spin text-[#1d9bf0]" />
+                <Loader2 size={18} className="flex-none animate-spin text-[#d76737]" />
               ) : (
-                <ImagePlus size={18} className="flex-none text-[#1d9bf0]" />
+                <ImagePlus size={18} className="flex-none text-[#d76737]" />
               )}
               <span className="min-w-0">
                 <b className="block truncate text-[13px] font-bold text-[#e7e9ea]">
@@ -274,25 +290,28 @@ export function PublishPrideStoryModal({
 
           {/* Заголовок и подпись */}
           <label className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-bold text-[#71767b]">Заголовок кадра</span>
-            <input
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] font-bold text-[#71767b]">Текст гордости</span>
+              <span className="text-[11px] font-mono text-[#71767b]">{headline.length}/{MAX_STORY_TEXT_LENGTH}</span>
+            </div>
+            <textarea
               value={headline}
               onChange={(e) => setHeadline(e.target.value)}
-              maxLength={120}
-              placeholder="О чём твоя гордость?"
-              className="rounded-xl border border-zinc-800/80 bg-black px-3 py-2.5 text-[14px] text-[#e7e9ea] placeholder:text-[#71767b] focus:border-[#1d9bf0] focus:outline-none"
+              maxLength={MAX_STORY_TEXT_LENGTH}
+              rows={3}
+              placeholder="О чём твоя гордость? (до 600 символов)"
+              className="resize-none rounded-xl border border-zinc-800/80 bg-black px-3 py-2.5 text-[16px] sm:text-[14px] text-[#e7e9ea] placeholder:text-[#71767b] focus:border-[#d76737] focus:outline-none"
             />
           </label>
 
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] font-bold text-[#71767b]">Подпись</span>
-            <textarea
+            <input
               value={detail}
               onChange={(e) => setDetail(e.target.value)}
               maxLength={200}
-              rows={2}
               placeholder={detailFallback}
-              className="resize-none rounded-xl border border-zinc-800/80 bg-black px-3 py-2.5 text-[14px] text-[#e7e9ea] placeholder:text-[#71767b] focus:border-[#1d9bf0] focus:outline-none"
+              className="rounded-xl border border-zinc-800/80 bg-black px-3 py-2.5 text-[16px] sm:text-[14px] text-[#e7e9ea] placeholder:text-[#71767b] focus:border-[#d76737] focus:outline-none"
             />
           </label>
 
@@ -309,7 +328,7 @@ export function PublishPrideStoryModal({
 
           <button
             type="button"
-            className="mt-1 flex items-center justify-center gap-2 rounded-full bg-[#1d9bf0] px-5 py-2.5 text-[15px] font-bold text-white transition-colors hover:bg-[#1a8cd8]"
+            className="mt-1 flex items-center justify-center gap-2 rounded-full bg-[#d76737] px-5 py-2.5 text-[15px] font-bold text-black transition-colors hover:bg-[#e0784b] cursor-pointer"
             onClick={handlePublish}
           >
             <Upload size={17} />

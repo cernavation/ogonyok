@@ -12,13 +12,22 @@ import { syncSupabaseAuthNow } from '@/lib/ogonek/use-ogonek-store'
 export default function LoginPage() {
   const router = useRouter()
 
+  const getSafeRedirect = () => {
+    if (typeof window === 'undefined') return '/app'
+    const raw = new URLSearchParams(window.location.search).get('redirect') || ''
+    if (raw.startsWith('/app') && !raw.startsWith('//')) {
+      return raw
+    }
+    return '/app'
+  }
+
   React.useEffect(() => {
     let active = true
     ;(async () => {
       const synced = await syncSupabaseAuthNow()
       const session = synced ? { authenticated: true } : await resolveBrowserSession()
       if (active && session.authenticated) {
-        window.location.replace('/app')
+        window.location.replace(getSafeRedirect())
       }
     })()
     return () => {
@@ -27,7 +36,7 @@ export default function LoginPage() {
   }, [])
 
   const handleAuthenticated = (accountId: string) => {
-    window.location.href = '/app'
+    window.location.href = getSafeRedirect()
   }
 
   return (

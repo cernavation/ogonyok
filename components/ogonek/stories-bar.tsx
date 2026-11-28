@@ -2,7 +2,7 @@
 
 import { AnimatePresence } from 'framer-motion'
 import { Check, Eye, Plus, RefreshCw, Sparkles } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FRIEND_PROFILES, getFriend } from '@/lib/ogonek/friends'
 import { playClick } from '@/lib/ogonek/sound'
 import {
@@ -16,10 +16,16 @@ import {
 import { buildFriendDigest } from '@/lib/ogonek/story-digest'
 import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import type { MyStory } from '@/lib/ogonek/types'
 import { calculateStreak } from '@/lib/ogonek/streak'
 import { getInitials } from '@/lib/ogonek/initials'
 import dynamic from 'next/dynamic'
-import { getActiveStories, subscribeToStories, type StoryRecord } from '@/lib/supabase/api'
+import {
+  getActiveStories,
+  getStoryByIdFromDb,
+  subscribeToStories,
+  type StoryRecord,
+} from '@/lib/supabase/api'
 import { UserAvatar, VerifiedBadge } from './ui'
 
 // Динамические импорты модалок историй (Zero Lag)
@@ -29,6 +35,10 @@ const StoryComposerModal = dynamic(
 )
 const StoryViewerModal = dynamic(
   () => import('./story-viewer-modal').then((m) => m.StoryViewerModal),
+  { ssr: false }
+)
+const StoryAllGridModal = dynamic(
+  () => import('./story-all-grid-modal').then((m) => m.StoryAllGridModal),
   { ssr: false }
 )
 
@@ -56,6 +66,7 @@ export function StoriesBar({
     markStoriesViewed,
     resetStoryViews,
     postMyStory,
+    updateMyStory,
     removeMyStory,
     toggleReaction,
     getMyReactionsFor,
@@ -64,7 +75,12 @@ export function StoriesBar({
   } = useOgonekStore()
 
   const [viewerIndex, setViewerIndex] = useState<number | null>(null)
+  const [viewerSlideIndex, setViewerSlideIndex] = useState<number>(0)
   const [composerOpen, setComposerOpen] = useState(false)
+  const [editingStory, setEditingStory] = useState<MyStory | null>(null)
+  const [allGridOpen, setAllGridOpen] = useState(false)
+  const [deepLinkStory, setDeepLinkStory] = useState<ViewableStory | null>(null)
+  const handledDeepLinkRef = useRef<string | null>(null)
 
   const profile = state.profile
   const myAvatarSrc = usePhotoUrl(profile.avatarImage)
@@ -73,8 +89,9 @@ export function StoriesBar({
   const currentUserId = state.auth?.activeAccountId ?? null
 
   const [remoteStories, setRemoteStories] = useState<StoryRecord[]>([])
+  const [remoteLoaded, setRemoteLoaded] = useState(false)
 
-  // Загрузка активных сторис (< 20 часов) из базы Supabase + Realtime подписка
+  // Загрузка активных сторис (12ч/24ч/48ч) из базы Supabase + Realtime подписка
   useEffect(() => {
     let cancelled = false
     const load = async () => {
@@ -82,8 +99,11 @@ export function StoriesBar({
         const list = await getActiveStories()
         if (!cancelled) {
           setRemoteStories(list)
+          setRemoteLoaded(true)
         }
-      } catch {}
+      } catch {
+        if (!cancelled) setRemoteLoaded(true)
+      }
     }
 
     load()
@@ -97,37 +117,63 @@ export function StoriesBar({
     }
   }, [])
 
-  // Активные личные сторис (< 20 часов)
+  // Активные личные сторис (учитываем индивидуальный expiresAtISO: 12ч / 24ч / 48ч)
   const activeMyStories = useMemo(() => {
-    const twentyHoursAgo = Date.now() - 20 * 60 * 60 * 1000
-    const localActive = (state.myStories ?? []).filter((s) => {
-      const ts = new Date(s.createdAtISO).getTime()
-      return !Number.isNaN(ts) && ts >= twentyHoursAgo
-    })
+    const now = Date.now()
+    const defaultLifetimeMs = 24 * 60 * 60 * 1000
+    const localActive = (state.myStories ?? [])
+      .filter((s) => {
+        const createdTs = new Date(s.createdAtISO).getTime()
+        if (Number.isNaN(createdTs)) return false
+        const expiresTs = s.expiresAtISO
+          ? new Date(s.expiresAtISO).getTime()
+          : createdTs + (s.lifetimeHours ? s.lifetimeHours * 60 * 60 * 1000 : defaultLifetimeMs)
+        return !Number.isNaN(expiresTs) && expiresTs > now
+      })
+      .map((s) => ({ ...s }))
 
-    // Дополняем серверными личными сторис (если зашли с другого устройства)
+    // Дополняем и синхронизируем серверными личными сторис (dbId, updatedAtISO, canvasData)
     if (currentUserId) {
       const remoteMine = remoteStories.filter((s) => s.user_id === currentUserId)
       for (const r of remoteMine) {
-        const id = r.client_id || r.id
-        if (!localActive.some((l) => l.id === id)) {
-          localActive.push({
-            id,
-            emoji: r.emoji,
-            kicker: r.kicker,
-            headline: r.headline,
-            detail: r.detail,
-            from: r.from_color,
-            to: r.to_color,
-            accent: r.accent,
-            photo: r.photo ?? null,
-            backgroundId: r.background_id ?? undefined,
-            sourceDayId: r.source_day_id ?? null,
-            sourcePrideIndex: r.source_pride_index ?? null,
-            visibility: (r.visibility as any) || 'public',
-            createdAtISO: r.created_at,
-          })
+        const clientOrDbId = r.client_id || r.id
+        const existingIdx = localActive.findIndex(
+          (l) => l.id === clientOrDbId || l.id === r.id || l.dbId === r.id
+        )
+        if (existingIdx >= 0) {
+          localActive[existingIdx] = {
+            ...localActive[existingIdx],
+            dbId: localActive[existingIdx].dbId || r.id,
+            updatedAtISO: localActive[existingIdx].updatedAtISO ?? r.updated_at ?? null,
+            expiresAtISO: localActive[existingIdx].expiresAtISO ?? r.expires_at ?? undefined,
+          }
+          continue
         }
+        const createdTs = new Date(r.created_at).getTime()
+        const expiresTs = r.expires_at ? new Date(r.expires_at).getTime() : createdTs + defaultLifetimeMs
+        if (Number.isNaN(expiresTs) || expiresTs <= now) continue
+        localActive.push({
+          id: clientOrDbId,
+          dbId: r.id,
+          emoji: r.emoji,
+          kicker: r.kicker,
+          headline: r.headline,
+          detail: r.detail,
+          from: r.from_color,
+          to: r.to_color,
+          accent: r.accent,
+          photo: r.photo ?? null,
+          backgroundId: r.background_id ?? undefined,
+          background: r.background ?? r.background_id ?? null,
+          ambientEmojis: r.ambient_emojis ?? [],
+          canvasData: r.canvas_data ?? null,
+          sourceDayId: r.source_day_id ?? null,
+          sourcePrideIndex: r.source_pride_index ?? null,
+          visibility: (r.visibility as any) || 'public',
+          createdAtISO: r.created_at,
+          updatedAtISO: r.updated_at ?? null,
+          expiresAtISO: r.expires_at,
+        })
       }
     }
 
@@ -138,45 +184,25 @@ export function StoriesBar({
 
   const isDemo = process.env.NEXT_PUBLIC_DEMO_MODE === '1'
 
-  // Превращаем удалённые активные сторис других пользователей в ViewableStory
-  const remoteViewables = useMemo(() => {
-    const twentyHoursAgo = Date.now() - 20 * 60 * 60 * 1000
-    const now = Date.now()
-
-    // Исключаем свои сторис и просроченные (> 20 часов)
-    const others = remoteStories.filter((s) => {
-      if (currentUserId && s.user_id === currentUserId) return false
-      const createdTs = new Date(s.created_at).getTime()
-      const expiresTs = s.expires_at ? new Date(s.expires_at).getTime() : createdTs + 20 * 60 * 60 * 1000
-      return createdTs >= twentyHoursAgo && expiresTs > now
-    })
-
-    const byUser = new Map<string, StoryRecord[]>()
-    for (const s of others) {
-      const list = byUser.get(s.user_id) || []
-      list.push(s)
-      byUser.set(s.user_id, list)
-    }
-
-    const result: ViewableStory[] = []
-    for (const [userId, stories] of byUser.entries()) {
-      const author = stories[0].author
-      const name = author?.display_name || author?.username || 'Друг'
-      const username = author?.username || 'user'
+  const buildRemoteViewableGroup = useCallback(
+    (userId: string, storiesList: StoryRecord[], kindOverride?: 'mine' | 'friend'): ViewableStory => {
+      const author = storiesList[0]?.author
+      const isMine = kindOverride === 'mine' || (!!currentUserId && userId === currentUserId)
+      const name = isMine ? profile.displayName : author?.display_name || author?.username || 'Друг'
+      const username = isMine ? profile.username : author?.username || 'user'
       const initials = getInitials(name, username)
       const avatarUrl = author?.avatar_image || author?.avatar_url || null
-      const avatarColor = author?.avatar_color || '#FF5C00'
-      const verified = Boolean(author?.verified)
+      const avatarColor = isMine ? profile.avatarColor : author?.avatar_color || '#d76737'
+      const verified = isMine ? Boolean(profile.verified) : Boolean(author?.verified)
 
-      // Сортировка по времени
-      const sorted = [...stories].sort(
+      const sorted = [...storiesList].sort(
         (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
       )
 
-      result.push({
-        id: `remote-story-${userId}`,
-        kind: 'friend',
-        friendId: userId,
+      return {
+        id: isMine ? 'my-story' : `remote-story-${userId}`,
+        kind: isMine ? 'mine' : 'friend',
+        friendId: isMine ? undefined : userId,
         name,
         username,
         initials,
@@ -185,7 +211,8 @@ export function StoriesBar({
         verified,
         postedLabel: formatStoryAge(sorted[sorted.length - 1].created_at),
         slides: sorted.map((s) => ({
-          id: s.id,
+          id: s.client_id || s.id,
+          dbId: s.id,
           emoji: s.emoji || '🔥',
           kicker: s.kicker || '',
           headline: s.headline || '',
@@ -194,6 +221,13 @@ export function StoriesBar({
           to: s.to_color || '#7a2f0c',
           accent: s.accent || '#ffa600',
           photo: s.photo ?? null,
+          background: s.background ?? s.background_id ?? null,
+          ambientEmojis: s.ambient_emojis ?? [],
+          canvasData: s.canvas_data ?? null,
+          createdAtISO: s.created_at,
+          updatedAtISO: s.updated_at ?? null,
+          expiresAtISO: s.expires_at ?? null,
+          visibility: (s.visibility as any) || 'public',
         })),
         digest: buildFriendDigest({
           id: userId,
@@ -211,11 +245,38 @@ export function StoriesBar({
           lastSeenAt: author?.last_seen_at || null,
           presence: 'offline',
         }),
-      })
+      }
+    },
+    [currentUserId, profile.displayName, profile.username, profile.avatarColor, profile.verified]
+  )
+
+  // Превращаем удалённые активные сторис других пользователей в ViewableStory
+  const remoteViewables = useMemo(() => {
+    const now = Date.now()
+    const defaultLifetimeMs = 24 * 60 * 60 * 1000
+
+    // Исключаем свои сторис и просроченные
+    const others = remoteStories.filter((s) => {
+      if (currentUserId && s.user_id === currentUserId) return false
+      const createdTs = new Date(s.created_at).getTime()
+      const expiresTs = s.expires_at ? new Date(s.expires_at).getTime() : createdTs + defaultLifetimeMs
+      return !Number.isNaN(expiresTs) && expiresTs > now
+    })
+
+    const byUser = new Map<string, StoryRecord[]>()
+    for (const s of others) {
+      const list = byUser.get(s.user_id) || []
+      list.push(s)
+      byUser.set(s.user_id, list)
+    }
+
+    const result: ViewableStory[] = []
+    for (const [userId, stories] of byUser.entries()) {
+      result.push(buildRemoteViewableGroup(userId, stories, 'friend'))
     }
 
     return result
-  }, [remoteStories, currentUserId])
+  }, [remoteStories, currentUserId, buildRemoteViewableGroup])
 
   // В обычном режиме показываем только реальные подписки; демо-персонажи только при NEXT_PUBLIC_DEMO_MODE=1
   const friendStories = useMemo(() => {
@@ -306,6 +367,8 @@ export function StoriesBar({
   const openFriendStory = useCallback(
     (friendId: string) => {
       playClick(soundEnabled)
+      setDeepLinkStory(null)
+      setViewerSlideIndex(0)
       const index = viewables.findIndex((v) => v.friendId === friendId)
       if (index >= 0) setViewerIndex(index)
     },
@@ -314,7 +377,10 @@ export function StoriesBar({
 
   const openMyStory = useCallback(() => {
     playClick(soundEnabled)
+    setDeepLinkStory(null)
+    setViewerSlideIndex(0)
     if (myStories.length === 0) {
+      setEditingStory(null)
       setComposerOpen(true)
       return
     }
@@ -323,12 +389,97 @@ export function StoriesBar({
 
   const openAll = useCallback(() => {
     playClick(soundEnabled)
-    if (viewables.length === 0) {
-      setComposerOpen(true)
-      return
+    setAllGridOpen(true)
+  }, [soundEnabled])
+
+  const handleCloseViewer = useCallback(() => {
+    setViewerIndex(null)
+    setDeepLinkStory(null)
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search)
+      if (params.has('story')) {
+        params.delete('story')
+        const search = params.toString() ? `?${params.toString()}` : ''
+        window.history.replaceState(null, '', `${window.location.pathname}${search}`)
+      }
     }
-    setViewerIndex(0)
-  }, [viewables.length, soundEnabled])
+  }, [])
+
+  const handleEditStory = useCallback(
+    (targetStory: MyStory) => {
+      playClick(soundEnabled)
+      setViewerIndex(null)
+      setDeepLinkStory(null)
+      const matched =
+        myStories.find(
+          (m) =>
+            m.id === targetStory.id ||
+            (targetStory.dbId && (m.dbId === targetStory.dbId || m.id === targetStory.dbId))
+        ) || targetStory
+      setEditingStory(matched)
+      setComposerOpen(true)
+    },
+    [myStories, soundEnabled]
+  )
+
+  const openDeepLinkedStory = useCallback(
+    async (storyId: string) => {
+      const clean = storyId.trim()
+      if (!clean) return
+
+      for (let vi = 0; vi < viewables.length; vi++) {
+        const si = viewables[vi].slides.findIndex((sl) => sl.id === clean || sl.dbId === clean)
+        if (si >= 0) {
+          setDeepLinkStory(null)
+          setViewerSlideIndex(si)
+          setViewerIndex(vi)
+          return
+        }
+      }
+
+      if (!remoteLoaded) return
+      const record = await getStoryByIdFromDb(clean)
+      if (!record) {
+        onNotify('Сторис не найдена или срок её показа истёк')
+        return
+      }
+      const isMine = !!currentUserId && record.user_id === currentUserId
+      const built = buildRemoteViewableGroup(record.user_id, [record], isMine ? 'mine' : 'friend')
+      setViewerIndex(null)
+      setViewerSlideIndex(0)
+      setDeepLinkStory(built)
+    },
+    [viewables, remoteLoaded, currentUserId, buildRemoteViewableGroup, onNotify]
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const paramStoryId = new URLSearchParams(window.location.search).get('story')
+    if (paramStoryId && handledDeepLinkRef.current !== paramStoryId) {
+      const inViewables = viewables.some((v) =>
+        v.slides.some((sl) => sl.id === paramStoryId || sl.dbId === paramStoryId)
+      )
+      if (inViewables || remoteLoaded) {
+        handledDeepLinkRef.current = paramStoryId
+        void openDeepLinkedStory(paramStoryId)
+      }
+    }
+  }, [viewables, remoteLoaded, openDeepLinkedStory])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onOpenStoryEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ storyId?: string }>).detail
+      if (detail?.storyId) {
+        handledDeepLinkRef.current = detail.storyId
+        void openDeepLinkedStory(detail.storyId)
+      }
+    }
+    window.addEventListener('ogonek:open-story', onOpenStoryEvent as EventListener)
+    return () => {
+      window.removeEventListener('ogonek:open-story', onOpenStoryEvent as EventListener)
+    }
+  }, [openDeepLinkedStory])
 
   const handleMarkAll = useCallback(() => {
     playClick(soundEnabled)
@@ -478,16 +629,47 @@ export function StoriesBar({
       )}
 
       <AnimatePresence>
+        {allGridOpen && (
+          <StoryAllGridModal
+            stories={viewables}
+            viewedStoryIds={viewedStoryIds}
+            myAvatarSrc={myAvatarSrc}
+            currentUserId={currentUserId}
+            onOpenStory={(storyIdx, slideIdx = 0) => {
+              setAllGridOpen(false)
+              setDeepLinkStory(null)
+              setViewerSlideIndex(slideIdx)
+              setViewerIndex(storyIdx)
+            }}
+            onCreateStory={() => {
+              setAllGridOpen(false)
+              setEditingStory(null)
+              setComposerOpen(true)
+            }}
+            onClose={() => setAllGridOpen(false)}
+            soundEnabled={soundEnabled}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
         {composerOpen && (
           <StoryComposerModal
             context={storyContext}
             myStories={myStories}
+            myDays={state.days}
+            editingStory={editingStory}
             myAvatarSrc={myAvatarSrc}
             displayName={profile.displayName}
             username={profile.username}
+            verified={profile.verified}
             onPublish={postMyStory}
+            onUpdate={updateMyStory}
             onDelete={removeMyStory}
-            onClose={() => setComposerOpen(false)}
+            onClose={() => {
+              setComposerOpen(false)
+              setEditingStory(null)
+            }}
             onNotify={onNotify}
             soundEnabled={soundEnabled}
           />
@@ -495,14 +677,17 @@ export function StoriesBar({
       </AnimatePresence>
 
       <AnimatePresence>
-        {viewerIndex !== null && viewables.length > 0 && (
+        {(deepLinkStory !== null || (viewerIndex !== null && viewables.length > 0)) && (
           <StoryViewerModal
-            stories={viewables}
-            startIndex={viewerIndex}
+            stories={deepLinkStory ? [deepLinkStory] : viewables}
+            startIndex={deepLinkStory ? 0 : (viewerIndex ?? 0)}
+            startSlideIndex={deepLinkStory ? 0 : viewerSlideIndex}
             myAvatarSrc={myAvatarSrc}
-            onClose={() => setViewerIndex(null)}
+            currentUserId={currentUserId}
+            onClose={handleCloseViewer}
             onOpenUserProfile={onOpenProfile}
             onStoryViewed={markStoryViewed}
+            onEditStory={handleEditStory}
             onDeleteStory={removeMyStory}
             onToggleReaction={toggleReaction}
             myReactionsFor={getMyReactionsFor}
