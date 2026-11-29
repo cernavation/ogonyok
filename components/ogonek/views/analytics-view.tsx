@@ -2,12 +2,11 @@
 
 import { ArrowLeft, BarChart2, Share2, Sparkles } from 'lucide-react'
 import dynamic from 'next/dynamic'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { normalizeTier } from '@/lib/ogonek/permissions'
 import { playClick } from '@/lib/ogonek/sound'
 import {
   STATS_PERIOD_OPTIONS,
-  buildYearHeatmap,
   computePeriodStats,
   type StatsPeriod,
 } from '@/lib/ogonek/stats-2'
@@ -19,7 +18,7 @@ import {
   ScoreDynamicsChart,
   StatsKpiRow,
   WeekdayRhythmChart,
-  YearHeatmap,
+  WinlogActivityCity,
 } from '../analytics'
 import { Lightbox } from '../lightbox'
 
@@ -76,7 +75,30 @@ export function AnalyticsView({
     [effectiveDays, period, unifiedStreak]
   )
 
-  const yearHeatmap = useMemo(() => buildYearHeatmap(effectiveDays), [effectiveDays])
+  const [vaultMilestoneNumbers, setVaultMilestoneNumbers] = useState<number[]>([])
+  const activeAccountId = state.auth?.activeAccountId
+
+  useEffect(() => {
+    if (!activeAccountId || activeAccountId.startsWith('anon-') || activeAccountId.startsWith('acct-guest')) {
+      setVaultMilestoneNumbers([])
+      return
+    }
+    let active = true
+    fetch(`/api/milestones/vault?userId=${encodeURIComponent(activeAccountId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active || !json?.success || !Array.isArray(json.milestones)) return
+        const nums = json.milestones
+          .filter((m: any) => Boolean(m?.saved_to_vault))
+          .map((m: any) => Number(m?.day_number || m?.milestone_number))
+          .filter((n: number) => Number.isFinite(n) && n > 0)
+        setVaultMilestoneNumbers(nums)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [activeAccountId])
 
   const handleOpenDayById = (dayId: number) => {
     const match = effectiveDays.find((d) => d.id === dayId)
@@ -159,8 +181,16 @@ export function AnalyticsView({
         {/* 2. Top KPI Row (2x2 mobile, 4-col desktop) */}
         <StatsKpiRow stats={periodStats} />
 
-        {/* 3. Interactive 365-Day Heatmap */}
-        <YearHeatmap heatmap={yearHeatmap} onOpenDay={handleOpenDayById} />
+        {/* 3. Interactive 2D/3D Isometric City & Year Activity Heatmap */}
+        <WinlogActivityCity
+          days={effectiveDays}
+          evidenceItems={state.evidenceItems ?? []}
+          verifiedAchievements={state.verifiedAchievements ?? []}
+          vaultMilestoneNumbers={vaultMilestoneNumbers}
+          defaultView="3d"
+          onOpenDay={handleOpenDayById}
+          soundEnabled={soundEnabled}
+        />
 
         {/* 4. Smooth SVG Trend Chart + Weekday Rhythm Bar Chart */}
         <div className="grid grid-cols-1 sm:grid-cols-[1.35fr_1fr] gap-3">
