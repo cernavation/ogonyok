@@ -34,6 +34,7 @@ import { PremiumView } from './views/premium-view'
 import { LandingPage } from './landing/landing-page'
 import { ChatWindow } from './messenger/chat-window'
 import { FullscreenMessenger } from './messenger/fullscreen-messenger'
+import { MessengerErrorBoundary } from './messenger/messenger-error-boundary'
 import { CallErrorBoundary } from './messenger/call-error-boundary'
 import { FriendsModal } from './friends/friends-modal'
 import { FriendsModalErrorBoundary } from './friends/friends-modal-error-boundary'
@@ -1235,6 +1236,9 @@ export function AppShell({
     notify('Журнал разблокирован')
   }, [notify])
 
+  const chatThreadsRef = useRef(state.chatThreads)
+  chatThreadsRef.current = state.chatThreads
+
   const resolveUsernameSync = useCallback(
     (targetId?: string | null): string | null => {
       if (!targetId) return null
@@ -1244,11 +1248,11 @@ export function AppShell({
       if (cached?.username) return cached.username
       const friend = getFriend(clean)
       if (friend?.username) return friend.username
-      const threadMeta = state.chatThreads?.[clean]?.peerMeta
+      const threadMeta = chatThreadsRef.current?.[clean]?.peerMeta
       if (threadMeta?.username) return threadMeta.username
       return null
     },
-    [state.chatThreads]
+    []
   )
 
   const navigate = useCallback(
@@ -1317,6 +1321,8 @@ export function AppShell({
     window.addEventListener('ogonek:navigate-view', handler)
     return () => window.removeEventListener('ogonek:navigate-view', handler)
   }, [navigate])
+
+  const hasSyncedInitialRouteRef = useRef(false)
 
   // Инициализация маршрута из чистых URL (/feed, /messages/winlog, /u/username...)
   // и поддержка старых URL (/app?view=..., /chats/...) + кнопок Назад/Вперёд
@@ -1391,7 +1397,10 @@ export function AppShell({
       }
     }
 
-    syncRouteFromLocation(false)
+    if (!hasSyncedInitialRouteRef.current) {
+      hasSyncedInitialRouteRef.current = true
+      syncRouteFromLocation(false)
+    }
     const onPopState = () => syncRouteFromLocation(true)
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
@@ -2015,6 +2024,7 @@ export function AppShell({
       analytics: (
         <AnalyticsView
           days={state.days}
+          streak={streakState.streak}
           onNavigate={navigate}
           onSelectDay={handleSelectDay}
           onNotify={notify}
@@ -2212,17 +2222,19 @@ export function AppShell({
 
             {view === 'messages' ? (
               <div className="flex-1 min-w-0 h-[100dvh] overflow-hidden border-r border-[var(--line)]">
-                <FullscreenMessenger
-                  embedded={true}
-                  initialThreadId={activeChatThreadId ?? undefined}
-                  currentUserId={currentUser?.id || state.auth?.activeAccountId || 'local-user'}
-                  onNavigate={navigate}
-                  onCompose={() => setComposer(true)}
-                  onOpenProfile={() => navigate('profile')}
-                  onOpenAuth={openAuth}
-                  onFocusIntentions={handleFocusIntentions}
-                  onActiveThreadChange={setActiveChatThreadId}
-                />
+                <MessengerErrorBoundary onNavigateHome={() => navigate('home')}>
+                  <FullscreenMessenger
+                    embedded={true}
+                    initialThreadId={activeChatThreadId ?? undefined}
+                    currentUserId={currentUser?.id || state.auth?.activeAccountId || 'local-user'}
+                    onNavigate={navigate}
+                    onCompose={() => setComposer(true)}
+                    onOpenProfile={() => navigate('profile')}
+                    onOpenAuth={openAuth}
+                    onFocusIntentions={handleFocusIntentions}
+                    onActiveThreadChange={setActiveChatThreadId}
+                  />
+                </MessengerErrorBoundary>
               </div>
             ) : view === 'premium' ? (
               <section

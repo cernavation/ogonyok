@@ -38,6 +38,8 @@ const MonthlyKpiPanel = dynamic(() => import('../analytics/monthly-kpi-panel').t
 
 type Props = {
   days?: Day[]
+  /** Единый источник правды стрика (закрытые дни), синхронизированный с RightRail */
+  streak?: number
   onNavigate: (view: ViewId) => void
   onSelectDay?: (dayId: number) => void
   onNotify?: (message: string) => void
@@ -46,6 +48,7 @@ type Props = {
 
 export function AnalyticsView({
   days = [],
+  streak: streakProp,
   onNavigate,
   onNotify,
   soundEnabled = true,
@@ -67,10 +70,11 @@ export function AnalyticsView({
   const isFree = !isUltra && effectiveTier === 'free'
 
   const realStreak = useMemo(() => {
-    const fromDays = calculateStreak(days)
-    const fromProfile = state.profile?.streak_count || (state.profile as any)?.streak || 0
-    return Math.max(fromDays, fromProfile)
-  }, [days, state.profile?.streak_count, (state.profile as any)?.streak])
+    if (typeof streakProp === 'number' && Number.isFinite(streakProp)) {
+      return streakProp
+    }
+    return days.length || calculateStreak(days)
+  }, [streakProp, days])
 
   const streakInfo = useMemo(() => {
     const dates = new Set<string>()
@@ -80,7 +84,7 @@ export function AnalyticsView({
       }
     }
     const computed = computeStreak(dates, new Date())
-    const currentStreak = Math.max(realStreak, computed.streak)
+    const currentStreak = realStreak
     const bestStreak = Math.max(computed.best, currentStreak)
     return {
       ...computed,

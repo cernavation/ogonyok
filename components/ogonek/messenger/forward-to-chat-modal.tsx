@@ -253,7 +253,7 @@ export function ForwardToChatModal({
                     {friendSet.has(friend.id) && <em className="forward-row__tag">друг</em>}
                   </span>
                   <span className="forward-row__sub" style={{ color: status.color }}>
-                    {status.shortLabel} · {hasThread ? `${thread.messages.length} сообщ.` : 'нет переписки'}
+                    {status.shortLabel} · {hasThread ? `${(Array.isArray(thread?.messages) ? thread.messages : []).length} сообщ.` : 'нет переписки'}
                   </span>
                 </span>
                 <span className={`forward-check ${checked ? 'is-on' : ''}`} aria-hidden="true">

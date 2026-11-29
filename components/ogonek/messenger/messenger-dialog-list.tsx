@@ -113,7 +113,7 @@ export function MessengerDialogList({
   const allThreadIds = useMemo(() => Object.keys(threads || {}), [threads])
   const currentUserId = state.auth?.activeAccountId || currentUser?.id || null
   const msgRequests = useMessageRequests(currentUserId)
-  const incomingRequests = msgRequests.incoming
+  const incomingRequests = Array.isArray(msgRequests?.incoming) ? msgRequests.incoming : []
 
   useEffect(() => {
     if (activeThreadId?.startsWith('req:') && incomingRequests.length > 0) {
@@ -456,6 +456,9 @@ export function MessengerDialogList({
 
           <div className="flex-1 overflow-y-auto divide-y divide-white/[0.08]">
             {incomingRequests.map((req) => {
+              if (!req) return null
+              const peerName = req.peer?.name || 'Пользователь'
+              const peerUsername = req.peer?.username || 'user'
               const reqThreadId = `req:${req.id}`
               const isSelected = activeThreadId === reqThreadId
               return (
@@ -473,22 +476,22 @@ export function MessengerDialogList({
                 >
                   <ChatAvatar
                     friendId={req.senderId}
-                    fallbackAvatar={req.peer.avatarUrl}
-                    fallbackName={req.peer.name}
+                    fallbackAvatar={req.peer?.avatarUrl || null}
+                    fallbackName={peerName}
                     size={48}
                     ringColor="#060608"
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <span className="text-[14px] font-bold text-white truncate flex items-center gap-1">
-                        <span className="truncate">{req.peer.name}</span>
-                        {req.peer.verified && <VerifiedBadge size="xs" />}
+                        <span className="truncate">{peerName}</span>
+                        {req.peer?.verified && <VerifiedBadge size="xs" />}
                       </span>
                       <span className="text-[11px] font-semibold text-[#d76737] shrink-0">
                         Запрос
                       </span>
                     </div>
-                    <p className="text-[12px] text-white/50 truncate">@{req.peer.username}</p>
+                    <p className="text-[12px] text-white/50 truncate">@{peerUsername}</p>
                     <p className="text-[13px] text-white/75 truncate mt-0.5">
                       {req.introText || 'Хочет начать переписку'}
                     </p>

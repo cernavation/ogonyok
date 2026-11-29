@@ -224,7 +224,8 @@ export function StoryViewerModal({
   const recordedViewsRef = useRef<Set<string>>(new Set())
 
   const story = safeStories[Math.min(storyIndex, Math.max(safeStories.length - 1, 0))]
-  const slide = story?.slides[Math.min(slideIndex, Math.max(story.slides.length - 1, 0))]
+  const storySlides = Array.isArray(story?.slides) ? story.slides : []
+  const slide = storySlides[Math.min(slideIndex, Math.max(storySlides.length - 1, 0))]
   const digest = story?.digest
   const photos = digest?.photos ?? []
   const realStoryId = slide ? getRealStoryId(slide) : ''
@@ -351,8 +352,9 @@ export function StoryViewerModal({
       setProgress(0)
     } else if (storyIndex > 0) {
       const prevStory = safeStories[storyIndex - 1]
+      const prevSlides = Array.isArray(prevStory?.slides) ? prevStory.slides : []
       setStoryIndex((i) => i - 1)
-      setSlideIndex(Math.max(0, prevStory.slides.length - 1))
+      setSlideIndex(Math.max(0, prevSlides.length - 1))
       setProgress(0)
     } else {
       setProgress(0)

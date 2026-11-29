@@ -400,10 +400,11 @@ export function MessengerChatPane({
 
   // Непрочитанные сообщения для разделителя и кнопки «Вниз»
   const unreadCountNumber = useMemo(() => {
-    if (!thread || !thread.messages) return 0
-    const readAtMs = thread.readAtISO ? new Date(thread.readAtISO).getTime() : 0
-    return thread.messages.filter(
-      (m) => m.authorId !== 'me' && !m.system && new Date(m.createdAtISO).getTime() > readAtMs
+    const msgs = Array.isArray(thread?.messages) ? thread.messages : []
+    if (msgs.length === 0) return 0
+    const readAtMs = thread?.readAtISO ? new Date(thread.readAtISO).getTime() : 0
+    return msgs.filter(
+      (m) => m && m.authorId !== 'me' && !m.system && m.createdAtISO && new Date(m.createdAtISO).getTime() > readAtMs
     ).length
   }, [thread])
 
@@ -412,10 +413,11 @@ export function MessengerChatPane({
   const [firstUnreadMessageId, setFirstUnreadMessageId] = useState<string | null>(() => {
     if (!friendId || isPridayChat(friendId)) return null
     const initThread = threadOf(state.chatThreads ?? {}, friendId)
-    if (!initThread.messages) return null
+    const initMsgs = Array.isArray(initThread?.messages) ? initThread.messages : []
+    if (initMsgs.length === 0) return null
     const readAtMs = initThread.readAtISO ? new Date(initThread.readAtISO).getTime() : 0
-    const firstUnread = initThread.messages.find(
-      (m) => m && m.authorId !== 'me' && !m.system && !m.read && new Date(m.createdAtISO).getTime() > readAtMs
+    const firstUnread = initMsgs.find(
+      (m) => m && m.authorId !== 'me' && !m.system && !m.read && m.createdAtISO && new Date(m.createdAtISO).getTime() > readAtMs
     )
     return firstUnread ? firstUnread.id : null
   })
@@ -426,9 +428,10 @@ export function MessengerChatPane({
       return
     }
     const initThread = threadOf(state.chatThreads ?? {}, friendId)
-    const readAtMs = initThread.readAtISO ? new Date(initThread.readAtISO).getTime() : 0
-    const firstUnread = (initThread.messages ?? []).find(
-      (m) => m && m.authorId !== 'me' && !m.system && !m.read && new Date(m.createdAtISO).getTime() > readAtMs
+    const initMsgs = Array.isArray(initThread?.messages) ? initThread.messages : []
+    const readAtMs = initThread?.readAtISO ? new Date(initThread.readAtISO).getTime() : 0
+    const firstUnread = initMsgs.find(
+      (m) => m && m.authorId !== 'me' && !m.system && !m.read && m.createdAtISO && new Date(m.createdAtISO).getTime() > readAtMs
     )
     setFirstUnreadMessageId(firstUnread ? firstUnread.id : null)
     // eslint-disable-next-line react-hooks/exhaustive-deps

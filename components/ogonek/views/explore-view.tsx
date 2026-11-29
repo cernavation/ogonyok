@@ -174,10 +174,10 @@ export function ExploreView({
   // Извлечение РЕАЛЬНЫХ тегов из опубликованных дней
   const realTags: ExploreTag[] = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const day of days) {
-      if (Array.isArray(day.tags)) {
+    for (const day of (Array.isArray(days) ? days : [])) {
+      if (Array.isArray(day?.tags)) {
         for (const raw of day.tags) {
-          const clean = (raw || '').trim()
+          const clean = typeof raw === 'string' ? raw.trim() : ''
           if (clean) {
             const formatted = clean.startsWith('#') ? clean : `#${clean}`
             counts.set(formatted, (counts.get(formatted) ?? 0) + 1)
@@ -230,17 +230,21 @@ export function ExploreView({
 
   // Записи дневника, подходящие под поиск или выбранный тег
   const ownResults = useMemo(() => {
+    const safeDays = Array.isArray(days) ? days : []
     const q = normalizeExploreQuery(query)
     if (q) {
-      return days
+      return safeDays
         .filter((day) => {
-          if (normalizeExploreQuery(day.title).includes(q)) return true
-          if (day.tags?.some((t) => normalizeExploreQuery(t).includes(q))) return true
-          if (day.prides?.some((p) => normalizeExploreQuery(p.text).includes(q))) return true
+          if (!day) return false
+          if (day.title && normalizeExploreQuery(day.title).includes(q)) return true
+          if (Array.isArray(day.tags) && day.tags.some((t) => typeof t === 'string' && normalizeExploreQuery(t).includes(q))) return true
+          if (Array.isArray(day.prides) && day.prides.some((p) => p?.text && normalizeExploreQuery(p.text).includes(q))) return true
           if (
-            day.gratitudes?.some((g) =>
-              normalizeExploreQuery(typeof g === 'string' ? g : g.text).includes(q)
-            )
+            Array.isArray(day.gratitudes) &&
+            day.gratitudes.some((g) => {
+              const gText = typeof g === 'string' ? g : g?.text
+              return Boolean(gText && normalizeExploreQuery(gText).includes(q))
+            })
           ) {
             return true
           }
@@ -251,8 +255,8 @@ export function ExploreView({
 
     if (activeTag) {
       const target = normalizeExploreQuery(activeTag)
-      return days.filter((d) =>
-        d.tags?.some((t) => normalizeExploreQuery(t) === target)
+      return safeDays.filter((d) =>
+        Array.isArray(d?.tags) && d.tags.some((t) => typeof t === 'string' && normalizeExploreQuery(t) === target)
       )
     }
 
@@ -260,15 +264,21 @@ export function ExploreView({
   }, [days, query, activeTag])
 
   // Реальные пользователи из базы Supabase: открытый глобальный поиск (скрыты только заблокированные в ЧС)
-  const friendIdsSet = useMemo(() => new Set(state.friendIds ?? []), [state.friendIds])
+  const friendIdsSet = useMemo(() => new Set(Array.isArray(state.friendIds) ? state.friendIds : []), [state.friendIds])
   const blockedIdsSet = useMemo(
-    () => new Set([...(state.blockedUserIds ?? []), ...(msgRequests.blockedPeerIds ?? [])]),
-    [state.blockedUserIds, msgRequests.blockedPeerIds]
+    () =>
+      new Set([
+        ...(Array.isArray(state.blockedUserIds) ? state.blockedUserIds : []),
+        ...(Array.isArray(msgRequests?.blockedPeerIds) ? msgRequests.blockedPeerIds : []),
+      ]),
+    [state.blockedUserIds, msgRequests?.blockedPeerIds]
   )
   const communityUsers = useMemo(() => {
-    return dbProfiles
-      .filter((p) => !blockedIdsSet.has(String(p.id)))
+    const safeProfiles = Array.isArray(dbProfiles) ? dbProfiles : []
+    return safeProfiles
+      .filter((p) => p && p.id && !blockedIdsSet.has(String(p.id)))
       .map((p) => {
+        const uname = p.username || 'user'
         const isMutual = friendIdsSet.has(String(p.id))
         const isPrivate = isProfilePrivateForViewer({
           viewerId: currentUid,
@@ -282,9 +292,9 @@ export function ExploreView({
         })
         return {
           id: p.id,
-          name: p.display_name || `@${p.username}`,
-          username: p.username,
-          initials: getInitials(p.display_name, p.username),
+          name: p.display_name || `@${uname}`,
+          username: uname,
+          initials: getInitials(p.display_name, uname),
           avatarUrl: p.avatar_image || p.avatar_url || '',
           avatarColor: p.avatar_color || '#d76737',
           city: isPrivate ? '' : p.city || '',
@@ -297,10 +307,10 @@ export function ExploreView({
           profileRecord: p,
           followers: 0,
           tags: [],
-          isMe: p.username === state.profile.username,
+          isMe: Boolean(state.profile?.username) && uname === state.profile.username,
         }
       })
-  }, [dbProfiles, state.profile.username, currentUid, friendIdsSet, blockedIdsSet])
+  }, [dbProfiles, state.profile?.username, currentUid, friendIdsSet, blockedIdsSet])
 
   const clearQuery = () => {
     setQuery('')

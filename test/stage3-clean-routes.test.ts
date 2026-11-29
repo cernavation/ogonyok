@@ -166,4 +166,29 @@ describe('Этап 3: Чистые URL по всему приложению и �
       })
     }
   })
+
+  it('5. Хотфикс навигации, PWA SW, /stats стрика, Моя история и защиты /messages', () => {
+    const nextCfg = readRepoFile('next.config.mjs')
+    assert.ok(!nextCfg.includes("source: '/feed'") && !nextCfg.includes('source: "/feed"'), 'next.config.mjs не должен редиректить /feed -> /app')
+
+    const sw = readRepoFile('public/sw.js')
+    assert.ok(sw.includes("winlog-pwa-v5"), 'SW должен использовать новую версию кэша winlog-pwa-v5')
+    assert.ok(sw.includes("request.mode === 'navigate'") && sw.includes("cache: 'no-store'"), 'SW должен отдавать HTML/навигацию Network-First')
+
+    const errorPage = readRepoFile('app/error.tsx')
+    assert.ok(errorPage.includes("'/feed'") || errorPage.includes('"/feed"'), 'app/error.tsx должен вести на /feed')
+    assert.ok(errorPage.includes('data-testid="error-boundary-diagnostic"'), 'app/error.tsx должен показывать диагностический код')
+
+    const analytics = readRepoFile('components/ogonek/views/analytics-view.tsx')
+    assert.ok(analytics.includes('streak?: number') && analytics.includes('days.length'), 'AnalyticsView должен принимать единый streak сверху')
+
+    const storiesBar = readRepoFile('components/ogonek/stories-bar.tsx')
+    assert.ok(storiesBar.includes('latest?.prides?.[0]?.text'), 'stories-bar должен безопасно читать latest?.prides?.[0]?.text')
+
+    const sidebar = readRepoFile('components/ogonek/sidebar.tsx')
+    assert.ok(sidebar.includes('data-nav-id={id}') && !sidebar.includes('<Tooltip content={label}'), 'Sidebar nav items не должны оборачиваться в floating Tooltip')
+
+    const appShell = readRepoFile('components/ogonek/app-shell.tsx')
+    assert.ok(appShell.includes('hasSyncedInitialRouteRef') && appShell.includes('MessengerErrorBoundary'), 'AppShell должен защищать роутинг и /messages')
+  })
 })

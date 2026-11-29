@@ -164,6 +164,42 @@ async function getBearerHeaders(): Promise<Record<string, string>> {
   return {}
 }
 
+function sanitizeRequestItem(raw: any): IncomingMessageRequestItem | null {
+  if (!raw || typeof raw !== 'object') return null
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : ''
+  const senderId = typeof raw.senderId === 'string' ? raw.senderId : ''
+  const recipientId = typeof raw.recipientId === 'string' ? raw.recipientId : ''
+  if (!id && !senderId && !recipientId) return null
+  const rawPeer = raw.peer && typeof raw.peer === 'object' ? raw.peer : {}
+  const peerUsername =
+    typeof rawPeer.username === 'string' && rawPeer.username.trim()
+      ? rawPeer.username.trim()
+      : 'user'
+  const peerName =
+    typeof rawPeer.name === 'string' && rawPeer.name.trim()
+      ? rawPeer.name.trim()
+      : `@${peerUsername}`
+  return {
+    id: id || `${senderId}-${recipientId}`,
+    senderId,
+    recipientId,
+    introText: typeof raw.introText === 'string' ? raw.introText : '',
+    status: raw.status === 'accepted' || raw.status === 'rejected' ? raw.status : 'pending',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+    direction: raw.direction === 'outgoing' ? 'outgoing' : 'incoming',
+    peer: {
+      id: typeof rawPeer.id === 'string' && rawPeer.id ? rawPeer.id : senderId || recipientId,
+      name: peerName,
+      username: peerUsername,
+      avatarUrl: typeof rawPeer.avatarUrl === 'string' ? rawPeer.avatarUrl : null,
+      avatarColor: typeof rawPeer.avatarColor === 'string' && rawPeer.avatarColor ? rawPeer.avatarColor : '#d76737',
+      verified: Boolean(rawPeer.verified),
+      lastSeenAt: typeof rawPeer.lastSeenAt === 'string' ? rawPeer.lastSeenAt : null,
+    },
+  }
+}
+
 export async function fetchMessageRequestsApi(): Promise<{
   ok: boolean
   data?: MessageRequestsSnapshot
@@ -180,14 +216,34 @@ export async function fetchMessageRequestsApi(): Promise<{
     if (!res.ok || !payload?.ok) {
       return { ok: false, error: payload?.error || 'Не удалось загрузить запросы на переписку' }
     }
+    const incoming: IncomingMessageRequestItem[] = Array.isArray(payload.incoming)
+      ? payload.incoming
+          .map(sanitizeRequestItem)
+          .filter((x: IncomingMessageRequestItem | null): x is IncomingMessageRequestItem => Boolean(x))
+      : []
+    const outgoing: IncomingMessageRequestItem[] = Array.isArray(payload.outgoing)
+      ? payload.outgoing
+          .map(sanitizeRequestItem)
+          .filter((x: IncomingMessageRequestItem | null): x is IncomingMessageRequestItem => Boolean(x))
+      : []
+    const acceptedPeerIds = Array.isArray(payload.acceptedPeerIds)
+      ? payload.acceptedPeerIds.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+      : []
+    const blockedPeerIds = Array.isArray(payload.blockedPeerIds)
+      ? payload.blockedPeerIds.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+      : []
+    const statusByPeerId =
+      payload.statusByPeerId && typeof payload.statusByPeerId === 'object' && !Array.isArray(payload.statusByPeerId)
+        ? payload.statusByPeerId
+        : {}
     return {
       ok: true,
       data: {
-        incoming: Array.isArray(payload.incoming) ? payload.incoming : [],
-        outgoing: Array.isArray(payload.outgoing) ? payload.outgoing : [],
-        acceptedPeerIds: Array.isArray(payload.acceptedPeerIds) ? payload.acceptedPeerIds : [],
-        blockedPeerIds: Array.isArray(payload.blockedPeerIds) ? payload.blockedPeerIds : [],
-        statusByPeerId: payload.statusByPeerId || {},
+        incoming,
+        outgoing,
+        acceptedPeerIds,
+        blockedPeerIds,
+        statusByPeerId,
       },
     }
   } catch {
@@ -219,7 +275,7 @@ export function useMessageRequests(userId?: string | null): MessageRequestsSnaps
   const [snapshot, setSnapshot] = useState<MessageRequestsSnapshot>(() => globalSnapshot)
 
   useEffect(() => {
-    const update = () => setSnapshot({ ...globalSnapshot })
+    const update = () => setSnapshot(globalSnapshot)
     listeners.add(update)
     return () => {
       listeners.delete(update)

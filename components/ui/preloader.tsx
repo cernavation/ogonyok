@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useRef } from "react"
 import dynamic from "next/dynamic"
 import { getFastAuthHint } from "@/lib/ogonek/client-session"
+import { isAppPathname } from "@/lib/ogonek/routes"
 
 // Dynamic import with ssr: false ensures WebGL canvas initializes strictly on client
 const GlassRevealPriday = dynamic(
@@ -76,12 +77,11 @@ export function Preloader() {
     // Never show preloader inside the app, login, register, or if already shown in this session
     const path = window.location.pathname
     const isAppRoute =
-      path.startsWith('/app') ||
-      path.startsWith('/feed') ||
-      path.startsWith('/chats') ||
+      isAppPathname(path) ||
       path.startsWith('/login') ||
       path.startsWith('/register') ||
-      path.startsWith('/auth')
+      path.startsWith('/auth') ||
+      path.startsWith('/invite')
 
     const alreadyPreloaded = sessionStorage.getItem('priday_preloaded') === '1'
 

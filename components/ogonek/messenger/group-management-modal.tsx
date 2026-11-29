@@ -123,6 +123,8 @@ export function GroupManagementModal({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [confirmAction, memberMenuId, onClose])
 
+  const safeMemberIds = Array.isArray(groupMeta?.memberIds) ? groupMeta.memberIds : []
+
   useEffect(() => {
     let cancelled = false
     if (myUserId && myUserId !== 'me' && !myUserId.startsWith('anon-')) {
@@ -132,7 +134,7 @@ export function GroupManagementModal({
         })
         .catch(() => {})
     }
-    const memberIds = groupMeta.memberIds.filter((id) => id !== 'me' && id !== myUserId)
+    const memberIds = safeMemberIds.filter((id) => id !== 'me' && id !== myUserId)
     if (memberIds.length > 0) {
       getProfilesByIds(memberIds)
         .then((map) => {
@@ -143,7 +145,7 @@ export function GroupManagementModal({
     return () => {
       cancelled = true
     }
-  }, [myUserId, groupMeta.memberIds])
+  }, [myUserId, safeMemberIds])
 
   const isCreator =
     groupMeta.createdBy === myUserId ||
@@ -155,9 +157,9 @@ export function GroupManagementModal({
   // Строго взаимные друзья, не состоящие в группе и разрешившие добавление в группы
   const availableFriends = useMemo(() => {
     return mutualFriendProfiles
-      .filter((p) => !groupMeta.memberIds.includes(p.id))
+      .filter((p) => !safeMemberIds.includes(p.id))
       .filter((p) => canInviteUserToGroup({ viewerId: myUserId, targetProfile: p, isMutualFriend: true }).allowed)
-  }, [mutualFriendProfiles, groupMeta.memberIds, myUserId])
+  }, [mutualFriendProfiles, safeMemberIds, myUserId])
 
   const hasUnsavedChanges = useMemo(() => {
     return (
@@ -298,7 +300,7 @@ export function GroupManagementModal({
                 О группе
               </h3>
               <p className="text-[11.5px] text-[#71767b]">
-                {groupMeta.memberIds.length} участников
+                {safeMemberIds.length} участников
               </p>
             </div>
           </div>
@@ -460,7 +462,7 @@ export function GroupManagementModal({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between px-1">
               <p className="text-xs font-bold text-[#71767b] uppercase tracking-wider">
-                Участники ({groupMeta.memberIds.length})
+                Участники ({safeMemberIds.length})
               </p>
               {isMeAdmin && !isAddingMembers && (
                 <button
@@ -557,7 +559,7 @@ export function GroupManagementModal({
 
             {/* Карточки текущих участников */}
             <div className="space-y-1.5">
-              {groupMeta.memberIds.map((mId) => {
+              {safeMemberIds.map((mId) => {
                 const isMe = mId === myUserId || mId === 'me'
                 const resolvedUid = isMe ? myUserId : mId
                 const liveProf = isMe ? null : memberProfilesMap[mId] || getCachedProfileSync(mId)

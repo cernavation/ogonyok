@@ -441,7 +441,7 @@ function DayCardComponent({
   }
 
   const handlePinTopFact = () => {
-    const firstPride = day.prides.find((p) => p.text && p.text !== '—')
+    const firstPride = Array.isArray(day.prides) ? day.prides.find((p) => p.text && p.text !== '—') : undefined
     const fact = firstPride?.text || day.title
     if (fact) {
       onPinToVault?.(fact)

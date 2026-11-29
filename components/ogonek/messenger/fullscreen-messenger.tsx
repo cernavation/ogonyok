@@ -196,31 +196,44 @@ export function FullscreenMessenger({
     cleanInitial || cleanStore || null
   )
   activeThreadRef.current = activeThreadId
+  const lastReportedThreadRef = useRef<string | null | undefined>(undefined)
+  const hasAutoSelectedRef = useRef(false)
 
   useEffect(() => {
-    onActiveThreadChange?.(activeThreadId)
+    if (lastReportedThreadRef.current !== activeThreadId) {
+      lastReportedThreadRef.current = activeThreadId
+      onActiveThreadChange?.(activeThreadId)
+    }
   }, [activeThreadId, onActiveThreadChange])
 
   // Keep activeThreadId valid if store deletes the active thread
   useEffect(() => {
     if (cleanStore !== activeThreadId && cleanStore !== null) {
-      setActiveId(cleanStore)
+      setActiveId((curr) => (curr === cleanStore ? curr : cleanStore))
     }
   }, [cleanStore, activeThreadId])
 
   useEffect(() => {
     const onResetList = () => {
+      hasAutoSelectedRef.current = true
       setActiveId(null)
     }
     window.addEventListener('ogonek:chats-back-to-list', onResetList)
     return () => window.removeEventListener('ogonek:chats-back-to-list', onResetList)
   }, [])
 
-  // On desktop (>= 1024px) auto-select first available dialog when none is selected
+  // On desktop (>= 1024px) auto-select first available dialog when entering /messages without explicit thread
   useEffect(() => {
-    if (!cleanInitial && !cleanStore && typeof window !== 'undefined' && window.innerWidth >= 1024) {
+    if (
+      !hasAutoSelectedRef.current &&
+      !cleanInitial &&
+      !cleanStore &&
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 1024
+    ) {
       const defaultId = Object.keys(state.chatThreads || {})[0] || null
       if (defaultId) {
+        hasAutoSelectedRef.current = true
         setActiveId((curr) => (curr && state.chatThreads?.[curr] ? curr : defaultId))
       }
     }
@@ -254,9 +267,11 @@ export function FullscreenMessenger({
 
   useEffect(() => {
     if (initialThreadId === undefined) return
-    if (initialThreadId && initialThreadId.startsWith('@')) {
+    const sanitized = sanitizeThreadId(initialThreadId)
+    if (!sanitized) return
+    if (sanitized.startsWith('@')) {
       let active = true
-      void getProfile(initialThreadId).then((prof) => {
+      void getProfile(sanitized).then((prof) => {
         if (!active || !prof?.id) return
         startChatWithFriend(prof.id, {
           name: prof.display_name || `@${prof.username}`,
@@ -265,7 +280,7 @@ export function FullscreenMessenger({
           avatarColor: prof.avatar_color || undefined,
           verified: Boolean(prof.verified),
         })
-        setActiveId(prof.id)
+        setActiveId((curr) => (curr === prof.id ? curr : prof.id))
         setActiveChatFriend(prof.id)
         onActiveThreadChange?.(prof.id)
       })
@@ -273,10 +288,8 @@ export function FullscreenMessenger({
         active = false
       }
     }
-    setActiveId(initialThreadId)
-    if (initialThreadId) {
-      setActiveChatFriend(initialThreadId)
-    }
+    setActiveId((curr) => (curr === sanitized ? curr : sanitized))
+    setActiveChatFriend(sanitized)
   }, [initialThreadId, setActiveChatFriend, startChatWithFriend, onActiveThreadChange])
 
   useEffect(() => {
@@ -310,6 +323,7 @@ export function FullscreenMessenger({
 
   // Back to dialog list
   const handleBackToList = useCallback(() => {
+    hasAutoSelectedRef.current = true
     setActiveId(null)
     onActiveThreadChange?.(null)
     setActiveChatFriend(null)
@@ -354,9 +368,10 @@ export function FullscreenMessenger({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isNewChatOpen, activeThreadId, handleBackToList])
 
+  const incomingRequestsList = Array.isArray(msgRequests?.incoming) ? msgRequests.incoming : []
   const activeRequest =
-    activeThreadId && activeThreadId.startsWith('req:')
-      ? msgRequests.incoming.find((r) => `req:${r.id}` === activeThreadId) || null
+    typeof activeThreadId === 'string' && activeThreadId.startsWith('req:')
+      ? incomingRequestsList.find((r) => `req:${r?.id}` === activeThreadId) || null
       : null
 
   const handleRequestAccepted = useCallback(
@@ -366,16 +381,16 @@ export function FullscreenMessenger({
       introMessage?: any
     ) => {
       startChatWithFriend(peerId, {
-        name: peer.name,
-        username: peer.username,
-        avatarUrl: peer.avatarUrl || undefined,
-        avatarColor: peer.avatarColor,
-        verified: peer.verified,
+        name: peer?.name || `@${peer?.username || 'user'}`,
+        username: peer?.username || 'user',
+        avatarUrl: peer?.avatarUrl || undefined,
+        avatarColor: peer?.avatarColor,
+        verified: Boolean(peer?.verified),
       })
       if (introMessage) {
         receiveIncomingChatMessage(introMessage)
       } else {
-        const acceptedReq = msgRequests.incoming.find((r) => r.senderId === peerId)
+        const acceptedReq = incomingRequestsList.find((r) => r?.senderId === peerId)
         if (acceptedReq?.introText) {
           receiveIncomingChatMessage({
             id: `req-intro-${acceptedReq.id}`,
@@ -398,7 +413,7 @@ export function FullscreenMessenger({
     [
       startChatWithFriend,
       receiveIncomingChatMessage,
-      msgRequests.incoming,
+      incomingRequestsList,
       resolvedUserId,
       loadChatThreadsFromCloud,
       handleSelectThread,

@@ -923,11 +923,15 @@ export function getServerSnapshot(): OgonekStoreState {
  * Это исправляет баг "дописывания в существующий день".
  */
 function migrateSplitDays(state: OgonekStoreState): OgonekStoreState {
-  const days = state.days
+  const days = Array.isArray(state?.days) ? state.days : []
   let needsMigration = false
 
-  // Check if any day has more than 5 prides (overflow from the old bug)
+  // Check if any day has more than 5 prides (overflow from the old bug) or missing arrays
   for (const day of days) {
+    if (!day || !Array.isArray(day.prides) || !Array.isArray(day.gratitudes) || !Array.isArray(day.tags)) {
+      needsMigration = true
+      break
+    }
     if (day.prides.length > 5) {
       needsMigration = true
       break
@@ -937,26 +941,36 @@ function migrateSplitDays(state: OgonekStoreState): OgonekStoreState {
   if (!needsMigration) return state
 
   const newDays: Day[] = []
-  let maxId = Math.max(...days.map((d) => d.id), 0)
+  let maxId = Math.max(...days.map((d) => (typeof d?.id === 'number' ? d.id : 0)), 0)
 
-  for (const day of days) {
-    if (day.prides.length <= 5) {
+  for (const rawDay of days) {
+    if (!rawDay || typeof rawDay !== 'object') continue
+    const dayPrides = Array.isArray(rawDay.prides) ? rawDay.prides : []
+    const dayGratitudes = Array.isArray(rawDay.gratitudes) ? rawDay.gratitudes : []
+    const dayTags = Array.isArray(rawDay.tags) ? rawDay.tags : ['Для тебя']
+    const day: Day = {
+      ...rawDay,
+      prides: dayPrides,
+      gratitudes: dayGratitudes,
+      tags: dayTags,
+    }
+    if (dayPrides.length <= 5) {
       newDays.push(day)
       continue
     }
 
     // Split: first 5 prides stay in original day, rest go to a new day
-    const originalPrides = day.prides.slice(0, 5).map((p, i) => ({
+    const originalPrides = dayPrides.slice(0, 5).map((p, i) => ({
       ...p,
       num: String(i + 1).padStart(2, '0'),
     }))
-    const extraPrides = day.prides.slice(5).map((p, i) => ({
+    const extraPrides = dayPrides.slice(5).map((p, i) => ({
       ...p,
       num: String(i + 1).padStart(2, '0'),
     }))
 
-    const originalGratitudes = day.gratitudes.slice(0, 5)
-    const extraGratitudes = day.gratitudes.slice(5)
+    const originalGratitudes = dayGratitudes.slice(0, 5)
+    const extraGratitudes = dayGratitudes.slice(5)
 
     // Keep original day intact with first 5
     newDays.push({
@@ -5929,8 +5943,8 @@ export function useOgonekStore() {
                         ...threads,
                         [friendId]: {
                           ...thread,
-                          messages: thread.messages.map((m) =>
-                            m.id === message.id ? { ...m, dbId: res.message!.id, status: 'sent' } : m
+                          messages: (Array.isArray(thread.messages) ? thread.messages : []).map((m) =>
+                            m && m.id === message.id ? { ...m, dbId: res.message!.id, status: 'sent' } : m
                           ),
                         },
                       },
@@ -6674,9 +6688,10 @@ export function useOgonekStore() {
     (friendId: string, messageId: string, emojiId: string): boolean => {
       if (!friendId || !messageId || !emojiId) return false
       const thread = threadOf(getSnapshot().chatThreads ?? {}, friendId)
-      const target = thread.messages.find((m) => m.id === messageId)
-      const willBeActive = !target?.reactions.some(
-        (r) => r.by === MY_CHAT_ID && r.emojiId === emojiId
+      const target = thread.messages.find((m) => m && m.id === messageId)
+      const targetReactions = Array.isArray(target?.reactions) ? target.reactions : []
+      const willBeActive = !targetReactions.some(
+        (r) => r && r.by === MY_CHAT_ID && r.emojiId === emojiId
       )
 
       let nextReactions: any[] = []
@@ -6685,12 +6700,13 @@ export function useOgonekStore() {
         const threads = prev.chatThreads ?? {}
         const t = threadOf(threads, friendId)
         const messages = t.messages.map((m) => {
-          if (m.id !== messageId) return m
+          if (!m || m.id !== messageId) return m
           targetDbId = m.dbId || m.id
-          const mine = m.reactions.some((r) => r.by === MY_CHAT_ID && r.emojiId === emojiId)
+          const currentReactions = Array.isArray(m.reactions) ? m.reactions : []
+          const mine = currentReactions.some((r) => r && r.by === MY_CHAT_ID && r.emojiId === emojiId)
           const updated = mine
-            ? m.reactions.filter((r) => !(r.by === MY_CHAT_ID && r.emojiId === emojiId))
-            : [...m.reactions, { emojiId, by: MY_CHAT_ID }]
+            ? currentReactions.filter((r) => !(r && r.by === MY_CHAT_ID && r.emojiId === emojiId))
+            : [...currentReactions, { emojiId, by: MY_CHAT_ID }]
           nextReactions = updated
           return {
             ...m,
@@ -6738,12 +6754,13 @@ export function useOgonekStore() {
         const threads = prev.chatThreads ?? {}
         const thread = threads[friendId]
         if (!thread) return prev
-        const hasUnreadMsgs = (thread.messages ?? []).some(
+        const threadMessages = Array.isArray(thread.messages) ? thread.messages : []
+        const hasUnreadMsgs = threadMessages.some(
           (m) => m && m.authorId !== MY_CHAT_ID && !m.read
         )
         const hasUnread = unreadCount(thread) > 0 || hasUnreadMsgs
-        const nextMessages = thread.messages.map((m) =>
-          m.authorId !== MY_CHAT_ID && !m.read ? { ...m, read: true } : m
+        const nextMessages = threadMessages.map((m) =>
+          m && m.authorId !== MY_CHAT_ID && !m.read ? { ...m, read: true } : m
         )
         const nextThreads: ChatThreads = {
           ...threads,

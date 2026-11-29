@@ -37,6 +37,15 @@ export function MessageRequestPane({
   const [rejectConfirmOpen, setRejectConfirmOpen] = useState(false)
   const [rejecting, setRejecting] = useState(false)
 
+  const peer = request?.peer ?? {
+    id: request?.senderId || '',
+    name: 'Пользователь',
+    username: 'user',
+    avatarUrl: null,
+    avatarColor: '#d76737',
+    verified: false,
+  }
+
   const handleOpenSenderProfile = () => {
     playClick(soundEnabled)
     if (onOpenProfile) {
@@ -49,8 +58,8 @@ export function MessageRequestPane({
           detail: {
             view: 'profile',
             userId: request.senderId,
-            username: request.peer.username,
-            url: buildProfilePath(request.senderId, { username: request.peer.username }),
+            username: peer.username,
+            url: buildProfilePath(request.senderId, { username: peer.username }),
           },
         })
       )
@@ -127,19 +136,19 @@ export function MessageRequestPane({
           >
             <ChatAvatar
               friendId={request.senderId}
-              fallbackAvatar={request.peer.avatarUrl}
-              fallbackName={request.peer.name}
+              fallbackAvatar={peer.avatarUrl}
+              fallbackName={peer.name}
               size={40}
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="text-[15px] font-bold text-white truncate">
-                  {request.peer.name}
+                  {peer.name}
                 </span>
-                {request.peer.verified && <VerifiedBadge size="xs" />}
+                {peer.verified && <VerifiedBadge size="xs" />}
               </div>
               <p className="text-[12px] text-white/50 truncate">
-                @{request.peer.username} · Запрос на переписку
+                @{peer.username} · Запрос на переписку
               </p>
             </div>
           </button>
@@ -160,7 +169,7 @@ export function MessageRequestPane({
           <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] px-4 py-3 text-[13px] text-white/70 flex items-start gap-2.5 leading-relaxed">
             <MessageSquare size={16} className="text-[#d76737] shrink-0 mt-0.5" />
             <span>
-              <span className="font-semibold text-white">{request.peer.name}</span> хочет начать
+              <span className="font-semibold text-white">{peer.name}</span> хочет начать
               с тобой переписку. Прими запрос, чтобы открыть обычный чат — отклонение заблокирует
               этого пользователя.
             </span>
@@ -171,12 +180,12 @@ export function MessageRequestPane({
               type="button"
               onClick={handleOpenSenderProfile}
               className="shrink-0 cursor-pointer"
-              aria-label={`Открыть профиль ${request.peer.name}`}
+              aria-label={`Открыть профиль ${peer.name}`}
             >
               <ChatAvatar
                 friendId={request.senderId}
-                fallbackAvatar={request.peer.avatarUrl}
-                fallbackName={request.peer.name}
+                fallbackAvatar={peer.avatarUrl}
+                fallbackName={peer.name}
                 size={34}
               />
             </button>
@@ -196,7 +205,7 @@ export function MessageRequestPane({
       <footer className="p-4 sm:p-5 border-t border-white/[0.1] bg-[#060608] shrink-0">
         <div className="max-w-xl mx-auto rounded-2xl border border-white/[0.12] bg-black p-4 flex flex-col gap-3">
           <p className="text-[13px] text-white/70 text-center">
-            Разрешить <span className="font-semibold text-white">{request.peer.name}</span> писать
+            Разрешить <span className="font-semibold text-white">{peer.name}</span> писать
             тебе в личные сообщения?
           </p>
           <div className="flex items-center gap-2.5">

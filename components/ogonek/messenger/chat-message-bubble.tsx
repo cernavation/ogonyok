@@ -181,18 +181,20 @@ export function ChatMessageBubble({
     ? Boolean(storeState.profile.verified)
     : Boolean(liveAuthor?.verified ?? friend?.verified)
 
+  const safeReactions = Array.isArray(message.reactions) ? message.reactions : []
   const reactions = useMemo(() => {
     const map = new Map<string, { count: number; mine: boolean }>()
-    for (const r of message.reactions) {
+    for (const r of safeReactions) {
+      if (!r || !r.emojiId) continue
       const entry = map.get(r.emojiId) ?? { count: 0, mine: false }
       entry.count += 1
       if (r.by === 'me') entry.mine = true
       map.set(r.emojiId, entry)
     }
     return Array.from(map.entries()).map(([emojiId, value]) => ({ emojiId, ...value }))
-  }, [message.reactions])
+  }, [safeReactions])
 
-  const myReactionIds = message.reactions.filter((r) => r.by === 'me').map((r) => r.emojiId)
+  const myReactionIds = safeReactions.filter((r) => r?.by === 'me').map((r) => r.emojiId)
 
   const handleCopy = async () => {
     if (!message.text) return
@@ -462,7 +464,9 @@ export function ChatMessageBubble({
     !message.forwardFrom &&
     (!message.labels || message.labels.length === 0)
 
-  const cachedValidTranslation = Object.values(message.translations || {}).find(
+  const cachedValidTranslation = Object.values(
+    message.translations && typeof message.translations === 'object' ? message.translations : {}
+  ).find(
     (v) =>
       typeof v === 'string' &&
       v.trim().length > 0 &&

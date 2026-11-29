@@ -1,7 +1,6 @@
-// Service Worker for «Winlog» PWA (v4 — Zero API Cache Policy + Winlog2 icons)
-const CACHE_NAME = 'ogonek-pwa-v4'
+// Service Worker for «Winlog» PWA (v5 — Network-First HTML + Zero API Cache Policy)
+const CACHE_NAME = 'winlog-pwa-v5'
 const PRECACHE_ASSETS = [
-  '/',
   '/manifest.json?v=winlog2',
   '/favicon.svg?v=winlog2',
   '/apple-icon.png?v=winlog2',
@@ -65,12 +64,13 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // 2. Navigation requests: Network-first с кэш-фолбэком для офлайна
-  if (request.mode === 'navigate') {
+  // 2. HTML / Navigation requests: строгий Network-first, чтобы PWA всегда получал свежие бандлы
+  const acceptHeader = request.headers.get('accept') || ''
+  if (request.mode === 'navigate' || acceptHeader.includes('text/html')) {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
-          if (response.status === 200) {
+          if (response && response.status === 200) {
             const copy = response.clone()
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
           }
@@ -79,8 +79,8 @@ self.addEventListener('fetch', (event) => {
         .catch(async () => {
           const cached = await caches.match(request)
           if (cached) return cached
-          const rootCached = await caches.match('/')
-          return rootCached || Response.error()
+          const feedCached = await caches.match('/feed')
+          return feedCached || (await caches.match('/')) || Response.error()
         })
     )
     return

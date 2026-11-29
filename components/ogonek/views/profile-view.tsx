@@ -831,7 +831,7 @@ export function ProfileView({
       return recentDays.filter((d) => {
         const isDayPublic = (d.visibility ?? 'public') === 'public'
         if (!isDayPublic) return false
-        return d.prides.some(
+        return Array.isArray(d.prides) && d.prides.some(
           (p) => (p.visibility ?? d.visibility ?? 'public') === 'public' && p.text && p.text !== '—'
         )
       })
@@ -942,6 +942,7 @@ export function ProfileView({
     const list: { dayId: number; dateISO?: string; text: string }[] = []
     recentDays.forEach((day) => {
       if (!isOwnProfile && day.visibility === 'private') return
+      if (!Array.isArray(day.gratitudes)) return
       day.gratitudes.forEach((g) => {
         if (!isOwnProfile && typeof g === 'object' && g?.visibility === 'private') return
         const text = typeof g === 'string' ? g : g?.text

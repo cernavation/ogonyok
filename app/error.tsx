@@ -11,9 +11,14 @@ export default function ErrorBoundary({
   reset: () => void
 }) {
   useEffect(() => {
-    // Логируем ошибку на клиенте для отладки без показа пользователю
     console.error('Приложение перехватило ошибку:', error)
   }, [error])
+
+  const diagnosticCode = error?.digest
+    ? `digest:${error.digest}`
+    : error?.message
+      ? `${error.name || 'Error'}: ${String(error.message).slice(0, 120)}`
+      : null
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col items-center justify-center p-6 selection:bg-[var(--accent)]/30">
@@ -46,13 +51,22 @@ export default function ErrorBoundary({
 
           <button
             type="button"
-            onClick={() => { window.location.href = '/' }}
+            onClick={() => { window.location.href = '/feed' }}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl border border-[var(--border)] hover:bg-[var(--bg-hover)] text-[var(--text)] font-semibold text-sm transition-colors cursor-pointer"
           >
             <Home size={16} />
             <span>На главную</span>
           </button>
         </div>
+
+        {diagnosticCode && (
+          <p
+            data-testid="error-boundary-diagnostic"
+            className="pt-2 text-[11px] font-mono text-[var(--muted)]/70 break-all select-text"
+          >
+            {diagnosticCode}
+          </p>
+        )}
       </div>
     </div>
   )
