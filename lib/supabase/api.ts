@@ -4709,6 +4709,25 @@ export async function loadPridaySystemMessagesDb(userId: string): Promise<ChatMe
 
     if (pridayRes.status === 'fulfilled' && !pridayRes.value.error && Array.isArray(pridayRes.value.data)) {
       rawRows.push(...pridayRes.value.data)
+    } else if (typeof fetch !== 'undefined') {
+      // Серверный fallback через GET /api/priday/chat на случай если прямой RLS запрос ещё не готов
+      try {
+        const sessionRes = await supabase.auth.getSession()
+        const token = sessionRes?.data?.session?.access_token
+        if (token) {
+          const apiRes = await fetch('/api/priday/chat', {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          })
+          if (apiRes.ok) {
+            const json = await apiRes.json().catch(() => null)
+            if (Array.isArray(json?.messages)) {
+              rawRows.push(...json.messages)
+            }
+          }
+        }
+      } catch {}
     }
     if (notifRes.status === 'fulfilled' && !notifRes.value.error && Array.isArray(notifRes.value.data)) {
       rawRows.push(...notifRes.value.data)
@@ -4787,9 +4806,30 @@ export async function savePridaySupportExchangeDb(input: {
   actionId?: string | null
   replyText: string
   isSupport: boolean
+  clientId?: string | null
+  media?: any
+  mediaUrl?: string | null
+  attachments?: any[] | null
+  attachment?: any
 }): Promise<{ ok: boolean }> {
   const supabase = getSupabase()
   if (!supabase || !input.userId || !UUID_REGEX.test(input.userId)) return { ok: false }
+
+  const resolvedMediaUrl =
+    typeof input.mediaUrl === 'string' && input.mediaUrl.trim()
+      ? input.mediaUrl.trim()
+      : input.media?.url || input.attachments?.[0]?.url || null
+
+  const metaPayload: Record<string, any> = {
+    actionId: input.actionId || 'custom',
+    ...(input.clientId ? { clientId: input.clientId } : {}),
+    ...(input.media ? { media: input.media } : {}),
+    ...(resolvedMediaUrl ? { media_url: resolvedMediaUrl } : {}),
+    ...(Array.isArray(input.attachments) && input.attachments.length > 0
+      ? { attachments: input.attachments }
+      : {}),
+    ...(input.attachment ? { attachment: input.attachment } : {}),
+  }
 
   try {
     const sessionRes = await supabase.auth.getSession()
@@ -4804,6 +4844,11 @@ export async function savePridaySupportExchangeDb(input: {
         body: JSON.stringify({
           text: input.text,
           actionId: input.actionId || null,
+          clientId: input.clientId || null,
+          media: input.media ?? null,
+          mediaUrl: resolvedMediaUrl,
+          attachments: input.attachments ?? null,
+          attachment: input.attachment ?? null,
         }),
       }).catch(() => null)
       if (apiRes?.ok) {
@@ -4823,7 +4868,7 @@ export async function savePridaySupportExchangeDb(input: {
         kind: input.isSupport ? 'support_user' : 'canned',
         body: input.text,
         is_read: true,
-        meta: { actionId: input.actionId || 'custom' },
+        meta: metaPayload,
         created_at: nowISO,
       },
       {
@@ -4847,7 +4892,7 @@ export async function savePridaySupportExchangeDb(input: {
           type: 'priday_support_user',
           title: 'Обращение в поддержку Winlog',
           body: input.text,
-          data: { source: 'priday_chat', kind: 'support_user', actionId: input.actionId || 'custom' },
+          data: { source: 'priday_chat', kind: 'support_user', ...metaPayload },
           is_read: true,
           created_at: nowISO,
         },
@@ -4957,6 +5002,7 @@ export interface OfficialBroadcastRecord {
   author_id: string
   text: string
   media_url?: string | null
+  attachments?: any[] | null
   created_at: string
 }
 
@@ -5028,6 +5074,7 @@ export async function getFounderBroadcastStatsApi(): Promise<{
 export async function publishOfficialBroadcastApi(params: {
   text: string
   mediaUrl?: string | null
+  attachments?: Array<{ type?: string; url: string; name?: string; sizeBytes?: number }> | null
 }): Promise<{
   ok: boolean
   broadcast?: OfficialBroadcastRecord
@@ -5049,6 +5096,7 @@ export async function publishOfficialBroadcastApi(params: {
     const payloadBody = JSON.stringify({
       text: params.text,
       mediaUrl: params.mediaUrl || null,
+      attachments: Array.isArray(params.attachments) ? params.attachments : undefined,
     })
 
     let res = await fetch('/api/admin/broadcast', {

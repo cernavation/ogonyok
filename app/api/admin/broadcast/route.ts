@@ -169,7 +169,21 @@ export async function POST(request: Request) {
   }
 
   const rawText = typeof body?.text === 'string' ? body.text.trim() : ''
-  const rawMediaUrl = typeof body?.mediaUrl === 'string' ? body.mediaUrl.trim() : ''
+  const rawAttachments = Array.isArray(body?.attachments)
+    ? body.attachments.filter(
+        (item: any) =>
+          item &&
+          typeof item === 'object' &&
+          typeof item.url === 'string' &&
+          (/^https?:\/\//i.test(item.url.trim()) || item.url.trim().startsWith('/'))
+      )
+    : []
+  const rawMediaUrl =
+    typeof body?.mediaUrl === 'string'
+      ? body.mediaUrl.trim()
+      : typeof body?.media_url === 'string'
+        ? body.media_url.trim()
+        : rawAttachments[0]?.url?.trim() || ''
 
   if (rawMediaUrl && (/^data:/i.test(rawMediaUrl) || /^blob:/i.test(rawMediaUrl))) {
     return NextResponse.json(
@@ -181,7 +195,16 @@ export async function POST(request: Request) {
   const cleanText = rawText.slice(0, 32768)
   const cleanMediaUrl =
     rawMediaUrl && (/^https?:\/\//i.test(rawMediaUrl) || rawMediaUrl.startsWith('/'))
-      ? rawMediaUrl.slice(0, 1000)
+      ? rawMediaUrl.slice(0, 4096)
+      : null
+  const cleanAttachments =
+    rawAttachments.length > 0
+      ? rawAttachments.map((a: any) => ({
+          type: a.type || 'image',
+          url: String(a.url).trim().slice(0, 4096),
+          ...(a.name ? { name: String(a.name).slice(0, 200) } : {}),
+          ...(typeof a.sizeBytes === 'number' ? { sizeBytes: a.sizeBytes } : {}),
+        }))
       : null
 
   if (!cleanText && !cleanMediaUrl) {
@@ -235,7 +258,10 @@ export async function POST(request: Request) {
 
   return NextResponse.json({
     ok: true,
-    broadcast: inserted,
+    broadcast: {
+      ...inserted,
+      ...(cleanAttachments ? { attachments: cleanAttachments } : {}),
+    },
     totalUsers,
   })
 }

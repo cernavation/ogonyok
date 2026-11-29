@@ -445,9 +445,53 @@ export function ChatMessageBubble({
     ? STICKER_PACK.find((s) => s.id === message.media?.url)
     : null
 
+  const imageItems = useMemo(() => {
+    const raw: Array<{ url: string; name?: string }> = []
+    if (message.media?.type === 'image' && message.media.url) {
+      raw.push({ url: message.media.url, name: message.media.name })
+    }
+    if (Array.isArray(message.attachments)) {
+      for (const item of message.attachments) {
+        if (!item || !item.url) continue
+        const looksLikeImage =
+          item.type === 'image' ||
+          /\.(png|jpe?g|webp|gif|avif|svg)(\?|#|$)/i.test(item.url)
+        if (looksLikeImage) {
+          raw.push({ url: item.url, name: item.name })
+        }
+      }
+    }
+    if (typeof message.mediaUrl === 'string' && message.mediaUrl.trim()) {
+      const url = message.mediaUrl.trim()
+      const isNonImageMedia =
+        message.media?.type === 'video' ||
+        message.media?.type === 'audio' ||
+        message.media?.type === 'file'
+      if (!isNonImageMedia || /\.(png|jpe?g|webp|gif|avif)(\?|#|$)/i.test(url)) {
+        raw.push({
+          url,
+          name:
+            message.media?.name ||
+            (isOfficialBroadcast ? 'Фотография к объявлению' : 'Фотография'),
+        })
+      }
+    }
+    const seen = new Set<string>()
+    return raw.filter((item) => {
+      const safe = safeImageSrc(item.url)
+      if (!safe || seen.has(safe)) return false
+      seen.add(safe)
+      return true
+    })
+  }, [isOfficialBroadcast, message.attachments, message.media, message.mediaUrl])
+
+  const primaryImage = imageItems[0] ?? null
+  const hasAnyImage = imageItems.length > 0
+
   const isEmojiOnly =
     !isSticker &&
     !message.media &&
+    !hasAnyImage &&
     !message.attachment &&
     !message.poll &&
     !message.replyTo &&
@@ -459,6 +503,7 @@ export function ChatMessageBubble({
     !message.text?.trim() &&
     !isSticker &&
     !message.media &&
+    !hasAnyImage &&
     !message.poll &&
     !message.replyTo &&
     !message.forwardFrom &&
@@ -475,10 +520,11 @@ export function ChatMessageBubble({
   )
   const translatedText = translationMeta?.text || cachedValidTranslation || undefined
   const isGifMedia =
-    message.media?.type === 'image' &&
-    (/gif/i.test(message.media.name || '') ||
-      /\.gif(\?|$|#)/i.test(message.media.url || '') ||
-      /giphy\.com|tenor\.com|klipy\.com|\/api\/giphy/i.test(message.media.url || ''))
+    Boolean(primaryImage) &&
+    imageItems.length === 1 &&
+    (primaryImage.name === 'GIF-анимация' ||
+      /\.gif(\?|$|#)/i.test(primaryImage.url || '') ||
+      /giphy\.com|tenor\.com|klipy\.com|\/api\/giphy/i.test(primaryImage.url || ''))
   const isStandaloneGif =
     isGifMedia &&
     !message.text?.trim() &&
@@ -487,7 +533,9 @@ export function ChatMessageBubble({
     !message.attachment &&
     !message.poll &&
     (!message.labels || message.labels.length === 0)
-  const hasMedia = Boolean(message.media?.type === 'image' || message.media?.type === 'video')
+  const hasMedia = Boolean(hasAnyImage || message.media?.type === 'image' || message.media?.type === 'video')
+  const hasLongCaption = (message.text?.trim().length ?? 0) > 140
+  const useWideMediaBubble = isOfficialBroadcast || hasLongCaption
   const isVoiceOnlyPlaceholder =
     message.media?.type === 'audio' &&
     (!message.text || /^(🎤\s*)?голосовое(\s*сообщение)?$/i.test(message.text.trim()))
@@ -584,7 +632,7 @@ export function ChatMessageBubble({
           className={`relative min-w-0 flex flex-col ${
             isGifMedia
               ? `w-fit max-w-[236px] ${isMine ? 'items-end' : 'items-start'}`
-              : hasMedia
+              : hasMedia && !useWideMediaBubble
                 ? `w-fit max-w-[280px] sm:max-w-[380px] ${isMine ? 'items-end' : 'items-start'}`
                 : `max-w-[82%] sm:max-w-[72%] ${isMine ? 'items-end' : 'items-start'}`
           }`}
@@ -996,10 +1044,12 @@ export function ChatMessageBubble({
             /* Пузырь сообщения: радиус 20px, хвост 6px */
             <div
               onDoubleClick={() => onToggleReaction('fire')}
-              className={`relative min-w-0 overflow-hidden px-4 py-2.5 text-[14px] leading-relaxed shadow-sm transition-all select-text ${
+              className={`relative min-w-0 overflow-hidden text-[14px] leading-relaxed shadow-sm transition-all select-text ${
+                hasAnyImage && !isGifMedia && !message.text?.trim() ? 'px-2.5 pt-2.5 pb-2' : 'px-4 py-2.5'
+              } ${
                 isGifMedia
                   ? `w-fit max-w-[236px] p-2 ${isMine ? 'ml-auto' : 'mr-auto'}`
-                  : hasMedia
+                  : hasMedia && !useWideMediaBubble
                     ? 'w-fit max-w-[280px] sm:max-w-[380px]'
                     : 'max-w-full'
               } ${
@@ -1067,41 +1117,64 @@ export function ChatMessageBubble({
               )}
 
               {/* Фотография / GIF */}
-              {message.media?.type === 'image' && (
+              {hasAnyImage && (
                 <div
                   className={
                     isGifMedia
                       ? 'mb-1.5 w-[200px] h-[200px] sm:w-[216px] sm:h-[216px] max-w-full overflow-hidden rounded-2xl'
-                      : 'mb-2 overflow-hidden rounded-xl'
+                      : `${message.text?.trim() ? 'mb-2' : 'mb-1'} flex flex-col gap-2 ${
+                          useWideMediaBubble ? 'w-full max-w-[440px]' : 'w-full min-w-[160px]'
+                        }`
                   }
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={
-                      gifProxyFallback
-                        ? `/api/giphy?img=${encodeURIComponent(message.media.url)}`
-                        : safeImageSrc(message.media.url)
-                    }
-                    alt={message.media.name || 'Фотография'}
-                    referrerPolicy="no-referrer"
-                    className={
-                      isGifMedia
-                        ? 'w-full h-full object-cover rounded-2xl cursor-pointer hover:opacity-95 transition-opacity block'
-                        : 'max-h-80 w-full object-cover rounded-xl cursor-pointer hover:opacity-95 transition-opacity'
-                    }
-                    onError={() => {
-                      if (!gifProxyFallback && /giphy\.com|tenor\.com|klipy\.com/i.test(message.media?.url || '')) {
-                        setGifProxyFallback(true)
-                      }
-                    }}
-                    onClick={() =>
-                      setLightboxUrl(
+                  {isGifMedia && primaryImage ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={
                         gifProxyFallback
-                          ? `/api/giphy?img=${encodeURIComponent(message.media!.url)}`
-                          : message.media!.url
+                          ? `/api/giphy?img=${encodeURIComponent(primaryImage.url)}`
+                          : safeImageSrc(primaryImage.url)
+                      }
+                      alt={primaryImage.name || 'GIF-анимация'}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover rounded-2xl cursor-pointer hover:opacity-95 transition-opacity block"
+                      onError={() => {
+                        if (!gifProxyFallback && /giphy\.com|tenor\.com|klipy\.com/i.test(primaryImage.url || '')) {
+                          setGifProxyFallback(true)
+                        }
+                      }}
+                      onClick={() =>
+                        setLightboxUrl(
+                          gifProxyFallback
+                            ? `/api/giphy?img=${encodeURIComponent(primaryImage.url)}`
+                            : primaryImage.url
+                        )
+                      }
+                    />
+                  ) : (
+                    imageItems.map((imgItem, imgIdx) => {
+                      const resolvedSrc = safeImageSrc(imgItem.url)
+                      if (!resolvedSrc) return null
+                      return (
+                        <div
+                          key={`${resolvedSrc}-${imgIdx}`}
+                          className="overflow-hidden rounded-xl border border-white/[0.08] bg-black/35"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={resolvedSrc}
+                            alt={imgItem.name || (isOfficialBroadcast ? 'Изображение объявления' : 'Фотография')}
+                            referrerPolicy="no-referrer"
+                            data-testid={
+                              isOfficialBroadcast ? 'official-broadcast-image' : 'chat-message-image'
+                            }
+                            className="max-h-[380px] w-full rounded-xl object-contain cursor-pointer hover:opacity-95 transition-opacity block"
+                            onClick={() => setLightboxUrl(resolvedSrc)}
+                          />
+                        </div>
                       )
-                    }
-                  />
+                    })
+                  )}
                 </div>
               )}
 

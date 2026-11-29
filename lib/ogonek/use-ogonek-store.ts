@@ -5760,10 +5760,18 @@ export function useOgonekStore() {
       // Специальная обработка официального системного чата Priday (FAQ-бот + живая задержка печатания + поддержка в Supabase)
       if (isPridayChat(friendId)) {
         const nowISO = new Date().toISOString()
+        const mediaAttachments = extra?.media ? [extra.media] : null
         const userMessage = makeChatMessage({
           authorId: MY_CHAT_ID,
           text: clean,
           attachment: attachment ?? null,
+          media: extra?.media ?? null,
+          mediaUrl: extra?.media?.url ?? null,
+          attachments: mediaAttachments,
+          type:
+            extra?.media?.type === 'audio'
+              ? 'voice'
+              : (extra?.media?.type ?? extra?.type),
           createdAtISO: nowISO,
           read: true,
           status: 'read',
@@ -5802,6 +5810,11 @@ export function useOgonekStore() {
             actionId: matchedAction?.id ?? null,
             replyText,
             isSupport,
+            clientId: userMessage.id,
+            media: extra?.media ?? null,
+            mediaUrl: extra?.media?.url ?? null,
+            attachments: mediaAttachments,
+            attachment: attachment ?? null,
           })
         }
 
@@ -7742,16 +7755,26 @@ export function useOgonekStore() {
                 buildPridayWelcomeMessage(pridayDbMessages[0]?.createdAtISO || new Date().toISOString()),
             ]
 
-        const localExtraPriday = (prevPriday?.messages ?? []).filter(
-          (lm) =>
-            (lm.actorMeta?.kind === 'canned' || lm.actorMeta?.kind === 'milestone') &&
-            !pridayDbMessages.some(
-              (dm) =>
-                (dm.dbId && dm.dbId === lm.dbId) ||
-                (lm.actorMeta?.milestoneDay && dm.actorMeta?.milestoneDay === lm.actorMeta.milestoneDay) ||
-                (dm.text === lm.text && Math.abs(new Date(dm.createdAtISO).getTime() - new Date(lm.createdAtISO).getTime()) < 5000)
-            )
-        )
+        const localExtraPriday = (prevPriday?.messages ?? []).filter((lm) => {
+          const kind = lm?.actorMeta?.kind
+          const keepLocalSupportOrCanned =
+            kind === 'support_user' ||
+            kind === 'support_reply' ||
+            kind === 'canned' ||
+            kind === 'milestone' ||
+            (!kind && lm.id !== 'priday-welcome')
+          if (!keepLocalSupportOrCanned) return false
+          return !pridayDbMessages.some(
+            (dm) =>
+              dm.id === lm.id ||
+              (dm.dbId && dm.dbId === lm.dbId) ||
+              (lm.actorMeta?.milestoneDay && dm.actorMeta?.milestoneDay === lm.actorMeta.milestoneDay) ||
+              (dm.authorId === lm.authorId &&
+                dm.text === lm.text &&
+                (dm.media?.url || '') === (lm.media?.url || '') &&
+                Math.abs(new Date(dm.createdAtISO).getTime() - new Date(lm.createdAtISO).getTime()) < 5000)
+          )
+        })
         const mergedPridayMessages = [...baseWelcome, ...pridayDbMessages, ...localExtraPriday].sort(
           (a, b) => new Date(a.createdAtISO).getTime() - new Date(b.createdAtISO).getTime()
         )
@@ -9143,9 +9166,10 @@ export function useOgonekStore() {
   const sendOfficialBroadcast = useCallback(
     async (
       text: string,
-      mediaUrl?: string | null
+      mediaUrl?: string | null,
+      attachments?: Array<{ type?: string; url: string; name?: string; sizeBytes?: number }> | null
     ): Promise<{ ok: boolean; error?: string; totalUsers?: number }> => {
-      const res = await publishOfficialBroadcastApi({ text, mediaUrl })
+      const res = await publishOfficialBroadcastApi({ text, mediaUrl, attachments })
       if (!res.ok || !res.broadcast) {
         return { ok: false, error: res.error || 'Не удалось отправить рассылку' }
       }

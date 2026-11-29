@@ -983,6 +983,10 @@ export type ChatMessage = {
   pinned?: boolean
   /** Вложенный медиафайл / голос / стикер */
   media?: ChatMessageMedia | null
+  /** Прямой URL вложенного изображения (совместимость с API/БД) */
+  mediaUrl?: string | null
+  /** Несколько медиа-вложений, если прикреплено несколько файлов */
+  attachments?: ChatMessageMedia[] | null
   /** Ссылка с превью */
   linkPreview?: ChatLinkPreview | null
   /** Список ID участников, прочитавших сообщение (для групп) */

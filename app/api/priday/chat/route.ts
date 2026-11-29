@@ -86,8 +86,21 @@ export async function POST(request: Request) {
 
   const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 32768) : ''
   const actionId = typeof body?.actionId === 'string' ? body.actionId : null
-  if (!text && !actionId) {
-    return NextResponse.json({ ok: false, error: 'Message text is required' }, { status: 400 })
+  const clientId = typeof body?.clientId === 'string' ? body.clientId.slice(0, 160) : null
+  const rawMedia = body?.media && typeof body.media === 'object' && typeof body.media.url === 'string' ? body.media : null
+  const rawAttachments = Array.isArray(body?.attachments)
+    ? body.attachments.filter((item: any) => item && typeof item === 'object' && typeof item.url === 'string' && item.url.trim())
+    : []
+  const rawMediaUrl =
+    typeof body?.mediaUrl === 'string' && body.mediaUrl.trim()
+      ? body.mediaUrl.trim().slice(0, 4096)
+      : typeof body?.media_url === 'string' && body.media_url.trim()
+      ? body.media_url.trim().slice(0, 4096)
+      : rawMedia?.url?.slice(0, 4096) || rawAttachments[0]?.url?.slice(0, 4096) || null
+  const cardAttachment = body?.attachment && typeof body.attachment === 'object' ? body.attachment : null
+
+  if (!text && !actionId && !rawMedia && !rawMediaUrl && rawAttachments.length === 0 && !cardAttachment) {
+    return NextResponse.json({ ok: false, error: 'Message text or media is required' }, { status: 400 })
   }
 
   const supabase = getServerSupabase()
@@ -115,6 +128,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true })
   }
 
+  const normalizedMedia =
+    rawMedia ||
+    rawAttachments[0] ||
+    (rawMediaUrl ? { type: 'image', url: rawMediaUrl, name: 'Фото' } : null)
+  const normalizedAttachments =
+    rawAttachments.length > 0 ? rawAttachments : normalizedMedia ? [normalizedMedia] : undefined
+
+  const userMeta: Record<string, any> = {
+    actionId: matched?.id || actionId || 'custom',
+    ...(clientId ? { clientId } : {}),
+    ...(normalizedMedia ? { media: normalizedMedia } : {}),
+    ...(rawMediaUrl ? { media_url: rawMediaUrl } : {}),
+    ...(normalizedAttachments ? { attachments: normalizedAttachments } : {}),
+    ...(cardAttachment ? { attachment: cardAttachment } : {}),
+  }
+
   let persisted = false
   try {
     const { error: insertErr } = await supabase.from('priday_messages').insert([
@@ -124,7 +153,7 @@ export async function POST(request: Request) {
         kind: isSupport ? 'support_user' : 'canned',
         body: text,
         is_read: true,
-        meta: { actionId: matched?.id || actionId || 'custom' },
+        meta: userMeta,
         created_at: nowISO,
       },
       {
@@ -148,7 +177,11 @@ export async function POST(request: Request) {
           type: 'priday_support_user',
           title: 'Обращение в поддержку Winlog',
           body: text,
-          data: { source: 'priday_chat', kind: 'support_user', actionId: matched?.id || 'custom' },
+          data: {
+            source: 'priday_chat',
+            kind: 'support_user',
+            ...userMeta,
+          },
           is_read: true,
           created_at: nowISO,
         },

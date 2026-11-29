@@ -451,11 +451,23 @@ export function MessengerChatPane({
   // Загрузка медиа в хранилище chat-media (без Base64)
   const processAndUploadMedia = async (file: File, explicitType?: ChatMediaType) => {
     lastFileRef.current = file
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
     abortControllerRef.current = new AbortController()
     setUploadProgress(10)
     setUploadError(null)
 
+    const previousBlobUrl = mediaAttachment?.url?.startsWith('blob:') ? mediaAttachment.url : null
     const tempUrl = typeof window !== 'undefined' ? URL.createObjectURL(file) : ''
+    if (previousBlobUrl && previousBlobUrl !== tempUrl && typeof URL !== 'undefined') {
+      try {
+        URL.revokeObjectURL(previousBlobUrl)
+      } catch {
+        // Игнорируем ошибку освобождения старого blob URL
+      }
+    }
+
     setMediaAttachment({
       type: explicitType || (file.type.startsWith('video/') ? 'video' : file.type.startsWith('image/') ? 'image' : 'file'),
       url: tempUrl,
@@ -474,6 +486,13 @@ export function MessengerChatPane({
       })
 
       if (res.ok && res.url) {
+        if (tempUrl && res.url !== tempUrl && typeof URL !== 'undefined') {
+          try {
+            URL.revokeObjectURL(tempUrl)
+          } catch {
+            // Игнорируем ошибку освобождения временного превью
+          }
+        }
         setMediaAttachment({
           type: res.type,
           url: res.url,
@@ -498,6 +517,13 @@ export function MessengerChatPane({
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
       abortControllerRef.current = null
+    }
+    if (mediaAttachment?.url?.startsWith('blob:') && typeof URL !== 'undefined') {
+      try {
+        URL.revokeObjectURL(mediaAttachment.url)
+      } catch {
+        // Игнорируем ошибку освобождения превью
+      }
     }
     setUploadProgress(null)
     setUploadError(null)
@@ -814,7 +840,11 @@ export function MessengerChatPane({
   }, [messages])
 
   // Отправка сообщения
-  const canSend = draft.trim().length > 0 || Boolean(attachment) || Boolean(mediaAttachment)
+  const isUploading = uploadProgress !== null
+  const canSend =
+    !isUploading &&
+    !uploadError &&
+    (draft.trim().length > 0 || Boolean(attachment) || Boolean(mediaAttachment))
 
   const handleSend = (options?: { silent?: boolean; scheduledForISO?: string | null }) => {
     if (!friendId) return
@@ -827,22 +857,27 @@ export function MessengerChatPane({
       }
       return
     }
+    if (isUploading) {
+      onNotify('Дождитесь завершения загрузки изображения')
+      return
+    }
+    if (uploadError) {
+      onNotify('Не удалось загрузить файл — повторите попытку или удалите вложение')
+      return
+    }
+    if (
+      mediaAttachment?.url &&
+      (/^blob:/i.test(mediaAttachment.url) || /^data:/i.test(mediaAttachment.url)) &&
+      (Boolean(getSupabase()) || isBroadcastMode)
+    ) {
+      onNotify('Изображение ещё загружается в хранилище или имеет неподдерживаемый формат')
+      return
+    }
 
     if (!canSend) return
     if (isBroadcastMode && !options?.scheduledForISO) {
-      if (uploadProgress !== null) {
-        onNotify('Дождитесь завершения загрузки изображения')
-        return
-      }
       if (attachment || (mediaAttachment && mediaAttachment.type !== 'image')) {
         onNotify('Для официальной рассылки поддерживаются текст и изображение')
-        return
-      }
-      if (
-        mediaAttachment?.url &&
-        (/^blob:/i.test(mediaAttachment.url) || /^data:/i.test(mediaAttachment.url))
-      ) {
-        onNotify('Изображение ещё загружается или имеет неподдерживаемый формат')
         return
       }
       setBroadcastConfirmOpen(true)
@@ -892,7 +927,15 @@ export function MessengerChatPane({
       onNotify('Дождитесь завершения загрузки изображения')
       return
     }
+    if (uploadError) {
+      onNotify('Не удалось загрузить файл — повторите попытку или удалите вложение')
+      return
+    }
     const imageUrl = mediaAttachment?.type === 'image' ? mediaAttachment.url : null
+    if (imageUrl && (/^blob:/i.test(imageUrl) || /^data:/i.test(imageUrl))) {
+      onNotify('Изображение ещё загружается или имеет неподдерживаемый формат')
+      return
+    }
     if (!draft.trim() && !imageUrl) {
       onNotify('Введите текст объявления или прикрепите изображение')
       return
@@ -900,7 +943,9 @@ export function MessengerChatPane({
 
     setBroadcastSending(true)
     try {
-      const res = await sendOfficialBroadcast(draft.trim(), imageUrl)
+      const attachmentsPayload =
+        mediaAttachment?.type === 'image' && imageUrl ? [mediaAttachment] : null
+      const res = await sendOfficialBroadcast(draft.trim(), imageUrl, attachmentsPayload)
       if (!res.ok) {
         onNotify(res.error || 'Не удалось опубликовать рассылку')
         return
@@ -1586,8 +1631,9 @@ export function MessengerChatPane({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={mediaAttachment.url}
-                      alt=""
-                      className="w-10 h-10 rounded-lg object-cover"
+                      alt={mediaAttachment.name || 'Предпросмотр фото'}
+                      data-testid="composer-media-preview-img"
+                      className="w-14 h-14 rounded-xl object-cover bg-black/40 border border-white/10 shrink-0"
                     />
                   ) : (
                     <div className="w-10 h-10 rounded-lg bg-[var(--accent)]/15 text-[var(--accent)] flex items-center justify-center shrink-0">
@@ -1684,15 +1730,31 @@ export function MessengerChatPane({
                 {isBroadcastMode && (
                   <button
                     type="button"
+                    disabled={isUploading}
                     onClick={() => {
                       playClick(soundEnabled)
                       mediaInputRef.current?.click()
                     }}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-2 md:px-2.5 text-[11px] font-medium text-white/80 hover:bg-white/[0.1] hover:text-white transition-colors"
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2 md:px-2.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${
+                      mediaAttachment?.type === 'image'
+                        ? 'border-[#d76737]/50 bg-[#d76737]/15 text-[#ff9c73] hover:bg-[#d76737]/25'
+                        : 'border-white/[0.12] bg-white/[0.04] text-white/80 hover:bg-white/[0.1] hover:text-white'
+                    }`}
                     aria-label="Прикрепить фото"
+                    data-testid="founder-broadcast-photo-btn"
                   >
-                    <ImageIcon size={12} />
-                    <span className="hidden sm:inline">Фото</span>
+                    {isUploading ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <ImageIcon size={12} />
+                    )}
+                    <span className="hidden sm:inline">
+                      {isUploading
+                        ? 'Загрузка…'
+                        : mediaAttachment?.type === 'image'
+                          ? 'Фото ✓'
+                          : 'Фото'}
+                    </span>
                   </button>
                 )}
                 <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/75">
@@ -2120,19 +2182,27 @@ export function MessengerChatPane({
                     </button>
                   )}
 
-                  <Tooltip content="Отправить (Enter)" side="top">
+                  <Tooltip
+                    content={isUploading ? 'Загрузка файла...' : 'Отправить (Enter)'}
+                    side="top"
+                  >
                     <button
                       type="button"
-                      disabled={!canSend && !editingMessage}
+                      disabled={isUploading || (!canSend && !editingMessage)}
                       onClick={() => handleSend()}
                       className={`w-[34px] h-[34px] md:w-[36px] md:h-[36px] min-w-[34px]! min-h-[34px]! md:min-w-[36px]! md:min-h-[36px]! shrink-0 rounded-full flex items-center justify-center transition-all ${
-                        canSend || editingMessage
+                        !isUploading && (canSend || editingMessage)
                           ? 'bg-[var(--accent)] text-[var(--accent-text)] shadow-md hover:opacity-90 active:scale-95'
                           : 'bg-white/10 text-[var(--text-2)] opacity-50 cursor-not-allowed'
                       }`}
-                      aria-label="Отправить сообщение"
+                      aria-label={isUploading ? 'Загрузка файла' : 'Отправить сообщение'}
+                      data-testid="chat-send-button"
                     >
-                      <Send size={16} className="-ml-0.5" />
+                      {isUploading ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <Send size={16} className="-ml-0.5" />
+                      )}
                     </button>
                   </Tooltip>
                 </div>
@@ -2241,11 +2311,29 @@ export function MessengerChatPane({
             )}
 
             {mediaAttachment?.type === 'image' && (
-              <div className="mb-3 flex items-center gap-2 rounded-xl border border-white/[0.1] bg-black px-3 py-2 text-xs text-white/75">
-                <ImageIcon size={14} className="text-[#d76737] shrink-0" />
-                <span className="truncate">
-                  Изображение: {mediaAttachment.name || 'Фото к объявлению'}
-                </span>
+              <div className="mb-3 overflow-hidden rounded-xl border border-white/[0.1] bg-black">
+                <div className="flex items-center justify-center bg-black p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={mediaAttachment.url}
+                    alt={mediaAttachment.name || 'Предпросмотр фото к объявлению'}
+                    data-testid="broadcast-confirm-preview-img"
+                    className="max-h-56 w-full rounded-lg object-contain"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] px-3 py-2 text-xs text-white/75">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ImageIcon size={14} className="text-[#d76737] shrink-0" />
+                    <span className="truncate">
+                      {mediaAttachment.name || 'Фото к объявлению'}
+                    </span>
+                  </div>
+                  {typeof mediaAttachment.sizeBytes === 'number' && mediaAttachment.sizeBytes > 0 && (
+                    <span className="shrink-0 text-[11px] text-white/45">
+                      {Math.round(mediaAttachment.sizeBytes / 1024)} КБ
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
@@ -2260,11 +2348,21 @@ export function MessengerChatPane({
               </button>
               <button
                 type="button"
-                disabled={broadcastSending || uploadProgress !== null}
+                disabled={broadcastSending || isUploading}
                 onClick={() => void handleConfirmBroadcastSend()}
-                className="h-9 rounded-xl bg-[#d76737] px-4 text-xs font-semibold text-black hover:opacity-90 disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#d76737] px-4 text-xs font-semibold text-black hover:opacity-90 disabled:opacity-50"
+                data-testid="broadcast-confirm-send-btn"
               >
-                {broadcastSending ? 'Отправка...' : 'Отправить всем'}
+                {(broadcastSending || isUploading) && (
+                  <Loader2 size={13} className="animate-spin" />
+                )}
+                <span>
+                  {isUploading
+                    ? 'Загрузка фото...'
+                    : broadcastSending
+                      ? 'Отправка...'
+                      : 'Отправить всем'}
+                </span>
               </button>
             </div>
           </div>
