@@ -691,10 +691,12 @@ export function AppShell({
       window.addEventListener('ogonek:sync-chat-threads', onSyncThreadsEvent)
     }
 
-    const channelName = `global_notif_${myId}_${Math.random().toString(36).slice(2, 7)}`
-    const channel = supabase
-      .channel(channelName)
-      .on(
+    const channelName = `global_notif_${myId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+    let channel: ReturnType<typeof supabase.channel> | null = null
+    try {
+      channel = supabase
+        .channel(channelName)
+        .on(
         'postgres_changes',
         {
           event: 'INSERT',
@@ -818,7 +820,10 @@ export function AppShell({
           }
         }
       )
-      .subscribe()
+        .subscribe()
+    } catch {
+      channel = null
+    }
 
     return () => {
       unsubscribeDm()
@@ -828,7 +833,11 @@ export function AppShell({
       if (typeof window !== 'undefined') {
         window.removeEventListener('ogonek:sync-chat-threads', onSyncThreadsEvent)
       }
-      supabase.removeChannel(channel)
+      if (channel) {
+        try {
+          void supabase.removeChannel(channel)
+        } catch {}
+      }
     }
   }, [
     currentUser?.id,
@@ -921,109 +930,143 @@ export function AppShell({
     void provisionDemoAccountSecrets()
   }, [provisionDemoAccountSecrets])
 
-  // Прямой Realtime Broadcast канал входящих звонков: user_calls_${currentUser.id}
+  // Прямой Realtime Broadcast канал входящих звонков: user_calls_${currentUser.id} + postgres_changes с уникальным суффиксом
   useEffect(() => {
     const supabase = getSupabase()
     const myId = currentUser?.id || state.auth?.activeAccountId
     if (!supabase || !myId) return
 
-    // 1. Подключаемся к персональному каналу звонков пользователя
-    const channelName = `user_calls_${myId}`
-    const channel = supabase.channel(channelName)
+    const broadcastName = `user_calls_${myId}`
+    let broadcastChannel: ReturnType<typeof supabase.channel> | null = null
+    let sessionsChannel: ReturnType<typeof supabase.channel> | null = null
 
-    channel
-      .on('broadcast', { event: 'incoming_call' }, (event) => {
-        const payload = event?.payload
-        if (payload && payload.callerId !== myId) {
-          // CONTRACT Шаг 10: Блок пользователя — не дозванивается
-          if (state.blockedUserIds?.includes(payload.callerId)) {
-            if (payload.sessionId) {
-              const roomChannel = supabase.channel(`call_room_${payload.sessionId}`)
-              roomChannel.subscribe((st) => {
-                if (st === 'SUBSCRIBED') {
-                  roomChannel.send({
-                    type: 'broadcast',
-                    event: 'call_ended',
-                    payload: { sessionId: payload.sessionId, reason: 'busy' },
+    try {
+      if (typeof supabase.getChannels === 'function') {
+        const stale = supabase.getChannels().find((c) => c.topic === `realtime:${broadcastName}`)
+        if (stale) {
+          try {
+            void supabase.removeChannel(stale)
+          } catch {}
+        }
+      }
+
+      broadcastChannel = supabase.channel(broadcastName)
+      broadcastChannel
+        .on('broadcast', { event: 'incoming_call' }, (event) => {
+          const payload = event?.payload
+          if (payload && payload.callerId !== myId) {
+            // CONTRACT Шаг 10: Блок пользователя — не дозванивается
+            if (state.blockedUserIds?.includes(payload.callerId)) {
+              if (payload.sessionId) {
+                try {
+                  const roomChannel = supabase.channel(`call_room_${payload.sessionId}`)
+                  roomChannel.subscribe((st) => {
+                    if (st === 'SUBSCRIBED') {
+                      roomChannel.send({
+                        type: 'broadcast',
+                        event: 'call_ended',
+                        payload: { sessionId: payload.sessionId, reason: 'busy' },
+                      })
+                    }
                   })
+                } catch {}
+              }
+              return
+            }
+
+            setIncomingCall({
+              sessionId: payload.sessionId,
+              callerId: payload.callerId,
+              callerName: payload.callerName || 'Друг',
+              callerAvatar: payload.callerAvatar || null,
+              isVideo: Boolean(payload.isVideo),
+            })
+            if (state.soundEnabled) {
+              playIncomingRingtone()
+            }
+          }
+        })
+        .on('broadcast', { event: 'call_ended' }, () => {
+          stopCallSounds()
+          setIncomingCall(null)
+        })
+        .subscribe()
+    } catch {
+      broadcastChannel = null
+    }
+
+    try {
+      const sessionsName = `call_sessions_${myId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+      sessionsChannel = supabase
+        .channel(sessionsName)
+        // 2. Двойная страховка через postgres_changes в call_sessions
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'call_sessions',
+            filter: `receiver_id=eq.${myId}`,
+          },
+          async (payload) => {
+            const session = payload.new as CallSessionRecord
+            if (session && session.status === 'ringing') {
+              const profile = await getProfile(session.caller_id)
+              setIncomingCall((curr) => {
+                if (curr && curr.sessionId === session.id) return curr
+                if (state.soundEnabled) {
+                  playIncomingRingtone()
+                }
+                return {
+                  sessionId: session.id,
+                  callerId: session.caller_id,
+                  callerName: profile?.display_name || profile?.username || 'Друг',
+                  callerAvatar: profile?.avatar_url || null,
+                  isVideo: Boolean(session.is_video),
                 }
               })
             }
-            return
           }
-
-          setIncomingCall({
-            sessionId: payload.sessionId,
-            callerId: payload.callerId,
-            callerName: payload.callerName || 'Друг',
-            callerAvatar: payload.callerAvatar || null,
-            isVideo: Boolean(payload.isVideo),
-          })
-          if (state.soundEnabled) {
-            playIncomingRingtone()
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'call_sessions',
+            filter: `receiver_id=eq.${myId}`,
+          },
+          (payload) => {
+            const session = payload.new as CallSessionRecord
+            if (session && (session.status === 'rejected' || session.status === 'ended')) {
+              setIncomingCall((curr) => {
+                if (curr && curr.sessionId === session.id) {
+                  stopCallSounds()
+                  playEndCallSound()
+                  return null
+                }
+                return curr
+              })
+            }
           }
-        }
-      })
-      .on('broadcast', { event: 'call_ended' }, () => {
-        stopCallSounds()
-        setIncomingCall(null)
-      })
-      // 2. Двойная страховка через postgres_changes в call_sessions
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'call_sessions',
-          filter: `receiver_id=eq.${myId}`,
-        },
-        async (payload) => {
-          const session = payload.new as CallSessionRecord
-          if (session && session.status === 'ringing') {
-            const profile = await getProfile(session.caller_id)
-            setIncomingCall((curr) => {
-              if (curr && curr.sessionId === session.id) return curr
-              if (state.soundEnabled) {
-                playIncomingRingtone()
-              }
-              return {
-                sessionId: session.id,
-                callerId: session.caller_id,
-                callerName: profile?.display_name || profile?.username || 'Друг',
-                callerAvatar: profile?.avatar_url || null,
-                isVideo: Boolean(session.is_video),
-              }
-            })
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'call_sessions',
-          filter: `receiver_id=eq.${myId}`,
-        },
-        (payload) => {
-          const session = payload.new as CallSessionRecord
-          if (session && (session.status === 'rejected' || session.status === 'ended')) {
-            setIncomingCall((curr) => {
-              if (curr && curr.sessionId === session.id) {
-                stopCallSounds()
-                playEndCallSound()
-                return null
-              }
-              return curr
-            })
-          }
-        }
-      )
-      .subscribe()
+        )
+        .subscribe()
+    } catch {
+      sessionsChannel = null
+    }
 
     return () => {
       stopCallSounds()
-      supabase.removeChannel(channel)
+      if (broadcastChannel) {
+        try {
+          void supabase.removeChannel(broadcastChannel)
+        } catch {}
+      }
+      if (sessionsChannel) {
+        try {
+          void supabase.removeChannel(sessionsChannel)
+        } catch {}
+      }
     }
   }, [currentUser?.id, state.auth?.activeAccountId, state.soundEnabled])
 

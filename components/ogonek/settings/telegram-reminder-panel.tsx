@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useState } from 'react'
-import { Check, Clock, ExternalLink, Globe, Loader2, Send } from 'lucide-react'
+import { Check, Clock, ExternalLink, Globe, Info, Loader2, Send } from 'lucide-react'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import type { OgonekProfile } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
@@ -71,6 +71,8 @@ export function TelegramReminderPanel({
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [openingBot, setOpeningBot] = useState(false)
+  const [showChatIdGuide, setShowChatIdGuide] = useState(false)
+  const [testFeedback, setTestFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
   useEffect(() => {
     setChatId(profile.telegramChatId || '')
@@ -145,6 +147,7 @@ export function TelegramReminderPanel({
       return
     }
     setTesting(true)
+    setTestFeedback(null)
     playClick(soundEnabled)
     try {
       const res = await fetch('/api/telegram/test', {
@@ -155,12 +158,24 @@ export function TelegramReminderPanel({
       const data = await res.json().catch(() => ({}))
       if (res.ok && data?.success) {
         playSuccess(soundEnabled)
-        onNotify('Тестовое сообщение отправлено в Telegram')
+        const okMsg = 'Тестовое сообщение отправлено в Telegram'
+        setTestFeedback({ kind: 'success', text: okMsg })
+        onNotify(okMsg)
       } else {
-        onNotify(data?.error || 'Не удалось отправить сообщение в Telegram')
+        const rawErr = String(data?.error || '')
+        const isNotStarted =
+          data?.code === 'telegram_start_required' ||
+          /chat not found|bot was blocked by the user/i.test(rawErr)
+        const msg = isNotStarted
+          ? 'Бот ещё не может тебе написать: сначала нажми «Открыть бота в Telegram», кликни Запустить (/start) в @winlog_life_bot, а затем нажми «Проверить связь».'
+          : rawErr || 'Не удалось отправить сообщение в Telegram'
+        setTestFeedback({ kind: 'error', text: msg })
+        onNotify(msg)
       }
     } catch {
-      onNotify('Ошибка соединения с Telegram API')
+      const msg = 'Ошибка соединения с Telegram API'
+      setTestFeedback({ kind: 'error', text: msg })
+      onNotify(msg)
     } finally {
       setTesting(false)
     }
@@ -230,13 +245,36 @@ export function TelegramReminderPanel({
         )}
 
         <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            value={chatId}
-            onChange={(e) => setChatId(e.target.value)}
-            placeholder="Telegram Chat ID (например, 123456789)"
-            className="flex-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[#d76737] px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 outline-none"
-          />
+          <div className="flex-1 flex items-center gap-1.5">
+            <input
+              type="text"
+              value={chatId}
+              onChange={(e) => {
+                setChatId(e.target.value)
+                if (testFeedback) setTestFeedback(null)
+              }}
+              placeholder="Telegram Chat ID (например, 123456789)"
+              className="flex-1 min-w-0 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[#d76737] px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                playClick(soundEnabled)
+                setShowChatIdGuide((v) => !v)
+              }}
+              aria-expanded={showChatIdGuide}
+              aria-label="Как получить Telegram Chat ID"
+              title="Как получить Chat ID"
+              data-testid="telegram-chat-id-info-btn"
+              className={`w-10 h-10 rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                showChatIdGuide
+                  ? 'border-[#d76737]/60 bg-[#d76737]/15 text-[#d76737]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Info size={15} />
+            </button>
+          </div>
           <button
             type="button"
             onClick={handleSendTest}
@@ -247,6 +285,34 @@ export function TelegramReminderPanel({
             <span>Проверить связь</span>
           </button>
         </div>
+
+        {showChatIdGuide && (
+          <div
+            data-testid="telegram-chat-id-guide"
+            className="rounded-xl border border-[#d76737]/30 bg-[#d76737]/[0.07] px-3.5 py-2.5 text-[12px] text-[var(--text-primary)] leading-relaxed flex flex-col gap-1"
+          >
+            <div>
+              1) Открой <span className="font-semibold text-[#d76737]">@winlog_life_bot</span> и нажми{' '}
+              <code className="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px]">/start</code> — бот сразу пришлёт твой Chat ID (или привяжется автоматически).
+            </div>
+            <div>
+              2) Вставь цифры сюда и нажми <span className="font-semibold">«Проверить связь»</span>.
+            </div>
+          </div>
+        )}
+
+        {testFeedback && (
+          <div
+            data-testid="telegram-test-feedback"
+            className={`rounded-xl border px-3.5 py-2.5 text-[12px] leading-snug ${
+              testFeedback.kind === 'success'
+                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                : 'border-[#d76737]/40 bg-[#d76737]/10 text-[var(--text-primary)]'
+            }`}
+          >
+            {testFeedback.text}
+          </div>
+        )}
       </div>
 
       {/* Точное время (ЧЧ : ММ) + быстрые пресеты */}

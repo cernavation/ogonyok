@@ -84,12 +84,19 @@ export async function POST(request: Request) {
 
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as { description?: string }
+      const rawDesc = String(errData.description || '')
+      const isBotNotStartedOrBlocked =
+        /chat not found|bot was blocked by the user|user is deactivated|forbidden/i.test(rawDesc)
+      const friendlyError = isBotNotStartedOrBlocked
+        ? 'Бот ещё не может тебе написать: сначала нажми «Открыть бота в Telegram», кликни Запустить (/start) в @winlog_life_bot, а затем нажми «Проверить связь».'
+        : `Не удалось отправить сообщение (${rawDesc || 'проверьте Chat ID и запустите /start в @winlog_life_bot'})`
       return NextResponse.json(
         {
           success: false,
-          error: `Не удалось отправить сообщение (${errData.description || 'проверьте Chat ID и запустите /start в @winlog_life_bot'})`,
+          code: isBotNotStartedOrBlocked ? 'telegram_start_required' : 'telegram_send_failed',
+          error: friendlyError,
         },
-        { status: 502 }
+        { status: isBotNotStartedOrBlocked ? 400 : 502 }
       )
     }
 

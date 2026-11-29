@@ -54,7 +54,35 @@ const EMPTY_SNAPSHOT: MessageRequestsSnapshot = {
 let globalSnapshot: MessageRequestsSnapshot = EMPTY_SNAPSHOT
 let loadedForUserId: string | null = null
 let inFlightUserId: string | null = null
+let inFlightPromise: Promise<MessageRequestsSnapshot> | null = null
 const listeners = new Set<() => void>()
+
+type RequestSubEntry = {
+  channelName: string
+  channel: any
+  refs: number
+  callbacks: Set<() => void>
+}
+
+let requestChannelSeq = 0
+const activeRequestSubs = new Map<string, RequestSubEntry>()
+
+function isValidRealtimeViewerId(userId?: string | null): userId is string {
+  return Boolean(
+    userId &&
+      !userId.startsWith('anon-') &&
+      !userId.startsWith('acct-guest') &&
+      userId !== 'local-user'
+  )
+}
+
+export function getMessageRequestsSubscriptionDebug(): Record<string, { refs: number; channelName: string; callbacks: number }> {
+  const out: Record<string, { refs: number; channelName: string; callbacks: number }> = {}
+  for (const [k, v] of activeRequestSubs.entries()) {
+    out[k] = { refs: v.refs, channelName: v.channelName, callbacks: v.callbacks.size }
+  }
+  return out
+}
 
 function emitSnapshot() {
   for (const listener of listeners) {
@@ -252,23 +280,30 @@ export async function fetchMessageRequestsApi(): Promise<{
 }
 
 export async function refreshMessageRequests(userId?: string | null): Promise<MessageRequestsSnapshot> {
-  if (!userId || userId.startsWith('anon-') || userId.startsWith('acct-guest') || userId === 'local-user') {
+  if (!isValidRealtimeViewerId(userId)) {
     return globalSnapshot
   }
-  inFlightUserId = userId
-  try {
-    const res = await fetchMessageRequestsApi()
-    if (res.ok && res.data) {
-      loadedForUserId = userId
-      globalSnapshot = res.data
-      emitSnapshot()
-    }
-  } finally {
-    if (inFlightUserId === userId) {
-      inFlightUserId = null
-    }
+  if (inFlightUserId === userId && inFlightPromise) {
+    return inFlightPromise
   }
-  return globalSnapshot
+  inFlightUserId = userId
+  inFlightPromise = (async () => {
+    try {
+      const res = await fetchMessageRequestsApi()
+      if (res.ok && res.data) {
+        loadedForUserId = userId
+        globalSnapshot = res.data
+        emitSnapshot()
+      }
+    } finally {
+      if (inFlightUserId === userId) {
+        inFlightUserId = null
+        inFlightPromise = null
+      }
+    }
+    return globalSnapshot
+  })()
+  return inFlightPromise
 }
 
 export function useMessageRequests(userId?: string | null): MessageRequestsSnapshot {
@@ -283,12 +318,15 @@ export function useMessageRequests(userId?: string | null): MessageRequestsSnaps
   }, [])
 
   useEffect(() => {
-    if (!userId || userId.startsWith('anon-') || userId.startsWith('acct-guest') || userId === 'local-user') {
+    if (!isValidRealtimeViewerId(userId)) {
       return
     }
     if (loadedForUserId !== userId && inFlightUserId !== userId) {
       void refreshMessageRequests(userId)
     }
+    return subscribeToMessageRequests(userId, () => {
+      void refreshMessageRequests(userId)
+    })
   }, [userId])
 
   return snapshot
@@ -461,61 +499,114 @@ export function resolvePeerMessageRequestStatus(
   return { status: 'none', isBlocked: false }
 }
 
-/** Realtime-подписка на таблицу `public.message_requests` и `public.blocks` */
+/** Realtime-подписка на таблицу `public.message_requests` и `public.blocks` (строгий синглтон на userId с подсчётом ссылок) */
 export function subscribeToMessageRequests(
   viewerId: string,
   onChange: () => void
 ): () => void {
   const supabase = getRealtimeSupabase()
-  if (!supabase || !viewerId || viewerId.startsWith('anon-') || viewerId.startsWith('acct-guest')) {
+  if (!supabase || !isValidRealtimeViewerId(viewerId)) {
     return () => {}
   }
 
-  const ch = supabase
-    .channel(`message-requests-${viewerId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'message_requests',
-        filter: `recipient_id=eq.${viewerId}`,
-      },
-      () => onChange()
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'message_requests',
-        filter: `sender_id=eq.${viewerId}`,
-      },
-      () => onChange()
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'blocks',
-        filter: `blocker_id=eq.${viewerId}`,
-      },
-      () => onChange()
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'blocks',
-        filter: `blocked_id=eq.${viewerId}`,
-      },
-      () => onChange()
-    )
-    .subscribe()
+  let entry = activeRequestSubs.get(viewerId)
+  if (!entry) {
+    try {
+      if (typeof supabase.getChannels === 'function') {
+        const prefix = `realtime:message-requests-${viewerId}`
+        const staleChannels = supabase
+          .getChannels()
+          .filter((c: any) => typeof c?.topic === 'string' && (c.topic === prefix || c.topic.startsWith(`${prefix}-`)))
+        for (const stale of staleChannels) {
+          try {
+            void supabase.removeChannel(stale)
+          } catch {}
+        }
+      }
 
+      const channelName = `message-requests-${viewerId}-${++requestChannelSeq}`
+      const callbacks = new Set<() => void>()
+      const dispatch = () => {
+        for (const cb of Array.from(callbacks)) {
+          try {
+            cb()
+          } catch {}
+        }
+      }
+
+      const ch = supabase
+        .channel(channelName)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'message_requests',
+            filter: `recipient_id=eq.${viewerId}`,
+          },
+          dispatch
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'message_requests',
+            filter: `sender_id=eq.${viewerId}`,
+          },
+          dispatch
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'blocks',
+            filter: `blocker_id=eq.${viewerId}`,
+          },
+          dispatch
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'blocks',
+            filter: `blocked_id=eq.${viewerId}`,
+          },
+          dispatch
+        )
+        .subscribe()
+
+      entry = {
+        channelName,
+        channel: ch,
+        refs: 0,
+        callbacks,
+      }
+      activeRequestSubs.set(viewerId, entry)
+    } catch (err) {
+      console.warn('[Winlog] Failed to subscribe to message_requests realtime:', err)
+      return () => {}
+    }
+  }
+
+  entry.refs += 1
+  entry.callbacks.add(onChange)
+
+  let unsubscribed = false
   return () => {
-    void supabase.removeChannel(ch)
+    if (unsubscribed) return
+    unsubscribed = true
+    const current = activeRequestSubs.get(viewerId)
+    if (!current) return
+    current.callbacks.delete(onChange)
+    current.refs = Math.max(0, current.refs - 1)
+    if (current.refs === 0) {
+      activeRequestSubs.delete(viewerId)
+      try {
+        void supabase.removeChannel(current.channel)
+      } catch {}
+    }
   }
 }

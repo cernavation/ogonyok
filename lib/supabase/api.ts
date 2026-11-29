@@ -34,6 +34,20 @@ import type {
 } from '../ogonek/types.ts'
 import type { FriendFeedPost } from '../ogonek/social.ts'
 
+let apiRealtimeSeq = 0
+
+function nextRealtimeChannelName(prefix: string): string {
+  apiRealtimeSeq += 1
+  return `${prefix}-${Date.now().toString(36)}-${apiRealtimeSeq}`
+}
+
+function safeRemoveRealtimeChannel(supabase: any, channel: any): void {
+  if (!supabase || !channel) return
+  try {
+    void supabase.removeChannel(channel)
+  } catch {}
+}
+
 export interface ProfileRecord {
   id: string
   username: string
@@ -776,30 +790,34 @@ export function subscribeToFollows(userId: string, onChange: () => void) {
     return () => {}
   }
 
-  const channelName = `follows-sync-${userId}-${Math.random().toString(36).slice(2, 8)}`
-  const channel = supabase
-    .channel(channelName)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'follows' },
-      (payload: any) => {
-        const nextRow = payload?.new || {}
-        const oldRow = payload?.old || {}
-        if (
-          nextRow.follower_id === userId ||
-          nextRow.following_id === userId ||
-          oldRow.follower_id === userId ||
-          oldRow.following_id === userId ||
-          payload?.eventType === 'DELETE'
-        ) {
-          onChange()
+  try {
+    const channelName = nextRealtimeChannelName(`follows-sync-${userId}`)
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'follows' },
+        (payload: any) => {
+          const nextRow = payload?.new || {}
+          const oldRow = payload?.old || {}
+          if (
+            nextRow.follower_id === userId ||
+            nextRow.following_id === userId ||
+            oldRow.follower_id === userId ||
+            oldRow.following_id === userId ||
+            payload?.eventType === 'DELETE'
+          ) {
+            onChange()
+          }
         }
-      }
-    )
-    .subscribe()
+      )
+      .subscribe()
 
-  return () => {
-    supabase.removeChannel(channel)
+    return () => {
+      safeRemoveRealtimeChannel(supabase, channel)
+    }
+  } catch {
+    return () => {}
   }
 }
 
@@ -1817,37 +1835,39 @@ export function subscribeToCommentsRealtime(
   const supabase = getSupabase()
   if (!supabase) return () => {}
 
-  const channelName = `comments_rt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
-  const channel = supabase
-    .channel(channelName)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'comments' },
-      (payload: any) => {
-        const key = (payload.new as any)?.target_key || (payload.old as any)?.target_key || null
-        onEvent(key)
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'comment_likes' },
-      () => {
-        onEvent(null)
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'comment_reactions' },
-      () => {
-        onEvent(null)
-      }
-    )
-    .subscribe()
+  try {
+    const channelName = nextRealtimeChannelName('comments-rt')
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'comments' },
+        (payload: any) => {
+          const key = (payload.new as any)?.target_key || (payload.old as any)?.target_key || null
+          onEvent(key)
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'comment_likes' },
+        () => {
+          onEvent(null)
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'comment_reactions' },
+        () => {
+          onEvent(null)
+        }
+      )
+      .subscribe()
 
-  return () => {
-    try {
-      void supabase.removeChannel(channel)
-    } catch {}
+    return () => {
+      safeRemoveRealtimeChannel(supabase, channel)
+    }
+  } catch {
+    return () => {}
   }
 }
 
@@ -2989,20 +3009,24 @@ export function subscribeToStories(onChange: () => void) {
   const supabase = getSupabase()
   if (!supabase) return () => {}
 
-  const channelName = `stories_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-  const channel = supabase
-    .channel(channelName)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'stories' },
-      () => {
-        onChange()
-      }
-    )
-    .subscribe()
+  try {
+    const channelName = nextRealtimeChannelName('stories')
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'stories' },
+        () => {
+          onChange()
+        }
+      )
+      .subscribe()
 
-  return () => {
-    supabase.removeChannel(channel)
+    return () => {
+      safeRemoveRealtimeChannel(supabase, channel)
+    }
+  } catch {
+    return () => {}
   }
 }
 
@@ -3013,34 +3037,38 @@ export function subscribeToStoryInteractions(onChange: (storyId?: string | null)
   const supabase = getSupabase()
   if (!supabase) return () => {}
 
-  const channelName = `story_inter_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-  const channel = supabase
-    .channel(channelName)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'story_likes' },
-      (payload: any) => {
-        onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'story_comments' },
-      (payload: any) => {
-        onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'story_views' },
-      (payload: any) => {
-        onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
-      }
-    )
-    .subscribe()
+  try {
+    const channelName = nextRealtimeChannelName('story-inter')
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'story_likes' },
+        (payload: any) => {
+          onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'story_comments' },
+        (payload: any) => {
+          onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'story_views' },
+        (payload: any) => {
+          onChange((payload.new as any)?.story_id || (payload.old as any)?.story_id || null)
+        }
+      )
+      .subscribe()
 
-  return () => {
-    supabase.removeChannel(channel)
+    return () => {
+      safeRemoveRealtimeChannel(supabase, channel)
+    }
+  } catch {
+    return () => {}
   }
 }
 
@@ -3559,40 +3587,44 @@ export function subscribeToDirectMessages(
   const supabase = getSupabase()
   if (!supabase) return () => {}
 
-  const channelName = `dm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-  const channel = supabase
-    .channel(channelName)
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'direct_messages' },
-      (payload) => {
-        if (payload.new) {
-          onMessage(payload.new as DirectMessageRecord)
+  try {
+    const channelName = nextRealtimeChannelName('dm')
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'direct_messages' },
+        (payload) => {
+          if (payload.new) {
+            onMessage(payload.new as DirectMessageRecord)
+          }
         }
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'direct_messages' },
-      (payload) => {
-        if (payload.new && onUpdate) {
-          onUpdate(payload.new as DirectMessageRecord)
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'direct_messages' },
+        (payload) => {
+          if (payload.new && onUpdate) {
+            onUpdate(payload.new as DirectMessageRecord)
+          }
         }
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: 'DELETE', schema: 'public', table: 'direct_messages' },
-      (payload) => {
-        if (payload.old && onDelete) {
-          onDelete(payload.old as Partial<DirectMessageRecord>)
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'direct_messages' },
+        (payload) => {
+          if (payload.old && onDelete) {
+            onDelete(payload.old as Partial<DirectMessageRecord>)
+          }
         }
-      }
-    )
-    .subscribe()
+      )
+      .subscribe()
 
-  return () => {
-    supabase.removeChannel(channel)
+    return () => {
+      safeRemoveRealtimeChannel(supabase, channel)
+    }
+  } catch {
+    return () => {}
   }
 }
 
@@ -4346,19 +4378,23 @@ export function subscribeToUserGroups(onChange: () => void) {
   const supabase = getSupabase()
   if (!supabase) return () => {}
 
-  const channelName = `user_groups_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
-  const channel = supabase
-    .channel(channelName)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_group_members' }, () => {
-      onChange()
-    })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_groups' }, () => {
-      onChange()
-    })
-    .subscribe()
+  try {
+    const channelName = nextRealtimeChannelName('user-groups')
+    const channel = supabase
+      .channel(channelName)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_group_members' }, () => {
+        onChange()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_groups' }, () => {
+        onChange()
+      })
+      .subscribe()
 
-  return () => {
-    supabase.removeChannel(channel)
+    return () => {
+      safeRemoveRealtimeChannel(supabase, channel)
+    }
+  } catch {
+    return () => {}
   }
 }
 
@@ -5096,31 +5132,35 @@ export function subscribeToOfficialBroadcasts(
   const supabase = getSupabase()
   if (!supabase) return () => {}
 
-  const channelName = `official_broadcasts_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-  const channel = supabase
-    .channel(channelName)
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'official_broadcasts' },
-      (payload) => {
-        if (payload.new) {
-          onInsert(payload.new as OfficialBroadcastRecord)
+  try {
+    const channelName = nextRealtimeChannelName('official-broadcasts')
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'official_broadcasts' },
+        (payload) => {
+          if (payload.new) {
+            onInsert(payload.new as OfficialBroadcastRecord)
+          }
         }
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: 'DELETE', schema: 'public', table: 'official_broadcasts' },
-      (payload) => {
-        if (payload.old && onDelete) {
-          onDelete(payload.old as Partial<OfficialBroadcastRecord>)
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'official_broadcasts' },
+        (payload) => {
+          if (payload.old && onDelete) {
+            onDelete(payload.old as Partial<OfficialBroadcastRecord>)
+          }
         }
-      }
-    )
-    .subscribe()
+      )
+      .subscribe()
 
-  return () => {
-    supabase.removeChannel(channel)
+    return () => {
+      safeRemoveRealtimeChannel(supabase, channel)
+    }
+  } catch {
+    return () => {}
   }
 }
 
@@ -5471,28 +5511,30 @@ export function subscribeToReactionsRealtime(
   const supabase = getSupabase()
   if (!supabase) return () => {}
 
-  const channelName = `reactions_rt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
-  const channel = supabase
-    .channel(channelName)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'reactions' },
-      (payload: any) => {
-        const key =
-          (payload.new as any)?.target_key ||
-          (payload.new as any)?.target_id ||
-          (payload.old as any)?.target_key ||
-          (payload.old as any)?.target_id ||
-          null
-        onEvent(key)
-      }
-    )
-    .subscribe()
+  try {
+    const channelName = nextRealtimeChannelName('reactions-rt')
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'reactions' },
+        (payload: any) => {
+          const key =
+            (payload.new as any)?.target_key ||
+            (payload.new as any)?.target_id ||
+            (payload.old as any)?.target_key ||
+            (payload.old as any)?.target_id ||
+            null
+          onEvent(key)
+        }
+      )
+      .subscribe()
 
-  return () => {
-    try {
-      void supabase.removeChannel(channel)
-    } catch {}
+    return () => {
+      safeRemoveRealtimeChannel(supabase, channel)
+    }
+  } catch {
+    return () => {}
   }
 }
 

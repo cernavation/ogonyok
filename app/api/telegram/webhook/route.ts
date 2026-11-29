@@ -91,7 +91,7 @@ export async function POST(request: Request) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: chatId,
-          text: `Привет! Это бот Winlog (@winlog_life_bot).\nТвой Telegram Chat ID: <code>${chatId}</code>\n\nЧтобы привязать бота к аккаунту, открой Настройки -> Уведомления и Telegram в Winlog и нажми «Подключить» либо вставь этот Chat ID.`,
+          text: `Твой Chat ID для Winlog: <code>${chatId}</code> — скопируй и вставь его в Настройки → Уведомления на winlog.life`,
           parse_mode: 'HTML',
         }),
       })

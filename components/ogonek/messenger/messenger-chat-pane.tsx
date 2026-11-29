@@ -654,85 +654,94 @@ export function MessengerChatPane({
     const threadKey = isGroup && groupDbUuid
       ? `group:group-${groupDbUuid}`
       : getDirectThreadKey(currentUserId, friendId)
-    const channelName = `chat_${threadKey}_${Math.random().toString(36).slice(2, 8)}`
+    const channelName = `chat_${threadKey}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 
-    const channel = supabase.channel(channelName)
-    threadChannelRef.current = channel
+    let channel: ReturnType<typeof supabase.channel> | null = null
+    try {
+      channel = supabase.channel(channelName)
+      threadChannelRef.current = channel
 
-    const matchesThisThread = (record: any) => {
-      if (!record?.thread_key) return false
-      if (isGroup && groupDbUuid) {
-        return extractDbGroupUuid(record.thread_key) === groupDbUuid
+      const matchesThisThread = (record: any) => {
+        if (!record?.thread_key) return false
+        if (isGroup && groupDbUuid) {
+          return extractDbGroupUuid(record.thread_key) === groupDbUuid
+        }
+        return record.thread_key === threadKey
       }
-      return record.thread_key === threadKey
-    }
 
-    channel.on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'direct_messages',
-        ...(isGroup ? {} : { filter: `thread_key=eq.${threadKey}` }),
-      },
-      (payload) => {
-        if (payload?.new && matchesThisThread(payload.new)) {
-          receiveIncomingChatMessage(payload.new as any)
-          if (isGroup && groupDbUuid) {
-            markGroupMessagesAsReadDb(groupDbUuid, currentUserId).catch(() => {})
-          } else {
-            markDirectMessagesAsRead(currentUserId, friendId).catch(() => {})
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'direct_messages',
+          ...(isGroup ? {} : { filter: `thread_key=eq.${threadKey}` }),
+        },
+        (payload) => {
+          if (payload?.new && matchesThisThread(payload.new)) {
+            receiveIncomingChatMessage(payload.new as any)
+            if (isGroup && groupDbUuid) {
+              markGroupMessagesAsReadDb(groupDbUuid, currentUserId).catch(() => {})
+            } else {
+              markDirectMessagesAsRead(currentUserId, friendId).catch(() => {})
+            }
           }
         }
-      }
-    )
+      )
 
-    channel.on(
-      'postgres_changes',
-      {
-        event: 'UPDATE',
-        schema: 'public',
-        table: 'direct_messages',
-        ...(isGroup ? {} : { filter: `thread_key=eq.${threadKey}` }),
-      },
-      (payload) => {
-        if (payload?.new && matchesThisThread(payload.new)) {
-          updateIncomingChatMessage(payload.new as any)
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'direct_messages',
+          ...(isGroup ? {} : { filter: `thread_key=eq.${threadKey}` }),
+        },
+        (payload) => {
+          if (payload?.new && matchesThisThread(payload.new)) {
+            updateIncomingChatMessage(payload.new as any)
+          }
         }
-      }
-    )
+      )
 
-    channel.on(
-      'postgres_changes',
-      {
-        event: 'DELETE',
-        schema: 'public',
-        table: 'direct_messages',
-      },
-      (payload) => {
-        const oldId = (payload?.old as any)?.id
-        if (oldId) {
-          removeDeletedChatMessage(oldId)
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'direct_messages',
+        },
+        (payload) => {
+          const oldId = (payload?.old as any)?.id
+          if (oldId) {
+            removeDeletedChatMessage(oldId)
+          }
         }
-      }
-    )
+      )
 
-    channel.on('broadcast', { event: 'typing' }, (payload: any) => {
-      if (payload?.payload?.userId && payload.payload.userId !== currentUserId) {
-        setTypingName(payload.payload.name || 'Собеседник')
-        if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
-        typingTimerRef.current = setTimeout(() => {
-          setTypingName(null)
-        }, 3000)
-      }
-    })
+      channel.on('broadcast', { event: 'typing' }, (payload: any) => {
+        if (payload?.payload?.userId && payload.payload.userId !== currentUserId) {
+          setTypingName(payload.payload.name || 'Собеседник')
+          if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
+          typingTimerRef.current = setTimeout(() => {
+            setTypingName(null)
+          }, 3000)
+        }
+      })
 
-    channel.subscribe()
+      channel.subscribe()
+    } catch {
+      threadChannelRef.current = null
+    }
 
     return () => {
       threadChannelRef.current = null
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
-      supabase.removeChannel(channel)
+      if (channel) {
+        try {
+          void supabase.removeChannel(channel)
+        } catch {}
+      }
     }
   }, [
     friendId,

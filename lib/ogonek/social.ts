@@ -760,6 +760,8 @@ export async function getFeedUnreadSummary(options?: {
   return { friendsUnread: 0, followingUnread: 0 }
 }
 
+let friendshipsChannelSeq = 0
+
 /**
  * Подписка на Realtime события таблицы friendships
  */
@@ -770,26 +772,32 @@ export function subscribeToFriendships(
   const supabase = getSupabase()
   if (!supabase || !userId) return () => {}
 
-  const channelName = `friendships_${userId}_${Date.now()}`
-  const channel = supabase
-    .channel(channelName)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'friendships' },
-      (payload: any) => {
-        const row = (payload.new || payload.old) as any
-        if (!row) {
-          onChange()
-          return
+  try {
+    const channelName = `friendships_${userId}_${Date.now()}_${++friendshipsChannelSeq}`
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'friendships' },
+        (payload: any) => {
+          const row = (payload.new || payload.old) as any
+          if (!row) {
+            onChange()
+            return
+          }
+          if (row.user_id === userId || row.friend_id === userId) {
+            onChange()
+          }
         }
-        if (row.user_id === userId || row.friend_id === userId) {
-          onChange()
-        }
-      }
-    )
-    .subscribe()
+      )
+      .subscribe()
 
-  return () => {
-    supabase.removeChannel(channel)
+    return () => {
+      try {
+        void supabase.removeChannel(channel)
+      } catch {}
+    }
+  } catch {
+    return () => {}
   }
 }
