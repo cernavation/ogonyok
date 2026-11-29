@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { PRIDAY_CHAT_ID, totalUnread } from '@/lib/ogonek/messenger'
+import { buildChatUrl, buildFeedUrl, parseAppRoute } from '@/lib/ogonek/routes'
 import { getFeedUnreadSummary } from '@/lib/ogonek/social'
 import { playClick } from '@/lib/ogonek/sound'
 import type { ViewId } from '@/lib/ogonek/types'
@@ -137,9 +138,9 @@ export function MobileBottomDock({
   // Sync active HomeView feed tab from URL & HomeView events
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const tabParam = new URLSearchParams(window.location.search).get('tab')
-      if (tabParam === 'friends') setActiveFeedTab('Друзья')
-      else if (tabParam === 'following') setActiveFeedTab('Подписки')
+      const parsed = parseAppRoute(window.location.pathname, window.location.search)
+      if (parsed.feedTab === 'friends') setActiveFeedTab('Друзья')
+      else if (parsed.feedTab === 'following') setActiveFeedTab('Подписки')
       else setActiveFeedTab('Мои гордости')
     }
 
@@ -222,9 +223,12 @@ export function MobileBottomDock({
       }
 
       if (typeof window !== 'undefined') {
-        const targetUrl =
-          urlTab === 'mine' ? '/app' : `/app?tab=${encodeURIComponent(urlTab)}`
-        window.history.replaceState(null, '', targetUrl)
+        const targetUrl = buildFeedUrl({ tab: urlTab })
+        if (view === 'home') {
+          window.history.pushState(null, '', targetUrl)
+        } else {
+          window.history.replaceState(null, '', targetUrl)
+        }
         window.dispatchEvent(
           new CustomEvent('ogonek:focus-feed-day', { detail: { tab: urlTab } })
         )
@@ -246,23 +250,21 @@ export function MobileBottomDock({
       window.dispatchEvent(new CustomEvent('ogonek:chats-back-to-list'))
     }
     onNavigate('messages')
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', '/app?view=messages')
-    }
   }, [state.soundEnabled, setActiveChatFriend, onNavigate])
 
   const openOfficialChat = useCallback(() => {
     playClick(state.soundEnabled)
     setActiveGroup(null)
     setActiveChatFriend(PRIDAY_CHAT_ID)
-    onNavigate('messages')
     if (typeof window !== 'undefined') {
-      window.history.replaceState(
-        null,
-        '',
-        `/app?view=messages&chat=${encodeURIComponent(PRIDAY_CHAT_ID)}`
+      window.dispatchEvent(
+        new CustomEvent('ogonek:navigate-view', {
+          detail: { view: 'messages', chatId: PRIDAY_CHAT_ID },
+        })
       )
+      return
     }
+    onNavigate('messages')
   }, [state.soundEnabled, setActiveChatFriend, onNavigate])
 
   const openFriendsList = useCallback(() => {

@@ -1036,7 +1036,7 @@ export function MessengerChatPane({
             </button>
           )}
 
-          {/* Аватар + Имя со статусом (для группы кликабельно → открывает панель «О группе») */}
+          {/* Аватар + Имя со статусом (для группы → «О группе», для собеседника → /u/<username>) */}
           <div
             onClick={
               isGroup
@@ -1044,23 +1044,66 @@ export function MessengerChatPane({
                     playClick(soundEnabled)
                     setGroupModalOpen(true)
                   }
-                : undefined
-            }
-            role={isGroup ? 'button' : undefined}
-            tabIndex={isGroup ? 0 : undefined}
-            onKeyDown={
-              isGroup
-                ? (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      setGroupModalOpen(true)
+                : !isSaved && !isPriday && targetPeerId
+                ? () => {
+                    playClick(soundEnabled)
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(
+                        new CustomEvent('ogonek:navigate-view', {
+                          detail: {
+                            view: 'profile',
+                            userId: targetPeerId,
+                            username:
+                              activePeerProfile?.username ||
+                              friend?.username ||
+                              thread?.peerMeta?.username ||
+                              null,
+                          },
+                        })
+                      )
                     }
                   }
                 : undefined
             }
-            title={isGroup ? 'Информация и управление группой' : undefined}
+            role={isGroup || (!isSaved && !isPriday && targetPeerId) ? 'button' : undefined}
+            tabIndex={isGroup || (!isSaved && !isPriday && targetPeerId) ? 0 : undefined}
+            onKeyDown={
+              isGroup || (!isSaved && !isPriday && targetPeerId)
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      if (isGroup) {
+                        setGroupModalOpen(true)
+                      } else if (typeof window !== 'undefined' && targetPeerId) {
+                        window.dispatchEvent(
+                          new CustomEvent('ogonek:navigate-view', {
+                            detail: {
+                              view: 'profile',
+                              userId: targetPeerId,
+                              username:
+                                activePeerProfile?.username ||
+                                friend?.username ||
+                                thread?.peerMeta?.username ||
+                                null,
+                            },
+                          })
+                        )
+                      }
+                    }
+                  }
+                : undefined
+            }
+            title={
+              isGroup
+                ? 'Информация и управление группой'
+                : !isSaved && !isPriday && targetPeerId
+                ? 'Открыть профиль'
+                : undefined
+            }
             className={`flex items-center gap-3 min-w-0 flex-1 ${
-              isGroup ? 'cursor-pointer rounded-xl py-1 px-1.5 -mx-1.5 hover:bg-white/[0.04] transition-colors' : ''
+              isGroup || (!isSaved && !isPriday && targetPeerId)
+                ? 'cursor-pointer rounded-xl py-1 px-1.5 -mx-1.5 hover:bg-white/[0.04] transition-colors'
+                : ''
             }`}
           >
             <div className="relative shrink-0 w-[40px] h-[40px] sm:w-[44px] sm:h-[44px] flex items-center justify-center">

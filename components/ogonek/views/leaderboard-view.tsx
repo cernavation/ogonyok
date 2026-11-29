@@ -378,6 +378,18 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
                   onClick={() => {
                     if (isAnonForOther) return
                     playClick(soundEnabled)
+                    if (!isMe && user.username && typeof window !== 'undefined') {
+                      window.dispatchEvent(
+                        new CustomEvent('ogonek:navigate-view', {
+                          detail: {
+                            view: 'profile',
+                            userId: user.user_id,
+                            username: user.username,
+                          },
+                        })
+                      )
+                      return
+                    }
                     onNavigate('profile', isMe ? null : user.user_id)
                   }}
                 >

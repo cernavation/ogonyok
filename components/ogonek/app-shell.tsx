@@ -43,12 +43,23 @@ import {
   subscribeToMessageRequests,
 } from '@/lib/ogonek/message-requests-client'
 import { ChatAvatar } from './messenger/chat-avatar'
+import { getFriend } from '@/lib/ogonek/friends'
+import {
+  buildAppPath,
+  buildChatUrl,
+  buildFeedUrl,
+  buildProfilePath,
+  parseAppRoute,
+  type FeedTabSlug,
+  type InitialAppRoute,
+} from '@/lib/ogonek/routes'
 import { playIncomingRingtone, playEndCallSound, stopCallSounds } from '@/lib/ogonek/call-sound'
 import { CALL_RING_TIMEOUT_MS } from '@/lib/ogonek/webrtc'
 import { getSupabase } from '@/lib/supabase/client'
 import { usePresenceTracker } from '@/lib/supabase/presence'
 import {
   extractDbGroupUuid,
+  getCachedProfileSync,
   getProfile,
   getUnreadDirectMessageCountFromDb,
   markGroupMessagesAsReadDb,
@@ -94,9 +105,17 @@ const MilestoneModal = dynamic(
   { ssr: false }
 )
 
-export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}) {
-  const [view, setView] = useState<ViewId>(initialView)
-  const [viewProfileUserId, setViewProfileUserId] = useState<string | null>(null)
+export function AppShell({
+  initialView = 'home',
+  initialRoute,
+}: {
+  initialView?: ViewId
+  initialRoute?: InitialAppRoute
+} = {}) {
+  const [view, setView] = useState<ViewId>(initialRoute?.view || initialView)
+  const [viewProfileUserId, setViewProfileUserId] = useState<string | null>(
+    initialRoute?.targetUserId ?? null
+  )
   const [composer, setComposer] = useState(false)
   const [composerAction, setComposerAction] = useState<'photo' | 'date' | null>(null)
   const [editingDay, setEditingDay] = useState<Day | null>(null)
@@ -133,7 +152,9 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
   const [lockReason, setLockReason] = useState<'open' | 'idle' | 'manual'>('open')
   const [authModal, setAuthModal] = useState<'signin' | 'register' | null>(null)
   const [storyViewerOpen, setStoryViewerOpen] = useState(false)
-  const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(null)
+  const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(
+    initialRoute?.chatId ?? null
+  )
 
   useEffect(() => {
     const onStoryViewer = (e: Event) => {
@@ -381,15 +402,15 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       if (toast.type === 'friend_request') {
         openFriendsModal('friends')
       } else if (toast.type === 'friend_day') {
-        const targetTab = toast.targetTab || 'friends'
+        const targetTab = toast.targetTab === 'following' ? 'following' : 'friends'
         setView('home')
         if (typeof window !== 'undefined' && toast.dayId != null) {
-          const params = new URLSearchParams({
+          const feedUrl = buildFeedUrl({
             tab: targetTab,
-            highlightDay: String(toast.dayId),
+            highlightDay: toast.dayId,
+            authorId: toast.actorId || null,
           })
-          if (toast.actorId) params.set('authorId', toast.actorId)
-          window.history.pushState(null, '', `/app?${params.toString()}`)
+          window.history.pushState(null, '', feedUrl)
           setTimeout(() => {
             window.dispatchEvent(
               new CustomEvent('ogonek:focus-feed-day', {
@@ -397,9 +418,16 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
               })
             )
           }, 60)
+        } else if (typeof window !== 'undefined') {
+          window.history.pushState(null, '', buildFeedUrl({ tab: targetTab }))
         }
       } else if (toast.peerId) {
         setView('messages')
+        setActiveChatThreadId(toast.peerId)
+        setActiveChatFriend(toast.peerId)
+        if (typeof window !== 'undefined') {
+          window.history.pushState(null, '', buildChatUrl(toast.peerId))
+        }
         updateStore((prev: OgonekStoreState) => ({
           ...prev,
           chatActiveFriendId: toast.peerId || null,
@@ -407,9 +435,12 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
         }))
       } else {
         setView('home')
+        if (typeof window !== 'undefined') {
+          window.history.pushState(null, '', buildFeedUrl({ tab: 'mine' }))
+        }
       }
     },
-    [dismissDesktopToast, openFriendsModal, updateStore]
+    [dismissDesktopToast, openFriendsModal, updateStore, setActiveChatFriend]
   )
 
   // Динамический заголовок вкладки: document.title «(3) Winlog»
@@ -1204,26 +1235,70 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     notify('Журнал разблокирован')
   }, [notify])
 
+  const resolveUsernameSync = useCallback(
+    (targetId?: string | null): string | null => {
+      if (!targetId) return null
+      const clean = targetId.trim().replace(/^@+/, '')
+      if (!clean) return null
+      const cached = getCachedProfileSync(clean)
+      if (cached?.username) return cached.username
+      const friend = getFriend(clean)
+      if (friend?.username) return friend.username
+      const threadMeta = state.chatThreads?.[clean]?.peerMeta
+      if (threadMeta?.username) return threadMeta.username
+      return null
+    },
+    [state.chatThreads]
+  )
+
   const navigate = useCallback(
-    (next: ViewId, targetUserId?: string | null) => {
-      playClick(state.soundEnabled)
-      // CONTRACT Шаг 12: «Премиум» открывается модальным окном (pop-up), а не страницей
-      if (next === 'premium') {
-        setPremiumModalOpen(true)
-        return
+    (
+      next: ViewId,
+      targetUserId?: string | null,
+      opts?: {
+        chatId?: string | null
+        username?: string | null
+        feedTab?: FeedTabSlug | null
+        groupId?: string | null
+        url?: string
       }
+    ) => {
+      playClick(state.soundEnabled)
       setView(next)
       setViewProfileUserId(next === 'profile' ? targetUserId || null : null)
-      if (typeof window !== 'undefined') {
-        let url = next === 'home' ? '/app' : `/app?view=${next}`
-        if (next === 'profile' && targetUserId) {
-          url += `&userId=${encodeURIComponent(targetUserId)}`
+      if (next === 'messages') {
+        if (opts?.chatId !== undefined) {
+          setActiveChatThreadId(opts.chatId)
+          if (opts.chatId) {
+            setActiveChatFriend(opts.chatId)
+          } else {
+            setActiveChatFriend(null)
+          }
+        } else {
+          setActiveChatThreadId(null)
+          setActiveChatFriend(null)
         }
-        window.history.pushState(null, '', url)
+      }
+      if (typeof window !== 'undefined') {
+        const resolvedUsername =
+          opts?.username ?? (next === 'profile' ? resolveUsernameSync(targetUserId) : null)
+        const targetUrl =
+          opts?.url ||
+          buildAppPath(next, {
+            targetUserId,
+            username: resolvedUsername,
+            chatId: opts?.chatId,
+            feedTab: opts?.feedTab,
+            groupId: opts?.groupId,
+          })
+        const currentFull = `${window.location.pathname}${window.location.search}`
+        if (targetUrl && targetUrl !== currentFull) {
+          window.history.pushState(null, '', targetUrl)
+        }
       }
       window.scrollTo(0, 0)
     },
-    [state.soundEnabled]
+    [state.soundEnabled, setActiveChatFriend, resolveUsernameSync]
   )
 
   useEffect(() => {
@@ -1231,114 +1306,96 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       const detail = e?.detail || {}
       const targetView = detail.view as ViewId | undefined
       if (!targetView) return
-      if (detail.chatId) {
-        setActiveChatFriend(detail.chatId)
-      }
-      navigate(targetView, detail.userId ?? null)
-      if (detail.url && typeof window !== 'undefined') {
-        window.history.replaceState(null, '', detail.url)
-      }
+      navigate(targetView, detail.userId ?? null, {
+        chatId: detail.chatId,
+        username: detail.username,
+        feedTab: detail.feedTab,
+        groupId: detail.groupId,
+        url: detail.url,
+      })
     }
     window.addEventListener('ogonek:navigate-view', handler)
     return () => window.removeEventListener('ogonek:navigate-view', handler)
-  }, [navigate, setActiveChatFriend])
+  }, [navigate])
 
-  // Инициализация view из URL (query param ?view=...) и поддержка кнопки «Назад»
+  // Инициализация маршрута из чистых URL (/feed, /messages/winlog, /u/username...)
+  // и поддержка старых URL (/app?view=..., /chats/...) + кнопок Назад/Вперёд
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const readViewFromUrl = () => {
-      const path = window.location.pathname
-      if (path.startsWith('/chats/')) {
-        const friendId = path.split('/chats/')[1]
-        if (friendId) {
-          setView('messages')
-          setActiveChatFriend(friendId)
-          return
-        }
-      } else if (path === '/chats') {
-        setView('messages')
-        return
-      }
+    const syncRouteFromLocation = (isPopState = false) => {
+      const parsed = parseAppRoute(window.location.pathname, window.location.search)
+      if (!parsed.isAppRoute) return
 
-      const params = new URLSearchParams(window.location.search)
-      const storyId = params.get('story')
-      if (storyId) {
+      if (parsed.storyId) {
         setView('home')
         setViewProfileUserId(null)
-        window.dispatchEvent(new CustomEvent('ogonek:open-story', { detail: { storyId } }))
+        window.dispatchEvent(new CustomEvent('ogonek:open-story', { detail: { storyId: parsed.storyId } }))
+        if (parsed.isLegacy) {
+          window.history.replaceState(null, '', buildFeedUrl({ storyId: parsed.storyId }))
+        }
         return
       }
 
-      if (params.get('modal') === 'premium') {
+      if (parsed.modal === 'premium') {
         setPremiumModalOpen(true)
-        params.delete('modal')
-        const newSearch = params.toString() ? `?${params.toString()}` : ''
-        window.history.replaceState(null, '', `${window.location.pathname}${newSearch}`)
+      } else if (parsed.modal === 'milestone') {
+        setMilestoneModal({ isOpen: true, milestoneNumber: parsed.milestone || 100 })
       }
 
-      if (params.get('modal') === 'milestone') {
-        const mNum = parseInt(params.get('milestone') || params.get('number') || '100', 10)
-        setMilestoneModal({ isOpen: true, milestoneNumber: mNum })
-        params.delete('modal')
-        params.delete('milestone')
-        params.delete('number')
-        const newSearch = params.toString() ? `?${params.toString()}` : ''
-        window.history.replaceState(null, '', `${window.location.pathname}${newSearch}`)
-      }
+      setView(parsed.view)
+      setViewProfileUserId(parsed.view === 'profile' ? parsed.targetUserId || null : null)
 
-      const v = params.get('view') as ViewId | null
-      if (v === 'premium') {
-        setPremiumModalOpen(true)
-        setView('home')
-        params.delete('view')
-        const newSearch = params.toString() ? `?${params.toString()}` : ''
-        window.history.replaceState(null, '', `${window.location.pathname}${newSearch}`)
-        return
-      }
-
-      const u = params.get('userId') || params.get('user') || params.get('u')
-      const validViews: ViewId[] = [
-        'home',
-        'explore',
-        'messages',
-        'profile',
-        'vault',
-        'analytics',
-        'leaderboard',
-        'settings',
-        'intentions',
-        'landing',
-        'premium',
-      ]
-      if (v && validViews.includes(v)) {
-        setView(v)
-        if (v === 'profile') {
-          setViewProfileUserId(u || null)
-        } else {
-          setViewProfileUserId(null)
-        }
-        if (v === 'messages') {
-          const chatId = params.get('chat') || params.get('thread')
-          if (chatId) {
-            setActiveChatFriend(chatId)
-            ensureMutualFriendshipChat(chatId)
-          }
+      if (parsed.view === 'messages') {
+        const nextChatId = parsed.chatId ?? null
+        setActiveChatThreadId(nextChatId)
+        setActiveChatFriend(nextChatId)
+        if (nextChatId) {
+          ensureMutualFriendshipChat(nextChatId)
         }
       }
 
-      if (params.get('toast') === 'friends_added') {
+      if (parsed.view === 'home' && (isPopState || parsed.feedTab !== 'mine' || parsed.highlightDay != null || parsed.groupId)) {
+        window.dispatchEvent(
+          new CustomEvent('ogonek:focus-feed-day', {
+            detail: {
+              tab: parsed.feedTab || 'mine',
+              dayId: parsed.highlightDay ?? null,
+              userId: parsed.authorId ?? null,
+              groupId: parsed.groupId ?? null,
+            },
+          })
+        )
+      }
+
+      if (parsed.toast === 'friends_added') {
         notify('Вы теперь друзья!')
         void syncSocialGraphFromCloud()
-        params.delete('toast')
-        const cleanSearch = params.toString() ? `?${params.toString()}` : ''
-        window.history.replaceState(null, '', `${window.location.pathname}${cleanSearch}`)
+      }
+
+      if (parsed.isLegacy || parsed.toast || parsed.modal) {
+        const cleanUrl = buildAppPath(parsed.view, {
+          targetUserId: parsed.targetUserId,
+          username: parsed.view === 'profile' ? resolveUsernameSync(parsed.targetUserId) : null,
+          chatId: parsed.chatId,
+          feedTab: parsed.feedTab,
+          groupId: parsed.groupId,
+          highlightDay: parsed.highlightDay,
+          authorId: parsed.authorId,
+          storyId: parsed.storyId,
+          wizard: parsed.wizard,
+          tour: parsed.tour,
+        })
+        if (cleanUrl && cleanUrl !== `${window.location.pathname}${window.location.search}`) {
+          window.history.replaceState(null, '', cleanUrl)
+        }
       }
     }
 
-    readViewFromUrl()
-    window.addEventListener('popstate', readViewFromUrl)
-    return () => window.removeEventListener('popstate', readViewFromUrl)
-  }, [setActiveChatFriend, ensureMutualFriendshipChat, notify, syncSocialGraphFromCloud])
+    syncRouteFromLocation(false)
+    const onPopState = () => syncRouteFromLocation(true)
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [setActiveChatFriend, ensureMutualFriendshipChat, notify, syncSocialGraphFromCloud, resolveUsernameSync])
 
   // Single source of truth for streak (PRODUCT_SPEC.md Rule 3: стрик = закрытые дни)
   const streakCount = useMemo(() => {
@@ -2065,9 +2122,9 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
             typeof window !== 'undefined'
               ? new URLSearchParams(window.location.search).get('story')
               : null
-          navigate('home')
+          navigate('home', null, { feedTab: 'mine' })
           if (storyId && typeof window !== 'undefined') {
-            window.history.replaceState(null, '', `/app?story=${encodeURIComponent(storyId)}`)
+            window.history.replaceState(null, '', buildFeedUrl({ storyId }))
             window.dispatchEvent(new CustomEvent('ogonek:open-story', { detail: { storyId } }))
           }
         }}
@@ -2157,7 +2214,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
               <div className="flex-1 min-w-0 h-[100dvh] overflow-hidden border-r border-[var(--line)]">
                 <FullscreenMessenger
                   embedded={true}
-                  initialThreadId={state.chatActiveFriendId || undefined}
+                  initialThreadId={activeChatThreadId ?? undefined}
                   currentUserId={currentUser?.id || state.auth?.activeAccountId || 'local-user'}
                   onNavigate={navigate}
                   onCompose={() => setComposer(true)}

@@ -358,7 +358,7 @@ export function ChatMessageBubble({
     if (!targetId || typeof window === 'undefined') return
     window.dispatchEvent(
       new CustomEvent('ogonek:navigate-view', {
-        detail: { view: 'profile', userId: targetId },
+        detail: { view: 'profile', userId: targetId, username: clean },
       })
     )
   }

@@ -290,7 +290,11 @@ function DayCardComponent({
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('ogonek:navigate-view', {
-          detail: { view: 'profile', userId: targetId },
+          detail: {
+            view: 'profile',
+            userId: targetId,
+            username: dayAuthor?.username || null,
+          },
         })
       )
     }

@@ -8,6 +8,7 @@ import { computeFocusFlame } from '@/lib/ogonek/morning-focus'
 import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
 import { playClick } from '@/lib/ogonek/sound'
 import { getInitials } from '@/lib/ogonek/initials'
+import { buildFeedUrl, parseAppRoute, type FeedTabSlug } from '@/lib/ogonek/routes'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import type { StreakStatus } from '@/lib/ogonek/streak'
 import type { ChatGroupMeta, Day, MorningFocusRecord, ViewId } from '@/lib/ogonek/types'
@@ -120,8 +121,20 @@ export function HomeView({
     }
   }, [isOwner, days?.length, userId, currentUser?.id, state.auth.activeAccountId, loadDaysFromCloud])
 
-  const [filter, setFilter] = useState<string>('Мои гордости')
-  const [selectedGroupFilter, setSelectedGroupFilter] = useState<string | null>(null)
+  const initialParsedFeed =
+    typeof window !== 'undefined'
+      ? parseAppRoute(window.location.pathname, window.location.search)
+      : null
+  const [filter, setFilter] = useState<string>(
+    initialParsedFeed?.feedTab === 'friends'
+      ? 'Друзья'
+      : initialParsedFeed?.feedTab === 'following'
+      ? 'Подписки'
+      : 'Мои гордости'
+  )
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<string | null>(
+    initialParsedFeed?.feedTab === 'friends' ? (initialParsedFeed.groupId ?? null) : null
+  )
   const [visibleCount, setVisibleCount] = useState<number>(CHUNK_SIZE)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -265,13 +278,13 @@ export function HomeView({
       }
     }
 
-    const params = new URLSearchParams(window.location.search)
-    const tabParam = params.get('tab')
-    const hlRaw = params.get('highlightDay')
-    const authorParam = params.get('authorId')
-    const groupParam = params.get('groupId')
-    if (tabParam || hlRaw) {
-      applyDeepLink(tabParam, hlRaw ? Number(hlRaw) : null, authorParam, groupParam)
+    const parsed = parseAppRoute(window.location.pathname, window.location.search)
+    const tabParam = parsed.feedTab && parsed.feedTab !== 'mine' ? parsed.feedTab : null
+    const hlRaw = parsed.highlightDay
+    const authorParam = parsed.authorId ?? null
+    const groupParam = parsed.groupId ?? null
+    if (tabParam || hlRaw != null || groupParam) {
+      applyDeepLink(parsed.feedTab || 'mine', hlRaw ?? null, authorParam, groupParam)
     }
 
     const onFocusDay = (e: any) => {
@@ -719,6 +732,14 @@ export function HomeView({
     playClick(soundEnabled)
     setFilter(tab)
     setVisibleCount(CHUNK_SIZE)
+    const nextTabSlug: FeedTabSlug =
+      tab === 'Друзья' ? 'friends' : tab === 'Подписки' ? 'following' : 'mine'
+    if (typeof window !== 'undefined') {
+      const targetUrl = buildFeedUrl({ tab: nextTabSlug })
+      if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+        window.history.pushState(null, '', targetUrl)
+      }
+    }
     if (tab === 'Друзья') {
       setSelectedGroupFilter(null)
       if (serverFriendDays.length === 0) setLoadingFriendFeed(true)
@@ -766,7 +787,15 @@ export function HomeView({
               onMarkAllRead={markAllNotificationsRead}
               onMarkRead={markNotificationRead}
               onOpenFriends={onOpenFriends}
-              onOpenChat={() => {
+              onOpenChat={(friendId) => {
+                if (friendId && typeof window !== 'undefined') {
+                  window.dispatchEvent(
+                    new CustomEvent('ogonek:navigate-view', {
+                      detail: { view: 'messages', chatId: friendId },
+                    })
+                  )
+                  return
+                }
                 if (onNavigate) onNavigate('messages')
               }}
               onNavigate={onNavigate}
@@ -815,7 +844,12 @@ export function HomeView({
         <div className="flex items-center gap-1.5 px-4 py-2 border-b border-[var(--line)] overflow-x-auto no-scrollbar bg-[var(--surface-subtle,#16181c)]/40">
           <button
             type="button"
-            onClick={() => setSelectedGroupFilter(null)}
+            onClick={() => {
+              setSelectedGroupFilter(null)
+              if (typeof window !== 'undefined') {
+                window.history.pushState(null, '', buildFeedUrl({ tab: 'friends' }))
+              }
+            }}
             className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
               selectedGroupFilter === null
                 ? 'bg-[#d76737] text-black font-bold shadow-sm'
@@ -835,7 +869,17 @@ export function HomeView({
               <button
                 key={g.id}
                 type="button"
-                onClick={() => setSelectedGroupFilter(isSelected ? null : g.id)}
+                onClick={() => {
+                  const nextGroup = isSelected ? null : g.id
+                  setSelectedGroupFilter(nextGroup)
+                  if (typeof window !== 'undefined') {
+                    window.history.pushState(
+                      null,
+                      '',
+                      buildFeedUrl({ tab: 'friends', groupId: nextGroup ? (g.dbId || g.id) : null })
+                    )
+                  }
+                }}
                 className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer ${
                   isSelected
                     ? 'bg-white text-black font-bold shadow-sm'

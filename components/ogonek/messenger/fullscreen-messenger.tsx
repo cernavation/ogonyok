@@ -5,11 +5,13 @@ import { useRouter } from 'next/navigation'
 import { useOgonekStore, syncSupabaseAuthNow } from '@/lib/ogonek/use-ogonek-store'
 import { resolveBrowserSession } from '@/lib/ogonek/client-session'
 import {
+  getProfile,
   markPridaySystemMessagesReadDb,
   subscribeToDirectMessages,
   subscribeToOfficialBroadcasts,
   subscribeToUserGroups,
 } from '@/lib/supabase/api'
+import { buildAppPath, buildChatUrl, parseAppRoute, ROUTE_PATHS } from '@/lib/ogonek/routes'
 import { Sidebar } from '../sidebar'
 import type { ViewId } from '@/lib/ogonek/types'
 import { MessengerDialogList } from './messenger-dialog-list'
@@ -251,37 +253,47 @@ export function FullscreenMessenger({
   }, [])
 
   useEffect(() => {
+    if (initialThreadId === undefined) return
+    if (initialThreadId && initialThreadId.startsWith('@')) {
+      let active = true
+      void getProfile(initialThreadId).then((prof) => {
+        if (!active || !prof?.id) return
+        startChatWithFriend(prof.id, {
+          name: prof.display_name || `@${prof.username}`,
+          username: prof.username,
+          avatarUrl: prof.avatar_image || prof.avatar_url || undefined,
+          avatarColor: prof.avatar_color || undefined,
+          verified: Boolean(prof.verified),
+        })
+        setActiveId(prof.id)
+        setActiveChatFriend(prof.id)
+        onActiveThreadChange?.(prof.id)
+      })
+      return () => {
+        active = false
+      }
+    }
+    setActiveId(initialThreadId)
     if (initialThreadId) {
-      setActiveId(initialThreadId)
       setActiveChatFriend(initialThreadId)
     }
-  }, [initialThreadId, setActiveChatFriend])
+  }, [initialThreadId, setActiveChatFriend, startChatWithFriend, onActiveThreadChange])
 
   useEffect(() => {
     const handlePopState = () => {
       if (typeof window === 'undefined') return
-      const path = window.location.pathname
-      const match = path.match(/^\/chats\/([^/?#]+)/)
-      if (match && match[1]) {
-        const decoded = decodeURIComponent(match[1])
-        setActiveId(decoded)
-        setActiveChatFriend(decoded)
-        return
+      const parsed = parseAppRoute(window.location.pathname, window.location.search)
+      if (parsed.isAppRoute && parsed.view === 'messages') {
+        const nextChatId = parsed.chatId ?? null
+        setActiveId(nextChatId)
+        setActiveChatFriend(nextChatId)
+        onActiveThreadChange?.(nextChatId)
       }
-      if (path === '/chats') {
-        setActiveId(null)
-        setActiveChatFriend(null)
-        return
-      }
-      const params = new URLSearchParams(window.location.search)
-      const chatParam = sanitizeThreadId(params.get('chat') || params.get('thread'))
-      setActiveId(chatParam)
-      setActiveChatFriend(chatParam)
     }
 
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
-  }, [setActiveChatFriend])
+  }, [setActiveChatFriend, onActiveThreadChange])
 
   // Select a thread
   const handleSelectThread = useCallback(
@@ -290,14 +302,10 @@ export function FullscreenMessenger({
       onActiveThreadChange?.(threadId)
       setActiveChatFriend(threadId)
       if (typeof window !== 'undefined') {
-        if (embedded) {
-          window.history.pushState(null, '', `/app?view=messages&chat=${encodeURIComponent(threadId)}`)
-        } else {
-          window.history.pushState(null, '', `/chats/${encodeURIComponent(threadId)}`)
-        }
+        window.history.pushState(null, '', buildChatUrl(threadId))
       }
     },
-    [embedded, setActiveChatFriend, onActiveThreadChange]
+    [setActiveChatFriend, onActiveThreadChange]
   )
 
   // Back to dialog list
@@ -306,15 +314,11 @@ export function FullscreenMessenger({
     onActiveThreadChange?.(null)
     setActiveChatFriend(null)
     if (typeof window !== 'undefined') {
-      if (embedded) {
-        window.history.pushState(null, '', '/app?view=messages')
-      } else {
-        window.history.pushState(null, '', '/chats')
-      }
+      window.history.pushState(null, '', ROUTE_PATHS.messages)
     }
-  }, [embedded, setActiveChatFriend, onActiveThreadChange])
+  }, [setActiveChatFriend, onActiveThreadChange])
 
-  // Navigate home or other app view (always inside /app)
+  // Navigate home or other app view (always inside clean URL)
   const navigateToView = useCallback(
     (v: ViewId) => {
       if (onNavigate) {
@@ -324,7 +328,7 @@ export function FullscreenMessenger({
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('ogonek:navigate', { detail: v }))
       }
-      router.push(v === 'home' ? '/app' : `/app?view=${v}`)
+      router.push(buildAppPath(v))
     },
     [onNavigate, router]
   )

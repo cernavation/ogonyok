@@ -7525,7 +7525,12 @@ export function useOgonekStore() {
         )
         if (alreadyExists) return prev
 
-        const isViewingPriday = prev.chatActiveFriendId === PRIDAY_CHAT_ID && typeof window !== 'undefined' && window.location.search.includes('view=messages')
+        const isViewingPriday =
+          prev.chatActiveFriendId === PRIDAY_CHAT_ID &&
+          typeof window !== 'undefined' &&
+          (window.location.pathname.startsWith('/messages') ||
+            window.location.pathname.startsWith('/chats') ||
+            window.location.search.includes('view=messages'))
         const finalMsg: ChatMessage = isViewingPriday ? { ...mapped, read: true, status: 'read' } : mapped
         const nextThreads: ChatThreads = {
           ...threads,
@@ -7588,7 +7593,9 @@ export function useOgonekStore() {
       const isViewingPriday =
         snap.chatActiveFriendId === PRIDAY_CHAT_ID &&
         typeof window !== 'undefined' &&
-        window.location.search.includes('view=messages')
+        (window.location.pathname.startsWith('/messages') ||
+          window.location.pathname.startsWith('/chats') ||
+          window.location.search.includes('view=messages'))
 
       const milestoneMsg = {
         ...makeChatMessage({

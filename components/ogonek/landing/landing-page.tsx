@@ -3,6 +3,7 @@
 import React, { useState } from 'react'
 import Link from 'next/link'
 import { resolveBrowserSession } from '@/lib/ogonek/client-session'
+import { parseAppRoute, ROUTE_PATHS } from '@/lib/ogonek/routes'
 import { syncSupabaseAuthNow } from '@/lib/ogonek/use-ogonek-store'
 import { AppleNavbar } from './apple-navbar'
 import { AppleFooter } from './apple-footer'
@@ -36,7 +37,7 @@ export function LandingPage({ onNotify, onAuthenticated, locale = 'ru' }: Props)
   const content = getLandingContent(locale)
   const stories = LOCALIZED_STORIES[locale] || LOCALIZED_STORIES.ru
 
-  // Автоматический перевод авторизованного пользователя в приложение (/app)
+  // Автоматический перевод авторизованного пользователя в приложение (/feed)
   React.useEffect(() => {
     if (typeof window === 'undefined') return
     const isExplicitLandingView =
@@ -50,7 +51,11 @@ export function LandingPage({ onNotify, onAuthenticated, locale = 'ru' }: Props)
       const session = synced ? { authenticated: true } : await resolveBrowserSession()
       if (active && session.authenticated) {
         const search = window.location.search || ''
-        window.location.replace(search.includes('view=') ? `/app${search}` : '/app')
+        const target =
+          search.includes('view=') || search.includes('story=')
+            ? parseAppRoute('/app', search).canonicalUrl
+            : ROUTE_PATHS.feed
+        window.location.replace(target)
       }
     })()
 
@@ -81,7 +86,7 @@ export function LandingPage({ onNotify, onAuthenticated, locale = 'ru' }: Props)
             if (onAuthenticated) {
               onAuthenticated(accountId)
             } else {
-              window.location.href = '/app'
+              window.location.href = ROUTE_PATHS.feed
             }
           }}
         />

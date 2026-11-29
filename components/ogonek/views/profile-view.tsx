@@ -344,6 +344,19 @@ export function ProfileView({
         if (cancelled || !prof) return
 
         setForeignProfile(prof)
+        if (
+          prof.username &&
+          typeof window !== 'undefined' &&
+          window.location.pathname.startsWith('/u/') &&
+          !window.location.pathname.toLowerCase().endsWith(`/${prof.username.toLowerCase()}`)
+        ) {
+          const cleanSearch = window.location.search || ''
+          window.history.replaceState(
+            null,
+            '',
+            `/u/${encodeURIComponent(prof.username)}${cleanSearch}`
+          )
+        }
         registerFriendProfile({
           id: prof.id,
           name: prof.display_name || `@${prof.username}`,

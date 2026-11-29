@@ -327,6 +327,14 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
           onNotify={onNotify}
           onStartChat={(id) => {
             setActiveChatFriend(id)
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('ogonek:navigate-view', {
+                  detail: { view: 'messages', chatId: id },
+                })
+              )
+              return
+            }
             onNavigate('messages')
           }}
           onOpenProfile={(id) => onNavigate('profile', id)}

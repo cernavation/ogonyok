@@ -81,7 +81,15 @@ export function MobileTopBar({ onNavigate, onOpenFriends, streak }: Props) {
           onMarkRead={markNotificationRead}
           onOpenFriends={onOpenFriends}
           onOpenChat={(friendId) => {
-            if (friendId) setActiveChatFriend(friendId)
+            if (friendId && typeof window !== 'undefined') {
+              setActiveChatFriend(friendId)
+              window.dispatchEvent(
+                new CustomEvent('ogonek:navigate-view', {
+                  detail: { view: 'messages', chatId: friendId },
+                })
+              )
+              return
+            }
             onNavigate('messages')
           }}
           onNavigate={onNavigate}

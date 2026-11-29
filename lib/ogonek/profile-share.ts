@@ -194,9 +194,15 @@ export function buildInviteUrl(inviteCode?: string | null): string {
 }
 
 export function buildProfileShareUrl(
-  _username?: string | null,
+  username?: string | null,
   inviteCode?: string | null
 ): string {
+  const origin = getCanonicalInviteOrigin()
+  const cleanUsername =
+    typeof username === 'string' ? username.trim().replace(/^@+/, '') : ''
+  if (cleanUsername) {
+    return `${origin}/u/${encodeURIComponent(cleanUsername)}`
+  }
   return buildInviteUrl(inviteCode)
 }
 

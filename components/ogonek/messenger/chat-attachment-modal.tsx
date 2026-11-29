@@ -5,6 +5,7 @@ import { motion } from 'framer-motion'
 import { Calendar, Star, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { attachmentKindLabel } from '@/lib/ogonek/messenger'
+import { buildFeedUrl } from '@/lib/ogonek/routes'
 import { useBodyScrollLock } from '@/lib/ogonek/use-body-scroll-lock'
 import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
 import type { ChatAttachment } from '@/lib/ogonek/types'
@@ -174,17 +175,22 @@ export function ChatAttachmentModal({
               <button
                 type="button"
                 onClick={() => {
-                  const tab = attachment.targetTab || 'friends'
-                  const params = new URLSearchParams({
+                  const tab = attachment.targetTab === 'following' ? 'following' : 'friends'
+                  const targetUrl = buildFeedUrl({
                     tab,
-                    highlightDay: String(attachment.dayId),
+                    groupId: attachment.groupId || null,
+                    highlightDay: attachment.dayId,
+                    authorId: attachment.authorId || null,
                   })
-                  if (attachment.authorId) params.set('authorId', attachment.authorId)
-                  if (attachment.groupId) params.set('groupId', attachment.groupId)
                   onClose()
                   window.dispatchEvent(
                     new CustomEvent('ogonek:navigate-view', {
-                      detail: { view: 'home', url: `/app?${params.toString()}` },
+                      detail: {
+                        view: 'home',
+                        feedTab: tab,
+                        groupId: attachment.groupId || null,
+                        url: targetUrl,
+                      },
                     })
                   )
                   setTimeout(() => {

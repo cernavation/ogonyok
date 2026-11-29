@@ -10,6 +10,7 @@ import {
   type MessageRequestPeer,
 } from '@/lib/ogonek/message-requests-client'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
+import { buildProfilePath } from '@/lib/ogonek/routes'
 import { ChatAvatar } from './chat-avatar'
 import { VerifiedBadge } from '../ui'
 
@@ -48,7 +49,8 @@ export function MessageRequestPane({
           detail: {
             view: 'profile',
             userId: request.senderId,
-            url: `/app?view=profile&userId=${encodeURIComponent(request.senderId)}`,
+            username: request.peer.username,
+            url: buildProfilePath(request.senderId, { username: request.peer.username }),
           },
         })
       )

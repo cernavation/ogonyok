@@ -77,8 +77,9 @@ test('Invite code generation & URL building strictly use 12-char tokens and neve
 
   assert.equal(buildInviteUrl('a1b2c3d4e5f6'), 'https://winlog.life/invite/a1b2c3d4e5f6')
   assert.equal(buildInviteUrl(null), 'https://winlog.life')
-  assert.equal(buildProfileShareUrl('leamontan', 'a1b2c3d4e5f6'), 'https://winlog.life/invite/a1b2c3d4e5f6')
-  assert.equal(buildProfileShareUrl('leamontan', null), 'https://winlog.life')
+  assert.equal(buildProfileShareUrl('leamontan', 'a1b2c3d4e5f6'), 'https://winlog.life/u/leamontan')
+  assert.equal(buildProfileShareUrl(null, 'a1b2c3d4e5f6'), 'https://winlog.life/invite/a1b2c3d4e5f6')
+  assert.equal(buildProfileShareUrl(null, null), 'https://winlog.life')
 })
 
 test('Zero ?ref= invite links or legacy [username] invite routes remain across app/components/lib', () => {

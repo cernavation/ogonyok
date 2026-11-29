@@ -146,7 +146,7 @@ export type StoryShareCardInput = {
 /** Строит прямую ссылку на конкретную сторис в приложении */
 export function buildStoryPermalink(realStoryId: string): string {
   const cleanId = encodeURIComponent((realStoryId || '').trim())
-  return `https://winlog.life/app?story=${cleanId}`
+  return `https://winlog.life/feed?story=${cleanId}`
 }
 
 /** Шаблон текста для шаринга сторис */

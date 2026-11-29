@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { getInitials } from '@/lib/ogonek/initials'
+import { buildChatUrl, buildFeedUrl } from '@/lib/ogonek/routes'
 import type { OgonekNotification } from '@/lib/ogonek/types'
 
 type Props = {
@@ -116,12 +117,12 @@ export function NotificationsPopover({
       const dayId = n.data?.dayId || n.data?.dayNumber
       const actorId = n.data?.actorId || null
       if (typeof window !== 'undefined' && dayId != null) {
-        const params = new URLSearchParams({
+        const feedUrl = buildFeedUrl({
           tab: targetTab,
-          highlightDay: String(dayId),
+          highlightDay: Number(dayId),
+          authorId: actorId,
         })
-        if (actorId) params.set('authorId', String(actorId))
-        window.history.pushState(null, '', `/app?${params.toString()}`)
+        window.history.pushState(null, '', feedUrl)
         onNavigate?.('home')
         setTimeout(() => {
           window.dispatchEvent(
@@ -137,6 +138,12 @@ export function NotificationsPopover({
       const peerId = n.data?.fromUserId || n.data?.friendId
       if (peerId && onOpenChat) {
         onOpenChat(peerId)
+      } else if (peerId && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('ogonek:navigate-view', {
+            detail: { view: 'messages', chatId: peerId, url: buildChatUrl(peerId) },
+          })
+        )
       } else {
         onNavigate?.('messages')
       }

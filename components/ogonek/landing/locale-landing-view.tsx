@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react'
 import { LandingPage } from './landing-page'
 import type { Locale } from '@/src/content/i18n'
 import { resolveBrowserSession } from '@/lib/ogonek/client-session'
+import { parseAppRoute, ROUTE_PATHS } from '@/lib/ogonek/routes'
 import { syncSupabaseAuthNow } from '@/lib/ogonek/use-ogonek-store'
 
 interface LocaleLandingViewProps {
@@ -32,7 +33,10 @@ export function LocaleLandingView({ locale }: LocaleLandingViewProps) {
 
       if (session.authenticated) {
         const search = window.location.search || ''
-        const target = search.includes('view=') ? `/app${search}` : '/app'
+        const target =
+          search.includes('view=') || search.includes('story=')
+            ? parseAppRoute('/app', search).canonicalUrl
+            : ROUTE_PATHS.feed
         window.location.replace(target)
         return
       }
@@ -57,7 +61,7 @@ export function LocaleLandingView({ locale }: LocaleLandingViewProps) {
     <LandingPage
       locale={locale}
       onAuthenticated={() => {
-        window.location.href = '/app'
+        window.location.href = ROUTE_PATHS.feed
       }}
     />
   )

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { resolveBrowserSession } from '@/lib/ogonek/client-session'
 import { getInitials } from '@/lib/ogonek/initials'
+import { buildChatUrl, buildProfilePath, ROUTE_PATHS } from '@/lib/ogonek/routes'
 import {
   acceptInviteCodeApi,
   clearPendingInviteCode,
@@ -144,9 +145,7 @@ export function InviteClientCard({ code, initialInviter }: Props) {
 
     const targetId = res.friend?.id || inviter.id
     setTimeout(() => {
-      router.push(
-        `/app?view=messages&chat=${encodeURIComponent(targetId)}&toast=friends_added`
-      )
+      router.push(buildChatUrl(targetId, { toast: 'friends_added' }))
     }, 550)
   }
 
@@ -258,7 +257,7 @@ export function InviteClientCard({ code, initialInviter }: Props) {
                     </button>
 
                     <Link
-                      href="/app"
+                      href={ROUTE_PATHS.feed}
                       className="w-full h-11 rounded-full bg-black hover:bg-white/[0.06] border border-white/[0.14] text-white/90 font-semibold text-[14px] flex items-center justify-center gap-2 transition-colors"
                     >
                       <span>Открыть Winlog</span>
@@ -271,7 +270,7 @@ export function InviteClientCard({ code, initialInviter }: Props) {
                     Приглашение недоступно из-за настроек приватности или блокировки.
                   </p>
                   <Link
-                    href="/app"
+                    href={ROUTE_PATHS.feed}
                     className="w-full h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.12] text-white font-semibold text-[14px] flex items-center justify-center gap-2 transition-colors"
                   >
                     <span>Вернуться в Winlog</span>
@@ -301,14 +300,14 @@ export function InviteClientCard({ code, initialInviter }: Props) {
                         <span>Вы теперь друзья!</span>
                       </div>
                       <Link
-                        href={`/app?view=messages&chat=${encodeURIComponent(inviter.id)}&toast=friends_added`}
+                        href={buildChatUrl(inviter.id, { toast: 'friends_added' })}
                         className="w-full h-11 rounded-full bg-[#d76737] hover:bg-[#e17445] text-black font-bold text-[14px] flex items-center justify-center gap-2 transition-colors"
                       >
                         <MessageCircle size={16} />
                         <span>Открыть переписку</span>
                       </Link>
                       <Link
-                        href={`/app?view=profile&userId=${encodeURIComponent(inviter.id)}&toast=friends_added`}
+                        href={buildProfilePath(inviter.id, { username: inviter.username, toast: 'friends_added' })}
                         className="w-full h-11 rounded-full bg-black hover:bg-white/[0.06] border border-white/[0.14] text-white/90 font-semibold text-[14px] flex items-center justify-center gap-2 transition-colors"
                       >
                         <span>Открыть профиль</span>

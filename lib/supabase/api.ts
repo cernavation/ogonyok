@@ -481,7 +481,7 @@ export async function searchProfiles(query: string, currentUserIdOrUsername?: st
         if (Array.isArray(payload?.users)) {
           for (const u of payload.users) {
             const isPriv = Boolean(u.isPrivate)
-            results.push({
+            const mapped: ProfileRecord = {
               id: u.id,
               username: u.username || 'user',
               display_name: u.displayName || `@${u.username || 'user'}`,
@@ -505,7 +505,9 @@ export async function searchProfiles(query: string, currentUserIdOrUsername?: st
                 showStreakPublicly: !u.streakHidden,
                 allowMessagesFrom: u.allowMessagesFrom || 'everyone',
               },
-            })
+            }
+            cacheProfileRecord(mapped)
+            results.push(mapped)
           }
           if (results.length > 0) {
             return results

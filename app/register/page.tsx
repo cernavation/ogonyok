@@ -5,16 +5,15 @@ import { AppleNavbar } from '@/components/ogonek/landing/apple-navbar'
 import { AppleFooter } from '@/components/ogonek/landing/apple-footer'
 import { AuthForm } from '@/components/ogonek/auth/auth-form'
 import { resolveBrowserSession } from '@/lib/ogonek/client-session'
+import { getSafeAuthRedirect, ROUTE_PATHS } from '@/lib/ogonek/routes'
 import { syncSupabaseAuthNow } from '@/lib/ogonek/use-ogonek-store'
 
 export default function RegisterPage() {
-  const getSafeRedirect = (defaultUrl = '/app') => {
+  const getSafeRedirect = (defaultUrl: string = ROUTE_PATHS.feed) => {
     if (typeof window === 'undefined') return defaultUrl
-    const raw = new URLSearchParams(window.location.search).get('redirect') || ''
-    if ((raw.startsWith('/app') || raw.startsWith('/invite/')) && !raw.startsWith('//')) {
-      return raw
-    }
-    return defaultUrl
+    const params = new URLSearchParams(window.location.search)
+    const raw = params.get('next') || params.get('redirect') || ''
+    return getSafeAuthRedirect(raw, defaultUrl)
   }
 
   React.useEffect(() => {
@@ -23,7 +22,7 @@ export default function RegisterPage() {
       const synced = await syncSupabaseAuthNow()
       const session = synced ? { authenticated: true } : await resolveBrowserSession()
       if (active && session.authenticated) {
-        window.location.replace(getSafeRedirect())
+        window.location.replace(getSafeRedirect(ROUTE_PATHS.feed))
       }
     })()
     return () => {
@@ -32,7 +31,9 @@ export default function RegisterPage() {
   }, [])
 
   const handleAuthenticated = (_accountId: string, meta?: { isNewUser?: boolean }) => {
-    window.location.href = getSafeRedirect(meta?.isNewUser ? '/app?wizard=1' : '/app')
+    window.location.href = getSafeRedirect(
+      meta?.isNewUser ? `${ROUTE_PATHS.feed}?wizard=1` : ROUTE_PATHS.feed
+    )
   }
 
   return (

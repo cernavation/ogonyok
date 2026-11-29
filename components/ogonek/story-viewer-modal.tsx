@@ -963,7 +963,7 @@ export function StoryViewerModal({
         )}
       </AnimatePresence>
 
-      {/* ШТОРА 4: ШЕРИНГ (ЧИСТЫЙ ЭКСПОРТ PNG/SVG И ССЫЛКА /app?story=...) */}
+      {/* ШТОРА 4: ШЕРИНГ (ЧИСТЫЙ ЭКСПОРТ PNG/SVG И ССЫЛКА /feed?story=...) */}
       <AnimatePresence>
         {panel === 'share' && (
           <motion.section
