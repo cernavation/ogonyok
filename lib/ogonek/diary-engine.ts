@@ -14,6 +14,8 @@ export const LEVEL_MIN = 1
 export const LEVEL_MAX = 5
 export const DEFAULT_LEVEL = 3
 export const LEVEL_COOLDOWN_DAYS = 30
+export const LEVEL_EARLY_CHANGES_LIMIT = 3
+export const USERNAME_COOLDOWN_DAYS = 7
 
 export type EntryType = 'pride' | 'gratitude'
 
@@ -37,19 +39,47 @@ export interface DiaryEntryRecord {
 }
 
 /**
- * ПРАВИЛО 1 & 2: Проверка возможности смены уровня сложности (раз в 30 дней)
+ * ПРАВИЛО 1 & 2: Проверка возможности смены уровня сложности.
+ * Первые 3 смены после регистрации доступны досрочно, после чего действует
+ * ограничение — 1 раз в 30 дней.
  */
 export function canChangeLevel(
   levelChangedAtISO: string | null | undefined,
-  now: Date = new Date()
-): { allowed: boolean; daysLeft: number; nextChangeDate: Date | null } {
+  levelChangesUsedOrNow?: number | Date,
+  nowArg: Date = new Date()
+): {
+  allowed: boolean
+  daysLeft: number
+  nextChangeDate: Date | null
+  earlyChangesLeft: number
+  isEarlyWindow: boolean
+} {
+  const used =
+    typeof levelChangesUsedOrNow === 'number' && Number.isFinite(levelChangesUsedOrNow)
+      ? Math.max(0, Math.floor(levelChangesUsedOrNow))
+      : levelChangesUsedOrNow instanceof Date
+        ? LEVEL_EARLY_CHANGES_LIMIT
+        : 0
+  const now = levelChangesUsedOrNow instanceof Date ? levelChangesUsedOrNow : nowArg
+  const earlyChangesLeft = Math.max(0, LEVEL_EARLY_CHANGES_LIMIT - used)
+
+  if (earlyChangesLeft > 0) {
+    return {
+      allowed: true,
+      daysLeft: 0,
+      nextChangeDate: null,
+      earlyChangesLeft,
+      isEarlyWindow: true,
+    }
+  }
+
   if (!levelChangedAtISO) {
-    return { allowed: true, daysLeft: 0, nextChangeDate: null }
+    return { allowed: true, daysLeft: 0, nextChangeDate: null, earlyChangesLeft: 0, isEarlyWindow: false }
   }
 
   const changedDate = new Date(levelChangedAtISO)
   if (isNaN(changedDate.getTime())) {
-    return { allowed: true, daysLeft: 0, nextChangeDate: null }
+    return { allowed: true, daysLeft: 0, nextChangeDate: null, earlyChangesLeft: 0, isEarlyWindow: false }
   }
 
   const cooldownMs = LEVEL_COOLDOWN_DAYS * 24 * 60 * 60 * 1000
@@ -57,11 +87,45 @@ export function canChangeLevel(
   const nowMs = now.getTime()
 
   if (nowMs >= allowedAfterMs) {
-    return { allowed: true, daysLeft: 0, nextChangeDate: null }
+    return { allowed: true, daysLeft: 0, nextChangeDate: null, earlyChangesLeft: 0, isEarlyWindow: false }
   }
 
   const diffMs = allowedAfterMs - nowMs
   const daysLeft = Math.max(1, Math.ceil(diffMs / (24 * 60 * 60 * 1000)))
+  return {
+    allowed: false,
+    daysLeft,
+    nextChangeDate: new Date(allowedAfterMs),
+    earlyChangesLeft: 0,
+    isEarlyWindow: false,
+  }
+}
+
+/**
+ * Проверка ограничения на смену @username (не чаще 1 раза в 7 дней).
+ */
+export function canChangeUsername(
+  usernameChangedAtISO: string | null | undefined,
+  now: Date = new Date()
+): { allowed: boolean; daysLeft: number; nextChangeDate: Date | null } {
+  if (!usernameChangedAtISO) {
+    return { allowed: true, daysLeft: 0, nextChangeDate: null }
+  }
+
+  const changedDate = new Date(usernameChangedAtISO)
+  if (isNaN(changedDate.getTime())) {
+    return { allowed: true, daysLeft: 0, nextChangeDate: null }
+  }
+
+  const cooldownMs = USERNAME_COOLDOWN_DAYS * 24 * 60 * 60 * 1000
+  const allowedAfterMs = changedDate.getTime() + cooldownMs
+  const nowMs = now.getTime()
+
+  if (nowMs >= allowedAfterMs) {
+    return { allowed: true, daysLeft: 0, nextChangeDate: null }
+  }
+
+  const daysLeft = Math.max(1, Math.ceil((allowedAfterMs - nowMs) / (24 * 60 * 60 * 1000)))
   return {
     allowed: false,
     daysLeft,

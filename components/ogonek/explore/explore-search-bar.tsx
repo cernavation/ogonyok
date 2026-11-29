@@ -11,6 +11,8 @@ import {
   type ExploreCategoryId,
 } from '@/lib/ogonek/explore-content'
 import { searchProfiles, type ProfileRecord } from '@/lib/supabase/api'
+import { canSeeStreakForViewer, isProfilePrivateForViewer } from '@/lib/ogonek/privacy'
+import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { getInitials } from '@/lib/ogonek/initials'
 import { CommunityAvatar } from './community-avatar'
 
@@ -50,6 +52,8 @@ export function ExploreSearchBar({
   const [focused, setFocused] = useState(false)
   const [liveUsers, setLiveUsers] = useState<ProfileRecord[]>([])
   const wrapRef = useRef<HTMLDivElement>(null)
+  const { state } = useOgonekStore()
+  const viewerKey = state.auth?.activeAccountId || state.profile?.username || undefined
 
   const results = useMemo(() => searchExplore(value, 6), [value])
   const hasQuery = value.trim().length > 0
@@ -63,7 +67,7 @@ export function ExploreSearchBar({
     let cancelled = false
     const timer = setTimeout(async () => {
       try {
-        const list = await searchProfiles(clean)
+        const list = await searchProfiles(clean, viewerKey)
         if (!cancelled) setLiveUsers(list.slice(0, 4))
       } catch {
         if (!cancelled) setLiveUsers([])
@@ -73,7 +77,7 @@ export function ExploreSearchBar({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [value])
+  }, [value, viewerKey])
 
   const showPanel = focused && (hasQuery ? (results.total > 0 || liveUsers.length > 0) : recentSearches.length > 0)
 
@@ -204,6 +208,19 @@ export function ExploreSearchBar({
                   {liveUsers.map((user) => {
                     const initials = getInitials(user.display_name, user.username)
                     const avatarUrl = user.avatar_image || user.avatar_url
+                    const viewerId = state.auth?.activeAccountId || null
+                    const isMutualFriend = (state.friendIds ?? []).includes(user.id)
+                    const isPrivate = isProfilePrivateForViewer({
+                      viewerId,
+                      targetProfile: user,
+                      isMutualFriend,
+                    })
+                    const showStreak = canSeeStreakForViewer({
+                      viewerId,
+                      targetProfile: user,
+                      isMutualFriend,
+                    })
+                    const streakVal = user.streak ?? user.streak_count ?? 0
                     return (
                       <button
                         key={user.id}
@@ -228,7 +245,8 @@ export function ExploreSearchBar({
                             {user.display_name || `@${user.username}`}
                           </b>
                           <small>
-                            @{user.username} · 🔥 {user.streak ?? user.streak_count ?? 0}
+                            @{user.username}
+                            {!isPrivate && showStreak && streakVal > 0 ? ` · 🔥 ${streakVal}` : ''}
                           </small>
                         </span>
                       </button>

@@ -1,7 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import React, { useState } from 'react'
 import {
   ArrowLeft,
   BadgeCheck,
@@ -9,20 +8,15 @@ import {
   Crown,
   ExternalLink,
   Flame,
-  HelpCircle,
-  Image as ImageIcon,
-  MessageCircle,
   ShieldCheck,
   Sparkles,
-  Smartphone,
-  TrendingUp,
   X,
-  Zap,
 } from 'lucide-react'
+import { getBillingCheckoutUrl } from '@/lib/ogonek/permissions'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import { useBodyScrollLock } from '@/lib/ogonek/use-body-scroll-lock'
-import type { OgonekProfile, ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import type { OgonekProfile, ViewId } from '@/lib/ogonek/types'
 
 type Props = {
   onNavigate: (view: ViewId) => void
@@ -37,7 +31,6 @@ type BillingPeriod = 'monthly' | 'yearly'
 
 export function PremiumView({
   onNavigate,
-  onUpdateProfile,
   onNotify,
   soundEnabled = true,
   verified = false,
@@ -48,533 +41,348 @@ export function PremiumView({
   const [modalTier, setModalTier] = useState<'premium' | 'ultra' | null>(null)
   useBodyScrollLock(Boolean(modalTier))
 
-  // Текущий тариф считывается из profile.subscription_tier ('free' | 'pro' | 'premium' | 'ultra')
   const username = state.profile?.username || ''
   const isCerna = username.toLowerCase().replace(/^@/, '') === 'cernavation'
 
   const rawTier =
     subscriptionTier ||
     state.profile.subscription_tier ||
-    (isCerna ? 'ultra' : (verified ? 'premium' : 'free'))
-  const activeTier: 'free' | 'premium' | 'ultra' =
-    isCerna ? 'ultra' : (rawTier === 'pro' ? 'premium' : (rawTier === 'ultra' ? 'ultra' : rawTier === 'premium' ? 'premium' : 'free'))
+    (isCerna ? 'ultra' : verified ? 'premium' : 'free')
 
-  // Закрытие модального окна по Escape
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setModalTier(null)
-      }
-    }
-    if (modalTier) {
-      window.addEventListener('keydown', handleKeyDown)
-    }
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [modalTier])
+  const activeTier: 'free' | 'premium' | 'ultra' = isCerna
+    ? 'ultra'
+    : rawTier === 'ultra'
+    ? 'ultra'
+    : rawTier === 'pro' || rawTier === 'premium'
+    ? 'premium'
+    : 'free'
 
-  const handleSelectTier = (tier: 'free' | 'premium' | 'ultra') => {
+  const handleOpenCheckout = (tier: 'premium' | 'ultra') => {
     playClick(soundEnabled)
-
-    if (tier === 'free') {
-      if (activeTier === 'free') return
-      onUpdateProfile?.({ subscription_tier: 'free' })
-      onNotify('Тариф «Базовый» активен')
-      playSuccess(soundEnabled)
-      return
-    }
-
-    // Для платных тарифов самовольное переключение запрещено!
-    // Открываем стильное модальное окно с обращением к @cernavation
     setModalTier(tier)
   }
 
-  const openTelegramSupport = () => {
-    playClick(soundEnabled)
-    window.open('https://t.me/cernavation', '_blank', 'noopener,noreferrer')
+  const handleProceedTelegram = () => {
+    if (!modalTier || typeof window === 'undefined') return
+    playSuccess(soundEnabled)
+    const mappedTier = modalTier === 'ultra' ? 'ultra' : 'pro'
+    const url = getBillingCheckoutUrl(mappedTier, username || 'user', billing === 'yearly' ? 'year' : 'month')
+    window.open(url, '_blank', 'noopener,noreferrer')
+    onNotify('Открыт Telegram для оформления подписки')
+    setModalTier(null)
   }
 
+  const isYearly = billing === 'yearly'
+
   return (
-    <div className="view-premium min-h-screen pb-24 text-[var(--text)]">
-      {/* Sticky Top Header */}
-      <header className="sticky top-0 z-20 flex items-center gap-3 px-4 py-3 bg-[var(--bg)]/90 backdrop-blur-md border-b border-[var(--line)]">
-        <button
-          type="button"
-          className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors"
-          onClick={() => onNavigate('home')}
-          aria-label="Назад"
-        >
-          <ArrowLeft size={19} />
-        </button>
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-[var(--text)] flex items-center gap-2">
-            Премиум в Winlog
-            <BadgeCheck size={18} className="text-[#1d9bf0]" />
-          </h1>
-          <p className="text-[13px] text-[var(--muted)] font-normal">
-            Расширенные возможности, верификация и синхронизация
-          </p>
+    <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] pb-24">
+      {/* Sticky Header */}
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-[var(--bg-primary)]/90 backdrop-blur-md border-b border-[var(--border-subtle)]">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('home')}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
+            aria-label="Назад"
+          >
+            <ArrowLeft size={19} />
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-[18px] font-bold tracking-tight text-[var(--text-primary)] flex items-center gap-1.5 leading-tight">
+              <span>Тарифы Winlog</span>
+              <BadgeCheck size={17} className="text-[#d76737] shrink-0" />
+            </h1>
+            <p className="text-[12px] text-[var(--text-secondary)] truncate">
+              Инструменты для личного ритма и глубокого анализа дней
+            </p>
+          </div>
         </div>
       </header>
 
-      {/* Hero Section */}
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 pb-6 text-center flex flex-col items-center">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-bold mb-3 border border-[var(--accent)]/20">
-          <Sparkles size={13} />
-          <span>X Premium Experience</span>
-        </div>
-
-        <h2 className="text-2xl sm:text-4xl font-[900] tracking-tight max-w-2xl leading-tight">
-          Улучшите свой опыт в Winlog
-        </h2>
-        <p className="text-[15px] sm:text-[16px] text-[var(--text-2)] mt-2 max-w-xl">
-          Выберите подходящий тариф: от базового доступа до синей галочки верификации и расширенной ИИ-оценки.
-        </p>
-
-        {/* Billing Switcher (Ежемесячно / Ежегодно) */}
-        <div className="mt-6 inline-flex p-1 rounded-full bg-[var(--bg-elev)] border border-[var(--line)] relative" role="radiogroup" aria-label="Период оплаты">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={billing === 'monthly'}
-            onClick={() => {
-              playClick(soundEnabled)
-              setBilling('monthly')
-            }}
-            className={`px-5 py-2 rounded-full text-xs font-bold transition-all ${
-              billing === 'monthly'
-                ? 'bg-[var(--text)] text-[var(--bg)] shadow-sm'
-                : 'text-[var(--text-2)] hover:text-[var(--text)]'
-            }`}
-          >
-            Ежемесячно
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={billing === 'yearly'}
-            onClick={() => {
-              playClick(soundEnabled)
-              setBilling('yearly')
-            }}
-            className={`px-5 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 ${
-              billing === 'yearly'
-                ? 'bg-[var(--text)] text-[var(--bg)] shadow-sm'
-                : 'text-[var(--text-2)] hover:text-[var(--text)]'
-            }`}
-          >
-            <span>Ежегодно</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-[#00ba7c]/20 text-[#00ba7c]">
-              -20%
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* 3 Tariff Cards: вертикальное расположение в колонку (X.com standard внутри 600px) */}
-      <div className="flex flex-col gap-6 p-4 items-stretch w-full">
-        {/* TARIFF 1: БАЗОВЫЙ (0 MDL / Бесплатно навсегда) */}
-        <div
-          className={`flex flex-col justify-between p-6 sm:p-7 rounded-2xl bg-[var(--bg-elev)] border transition-all relative ${
-            activeTier === 'free'
-              ? 'border-[var(--text)] ring-2 ring-[var(--text)]/20'
-              : 'border-[var(--line)] hover:border-[var(--border-strong)]'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-2)]">
-                Для дисциплины
-              </span>
-              {activeTier === 'free' && (
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white/10 text-[var(--text)] border border-[var(--line)]">
-                  Текущий план
-                </span>
-              )}
-            </div>
-
-            <h3 className="text-xl font-[800] text-[var(--text)] tracking-tight">
-              Базовый
-            </h3>
-            <p className="text-xs text-[var(--text-2)] mt-1 min-h-[32px]">
-              Необходимый набор для ежедневной летописи и дисциплины
-            </p>
-
-            {/* Price: 0 MDL / Бесплатно навсегда */}
-            <div className="my-5 pb-5 border-b border-[var(--line)]">
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-3xl sm:text-4xl font-[900] text-[var(--text)]">
-                  0 MDL
-                </span>
-                <span className="text-xs text-[#00ba7c] font-bold">
-                  Бесплатно навсегда
-                </span>
-              </div>
-              <p className="text-[11px] text-[var(--text-3)] mt-1">
-                Всегда доступен · без скрытых списаний
-              </p>
-            </div>
-
-            {/* Features */}
-            <ul className="flex flex-col gap-3 text-[13px] text-[var(--text)]">
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[var(--bg)] border border-[var(--line)] flex items-center justify-center flex-none mt-0.5 text-[var(--text)]">
-                  <Smartphone size={12} strokeWidth={2.5} />
-                </span>
-                <span>Доступ ко всем устройствам (Web, PWA на iPhone)</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[var(--bg)] border border-[var(--line)] flex items-center justify-center flex-none mt-0.5 text-[var(--text)]">
-                  <Flame size={12} strokeWidth={2.5} className="text-[#ff6b35]" />
-                </span>
-                <span>Безлимитный стрик летописи</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[var(--bg)] border border-[var(--line)] flex items-center justify-center flex-none mt-0.5 text-[var(--text)]">
-                  <Check size={12} strokeWidth={3} />
-                </span>
-                <span>Утренний фокус и таймеры</span>
-              </li>
-            </ul>
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10">
+        {/* Hero + Switcher */}
+        <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-10">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[12px] font-semibold text-[var(--text-secondary)] mb-4">
+            <Flame size={13} className="text-[#d76737]" />
+            <span>Поддержка осознанной привычки</span>
           </div>
 
-          <div className="pt-6 mt-6">
+          <h2 className="text-[28px] sm:text-[36px] font-extrabold tracking-tight text-[var(--text-primary)] leading-[1.15]">
+            Простые тарифы без лишнего шума
+          </h2>
+          <p className="text-[14px] sm:text-[15px] text-[var(--text-secondary)] mt-3 leading-relaxed">
+            Веди летопись бесплатно и без ограничений по длине текста. Переходи на Премиум или Ultra ради ИИ-разборов и расширенного пространства.
+          </p>
+
+          {/* Clean Billing Toggle: Месяц / Год -20% (zero overlap) */}
+          <div className="mt-6 inline-flex items-center p-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] gap-1">
             <button
               type="button"
-              disabled={activeTier === 'free'}
-              onClick={() => handleSelectTier('free')}
-              className={`w-full h-11 rounded-full text-[14px] font-bold transition-all flex items-center justify-center gap-1.5 ${
-                activeTier === 'free'
-                  ? 'bg-transparent border border-[var(--line)] text-[var(--text-2)] cursor-default'
-                  : 'bg-[var(--text)] text-[var(--bg)] hover:opacity-90 active:scale-95'
+              onClick={() => {
+                playClick(soundEnabled)
+                setBilling('monthly')
+              }}
+              className={`h-9 px-5 rounded-full text-[13px] font-bold transition-all cursor-pointer ${
+                !isYearly
+                  ? 'bg-[#d76737] text-black shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              {activeTier === 'free' ? 'Текущий план' : 'Перейти на Базовый'}
+              Месяц
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playClick(soundEnabled)
+                setBilling('yearly')
+              }}
+              className={`h-9 px-5 rounded-full text-[13px] font-bold transition-all inline-flex items-center gap-2 cursor-pointer ${
+                isYearly
+                  ? 'bg-[#d76737] text-black shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span>Год</span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-bold leading-none ${
+                  isYearly
+                    ? 'bg-black/15 text-black'
+                    : 'bg-[#d76737] text-black'
+                }`}
+              >
+                -20%
+              </span>
             </button>
           </div>
         </div>
 
-        {/* TARIFF 2: ПРЕМИУМ (20 MDL / $1.2 в месяц, было 30 MDL) [ХИТ] */}
-        <div
-          className={`flex flex-col justify-between p-6 sm:p-7 rounded-2xl bg-[var(--bg-elev)] border transition-all relative ${
-            activeTier === 'premium'
-              ? 'border-[#1d9bf0] ring-2 ring-[#1d9bf0]/20'
-              : 'border-[#1d9bf0]/70 hover:border-[#1d9bf0]'
-          }`}
-        >
-          {/* Top Badge: ХИТ */}
-          <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-0.5 rounded-full bg-[#1d9bf0] text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-1">
-            <Sparkles size={11} /> Хит
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="text-xs font-black uppercase tracking-wider text-[#1d9bf0]">
-                Популярный
-              </span>
-              <span className="flex items-center gap-1 text-[11px] font-bold text-[#1d9bf0] px-2 py-0.5 rounded-full bg-[#1d9bf0]/10 border border-[#1d9bf0]/20">
-                <BadgeCheck size={12} />
-                Синяя галочка
-              </span>
-            </div>
-
-            <h3 className="text-xl font-[800] text-[var(--text)] tracking-tight flex items-center gap-1.5">
-              Премиум
-              <BadgeCheck size={19} className="text-[#1d9bf0]" />
-            </h3>
-            <p className="text-xs text-[var(--text-2)] mt-1 min-h-[32px]">
-              Официальная верификация и умный ИИ-анализ записей
-            </p>
-
-            {/* Price: 20 MDL (было 30 MDL) / $1.2 в месяц */}
-            <div className="my-5 pb-5 border-b border-[var(--line)]">
-              <div className="flex items-baseline flex-wrap gap-x-2 gap-y-1">
-                {billing === 'monthly' && (
-                  <span className="text-lg font-bold text-[var(--text-2)] line-through">
-                    30 MDL
+        {/* 3 Equal-Height Pricing Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
+          {/* Card 1: Базовый */}
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 flex flex-col h-full">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-[18px] font-bold text-[var(--text-primary)]">Базовый</h3>
+                {activeTier === 'free' && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                    Активный
                   </span>
                 )}
-                <span className="text-3xl sm:text-4xl font-[900] text-[var(--text)]">
-                  {billing === 'monthly' ? '20 MDL' : '192 MDL'}
-                </span>
-                <span className="text-xs text-[var(--text-2)] font-semibold">
-                  {billing === 'monthly' ? '/ $1.2 в месяц' : '/ $11 в год'}
-                </span>
               </div>
-              <p className="text-[11px] text-[#1d9bf0] mt-1 font-semibold">
-                Все преимущества Базового включены
+
+              <div className="mb-1 flex items-baseline gap-2">
+                <span className="text-[32px] font-extrabold tracking-tight text-[var(--text-primary)] tabular-nums">
+                  0 MDL
+                </span>
+                <span className="text-[13px] text-[var(--text-secondary)]">/ навсегда</span>
+              </div>
+              <p className="text-[12px] text-[var(--text-secondary)] min-h-[18px]">
+                Полный базовый дневник и общение с близкими
               </p>
+
+              <ul className="mt-6 pt-5 border-t border-[var(--border-subtle)] space-y-3">
+                {[
+                  'Без ограничения длины записей',
+                  'Несгораемый стрик и ритм недели',
+                  'Личные чаты и группы для близких',
+                  'Полный контроль приватности',
+                  'Без рекламы',
+                ].map((item) => (
+                  <li key={item} className="flex items-start gap-2.5 text-[13px] text-[var(--text-primary)] leading-snug">
+                    <Check size={16} className="text-[var(--text-secondary)] shrink-0 mt-0.5" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
 
-            {/* Features */}
-            <ul className="flex flex-col gap-3 text-[13px] text-[var(--text)]">
-              <li className="flex items-start gap-2.5 font-medium">
-                <span className="w-5 h-5 rounded-full bg-[#1d9bf0] text-white flex items-center justify-center flex-none mt-0.5">
-                  <Check size={12} strokeWidth={3} />
-                </span>
-                <span>
-                  <b>Синяя галочка верификации</b> в профиле и комментариях
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#1d9bf0]/20 text-[#1d9bf0] flex items-center justify-center flex-none mt-0.5">
-                  <Sparkles size={12} />
-                </span>
-                <span>
-                  <b>Winlog AI:</b> автоматическая оценка и разбор побед
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#1d9bf0]/20 text-[#1d9bf0] flex items-center justify-center flex-none mt-0.5">
-                  <ImageIcon size={12} />
-                </span>
-                <span>До 4 фото высокого качества к каждому дню</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#1d9bf0]/20 text-[#1d9bf0] flex items-center justify-center flex-none mt-0.5">
-                  <TrendingUp size={12} />
-                </span>
-                <span>Приоритет в ленте друзей и поиске</span>
-              </li>
-            </ul>
-          </div>
-
-          <div className="pt-6 mt-6">
-            <button
-              type="button"
-              onClick={() => handleSelectTier('premium')}
-              className={`w-full h-11 rounded-full text-[14px] font-black transition-all flex items-center justify-center gap-1.5 active:scale-95 ${
-                activeTier === 'premium'
-                  ? 'bg-[#1d9bf0] text-white ring-2 ring-[#1d9bf0]/50'
-                  : 'bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white'
-              }`}
-            >
-              {activeTier === 'premium' ? (
-                <>
-                  <Check size={16} strokeWidth={3} />
-                  <span>Премиум подключён</span>
-                </>
-              ) : (
-                <>
-                  <BadgeCheck size={16} />
-                  <span>Подключить Премиум</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* TARIFF 3: ОСНОВАТЕЛЬ ULTRA (50 MDL / $3 в месяц) */}
-        <div
-          className={`flex flex-col justify-between p-6 sm:p-7 rounded-2xl bg-[var(--bg-elev)] border transition-all relative ${
-            activeTier === 'ultra'
-              ? 'border-[#f5b942] ring-2 ring-[#f5b942]/30'
-              : 'border-[var(--line)] hover:border-[#f5b942]/60'
-          }`}
-        >
-          {/* Top Badge: ТЕКУЩИЙ ПЛАН для Ultra */}
-          {activeTier === 'ultra' && (
-            <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-0.5 rounded-full bg-[#f5b942] text-black text-[11px] font-black uppercase tracking-wider flex items-center gap-1 shadow-md">
-              <Crown size={11} /> ТЕКУЩИЙ ПЛАН
+            <div className="mt-auto pt-6">
+              <button
+                type="button"
+                disabled={activeTier === 'free'}
+                onClick={() => {
+                  playClick(soundEnabled)
+                  onNotify('У вас активен тариф Базовый')
+                }}
+                className="w-full h-11 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60 disabled:cursor-default text-[13px] font-bold transition-colors cursor-pointer"
+              >
+                {activeTier === 'free' ? 'Текущий тариф' : 'Базовый доступ'}
+              </button>
             </div>
-          )}
+          </div>
 
-          <div>
+          {/* Card 2: Премиум */}
+          <div className="relative rounded-2xl border border-[#d76737]/60 bg-[var(--bg-surface)] p-6 flex flex-col h-full">
             <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="text-xs font-black uppercase tracking-wider text-[#f5b942]">
-                Основатель
-              </span>
-              <span className="flex items-center gap-1 text-[11px] font-bold text-[#f5b942] px-2 py-0.5 rounded-full bg-[#f5b942]/10 border border-[#f5b942]/20">
-                <Crown size={12} />
-                Ultra
+              <h3 className="text-[18px] font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                <Sparkles size={16} className="text-[#d76737]" />
+                <span>Премиум</span>
+              </h3>
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#d76737] text-black">
+                Популярный
               </span>
             </div>
 
-            <h3 className="text-xl font-[800] text-[var(--text)] tracking-tight flex items-center gap-1.5">
-              Основатель Ultra
-              <Crown size={18} className="text-[#f5b942]" />
-            </h3>
-            <p className="text-xs text-[var(--text-2)] mt-1 min-h-[32px]">
-              Золотая галочка основателя и неограниченная аналитика
+            <div className="mb-1 flex items-baseline gap-2.5 flex-wrap">
+              <span className="text-[32px] font-extrabold tracking-tight text-[var(--text-primary)] tabular-nums">
+                {isYearly ? '20 MDL' : '25 MDL'}
+              </span>
+              {isYearly && (
+                <span className="text-[15px] font-semibold text-[var(--text-secondary)] line-through opacity-50 tabular-nums">
+                  25 MDL
+                </span>
+              )}
+              <span className="text-[13px] text-[var(--text-secondary)]">/ мес</span>
+            </div>
+            <p className="text-[12px] text-[var(--text-secondary)] min-h-[18px]">
+              {isYearly ? '240 MDL в год · экономия 20%' : 'При оплате за год — 20 MDL / мес'}
             </p>
 
-            {/* Price: 50 MDL / $3 в месяц */}
-            <div className="my-5 pb-5 border-b border-[var(--line)]">
-              <div className="flex items-baseline gap-1">
-                <span className="text-3xl sm:text-4xl font-[900] text-[var(--text)]">
-                  {billing === 'monthly' ? '50 MDL' : '480 MDL'}
+            <ul className="mt-6 pt-5 border-t border-[var(--border-subtle)] space-y-3">
+              {[
+                'Расширенная ИИ-аналитика и вердикты дня',
+                'Приоритетный экспорт карточек и Сторис',
+                'Расширенное хранилище фото и групп',
+                'Статистика и тренды за любой период',
+              ].map((item) => (
+                <li key={item} className="flex items-start gap-2.5 text-[13px] text-[var(--text-primary)] leading-snug">
+                  <Check size={16} className="text-[#d76737] shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-auto pt-6">
+              <button
+                type="button"
+                onClick={() => handleOpenCheckout('premium')}
+                className="w-full h-11 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                {activeTier === 'premium' ? 'Продлить Премиум' : 'Выбрать Премиум'}
+              </button>
+            </div>
+          </div>
+
+          {/* Card 3: Winlog Ultra */}
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 flex flex-col h-full">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-[18px] font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                <Crown size={16} className="text-[#d76737]" />
+                <span>Winlog Ultra</span>
+              </h3>
+              {activeTier === 'ultra' && (
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#d76737] text-black">
+                  Активный
                 </span>
-                <span className="text-xs text-[var(--text-2)] font-semibold">
-                  {billing === 'monthly' ? '/ $3 в месяц' : '/ $28 в год'}
-                </span>
-              </div>
-              <p className="text-[11px] text-[#f5b942] mt-1 font-semibold">
-                Все преимущества Премиум включены
-              </p>
+              )}
             </div>
 
-            {/* Features */}
-            <ul className="flex flex-col gap-3 text-[13px] text-[var(--text)]">
-              <li className="flex items-start gap-2.5 font-medium">
-                <span className="w-5 h-5 rounded-full bg-[#f5b942] text-black flex items-center justify-center flex-none mt-0.5">
-                  <Check size={12} strokeWidth={3} />
+            <div className="mb-1 flex items-baseline gap-2.5 flex-wrap">
+              <span className="text-[32px] font-extrabold tracking-tight text-[var(--text-primary)] tabular-nums">
+                {isYearly ? '40 MDL' : '50 MDL'}
+              </span>
+              {isYearly && (
+                <span className="text-[15px] font-semibold text-[var(--text-secondary)] line-through opacity-50 tabular-nums">
+                  50 MDL
                 </span>
-                <span>
-                  <b>Золотая галочка основателя</b>
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#f5b942]/20 text-[#f5b942] flex items-center justify-center flex-none mt-0.5">
-                  <TrendingUp size={12} />
-                </span>
-                <span>Полная аналитика и графики продуктивности</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#f5b942]/20 text-[#f5b942] flex items-center justify-center flex-none mt-0.5">
-                  <Zap size={12} />
-                </span>
-                <span>Evidence Vault с семантическим поиском</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#f5b942]/20 text-[#f5b942] flex items-center justify-center flex-none mt-0.5">
-                  <Crown size={12} />
-                </span>
-                <span>Максимальный приоритет в рейтинге</span>
-              </li>
-            </ul>
-          </div>
-
-          <div className="pt-6 mt-6">
-            <button
-              type="button"
-              disabled={activeTier === 'ultra'}
-              onClick={() => handleSelectTier('ultra')}
-              className={`w-full h-11 rounded-full text-[14px] font-black transition-all flex items-center justify-center gap-1.5 ${
-                activeTier === 'ultra'
-                  ? 'bg-[#f5b942] text-black ring-2 ring-[#f5b942]/50 cursor-default'
-                  : 'bg-[var(--text)] text-[var(--bg)] hover:bg-[#f5b942] hover:text-black active:scale-95'
-              }`}
-            >
-              {activeTier === 'ultra' ? (
-                <>
-                  <Check size={16} strokeWidth={3} />
-                  <span>ТЕКУЩИЙ ПЛАН</span>
-                </>
-              ) : (
-                <>
-                  <Crown size={16} />
-                  <span>Выбрать Ultra</span>
-                </>
               )}
-            </button>
+              <span className="text-[13px] text-[var(--text-secondary)]">/ мес</span>
+            </div>
+            <p className="text-[12px] text-[var(--text-secondary)] min-h-[18px]">
+              {isYearly ? '480 MDL в год · экономия 20%' : 'При оплате за год — 40 MDL / мес'}
+            </p>
+
+            <ul className="mt-6 pt-5 border-t border-[var(--border-subtle)] space-y-3">
+              {[
+                'Глубокий персональный ИИ-разбор и инсайты',
+                'Галочка и статус основателя в профиле',
+                'Максимальные лимиты фото и групп',
+                'Ранний доступ ко всем новым функциям',
+              ].map((item) => (
+                <li key={item} className="flex items-start gap-2.5 text-[13px] text-[var(--text-primary)] leading-snug">
+                  <Check size={16} className="text-[#d76737] shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-auto pt-6">
+              <button
+                type="button"
+                onClick={() => handleOpenCheckout('ultra')}
+                className="w-full h-11 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                {activeTier === 'ultra' ? 'Продлить Ultra' : 'Выбрать Ultra'}
+              </button>
+            </div>
           </div>
+        </div>
+
+        {/* Footer guarantee note */}
+        <div className="mt-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 flex items-center justify-center gap-2.5 text-[12px] text-[var(--text-secondary)] text-center">
+          <ShieldCheck size={16} className="text-emerald-500 shrink-0" />
+          <span>Твои записи, стрики и история дней всегда остаются с тобой независимо от выбранного тарифа.</span>
         </div>
       </div>
 
-      {/* Security & Guarantee Notes */}
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 mt-12 pt-8 border-t border-[var(--border)] text-center text-xs text-[var(--text-2)] flex flex-col sm:flex-row items-center justify-center gap-6">
-        <span className="flex items-center gap-1.5">
-          <ShieldCheck size={15} className="text-[#00ba7c]" />
-          Безопасная оплата картами Visa / Mastercard и Apple Pay
-        </span>
-        <span className="flex items-center gap-1.5">
-          <HelpCircle size={15} />
-          Отмена подписки в любой момент в 1 клик
-        </span>
-      </div>
-
-      {/* Модальное окно онлайн-оплаты в разработке */}
+      {/* Checkout Modal */}
       {modalTier && (
         <div
-          role="dialog"
-          aria-modal="true"
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setModalTier(null)
-            }
-          }}
+          onClick={() => setModalTier(null)}
         >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.15 }}
-            className="bg-[var(--bg)] border border-[var(--border)] rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl relative text-left"
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl relative text-[var(--text-primary)]"
           >
-            {/* Close X */}
             <button
               type="button"
               onClick={() => setModalTier(null)}
-              className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] absolute top-4 right-4 cursor-pointer"
               aria-label="Закрыть"
             >
-              <X size={18} />
+              <X size={17} />
             </button>
 
-            {/* Header Icon */}
-            <div className="w-12 h-12 rounded-2xl bg-[#1d9bf0]/10 text-[#1d9bf0] flex items-center justify-center mb-4">
-              {modalTier === 'ultra' ? (
-                <Crown size={24} className="text-[#f5b942]" />
-              ) : (
-                <Sparkles size={24} className="text-[#1d9bf0]" />
-              )}
+            <div className="w-11 h-11 rounded-2xl bg-[#d76737] text-black flex items-center justify-center mb-4">
+              {modalTier === 'ultra' ? <Crown size={22} /> : <Sparkles size={22} />}
             </div>
 
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-xs font-black uppercase tracking-wider text-[var(--text-2)]">
-                Подключение тарифа
-              </span>
-              <span
-                className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                  modalTier === 'ultra'
-                    ? 'bg-[#f5b942]/15 text-[#f5b942]'
-                    : 'bg-[#1d9bf0]/15 text-[#1d9bf0]'
-                }`}
-              >
-                {modalTier === 'ultra' ? '50 MDL / $3' : '20 MDL / $1.2'}
-              </span>
-            </div>
-
-            <h3 className="text-xl font-[800] text-[var(--text)] tracking-tight">
-              {modalTier === 'ultra' ? 'Winlog Ultra' : 'Премиум в Winlog'}
+            <h3 className="text-[19px] font-bold">
+              Подключение {modalTier === 'ultra' ? 'Winlog Ultra' : 'Премиум'}
             </h3>
+            <p className="text-[13px] text-[var(--text-secondary)] mt-1.5 leading-relaxed">
+              Оплата за {isYearly ? 'год (-20%)' : 'месяц'}:{' '}
+              <span className="font-bold text-[var(--text-primary)]">
+                {modalTier === 'ultra'
+                  ? isYearly
+                    ? '480 MDL / год (40 MDL/мес)'
+                    : '50 MDL / мес'
+                  : isYearly
+                  ? '240 MDL / год (20 MDL/мес)'
+                  : '25 MDL / мес'}
+              </span>
+              . Напишите нам в Telegram — подписка активируется в течение нескольких минут.
+            </p>
 
-            {/* Текст по ТЗ: Подключение онлайн-оплаты в разработке. Для активации обратитесь к @cernavation */}
-            <div className="mt-3 p-4 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)] text-[14px] text-[var(--text)] leading-relaxed">
-              <p>
-                Подключение онлайн-оплаты в разработке. Для активации обратитесь к{' '}
-                <a
-                  href="https://t.me/cernavation"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-bold text-[#1d9bf0] hover:underline"
-                >
-                  @cernavation
-                </a>
-              </p>
-            </div>
-
-            {/* Actions */}
-            <div className="mt-6 flex flex-col gap-2.5">
+            <div className="mt-5 flex flex-col gap-2.5">
               <button
                 type="button"
-                onClick={openTelegramSupport}
-                className="w-full h-12 rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white font-bold text-[14px] flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95"
+                onClick={handleProceedTelegram}
+                className="w-full h-11 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[13px] font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <MessageCircle size={18} />
-                <span>Написать в Telegram (@cernavation)</span>
-                <ExternalLink size={14} className="opacity-70" />
+                <span>Оформить в Telegram</span>
+                <ExternalLink size={15} />
               </button>
-
               <button
                 type="button"
                 onClick={() => setModalTier(null)}
-                className="w-full h-10 rounded-full border border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] font-semibold text-[13px] transition-colors"
+                className="w-full h-10 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] text-[13px] font-semibold transition-colors cursor-pointer"
               >
-                Закрыть
+                Отмена
               </button>
             </div>
-          </motion.div>
+          </div>
         </div>
       )}
     </div>

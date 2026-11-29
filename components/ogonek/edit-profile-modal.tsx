@@ -2,7 +2,6 @@
 
 import {
   AtSign,
-  BadgeCheck,
   Camera,
   Check,
   EyeOff,
@@ -458,27 +457,6 @@ export function EditProfileModal({
                   isAnonymous: next,
                   privacy: { ...(draft.privacy ?? {}), is_anonymous: next },
                 })
-              }}
-            >
-              <i />
-            </button>
-          </div>
-
-          <div className="epm-toggle-row">
-            <div className="epm-toggle-info">
-              <BadgeCheck size={16} className="text-[#1d9bf0]" />
-              <div>
-                <b>Синяя галочка</b>
-                <small>Показывать бейдж «Верифицирован» в профиле</small>
-              </div>
-            </div>
-            <button
-              type="button"
-              className={`epm-switch ${draft.verified ? 'is-on' : ''}`}
-              aria-pressed={draft.verified}
-              onClick={() => {
-                playClick(soundEnabled)
-                applyPatch({ verified: !draft.verified })
               }}
             >
               <i />

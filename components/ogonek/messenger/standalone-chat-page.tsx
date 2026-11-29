@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { ROUTE_PATHS } from '@/lib/ogonek/routes'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { ChatWindow } from './chat-window'
 import { Toast } from '../toast'
@@ -22,7 +23,7 @@ export function StandaloneChatPage({ friendId }: { friendId: string }) {
     if (typeof window !== 'undefined' && window.history.length > 1) {
       window.history.back()
     } else {
-      router.push('/app?view=messages')
+      router.push(ROUTE_PATHS.messages)
     }
   }
 

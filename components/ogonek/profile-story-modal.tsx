@@ -39,7 +39,10 @@ export function ProfileStoryModal({
   const [paused, setPaused] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const shareUrl = useMemo(() => buildProfileShareUrl(profile.username), [profile.username])
+  const shareUrl = useMemo(
+    () => buildProfileShareUrl(profile.username, profile.inviteCode),
+    [profile.username, profile.inviteCode]
+  )
   const story = stories[index]
 
   const goTo = useCallback(

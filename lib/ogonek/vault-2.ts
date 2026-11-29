@@ -33,6 +33,7 @@ export type VaultEntry = {
   gratitudes: string[]
   isMilestone: boolean
   category: string | null
+  tags: string[]
   pinned: boolean
 }
 
@@ -144,6 +145,7 @@ export function buildVaultEntries(days: Day[], manualItems: EvidenceItem[] = [])
           gratitudes,
           isMilestone,
           category: null,
+          tags: [],
           pinned: false,
         })
       })
@@ -163,6 +165,7 @@ export function buildVaultEntries(days: Day[], manualItems: EvidenceItem[] = [])
         gratitudes,
         isMilestone,
         category: null,
+        tags: [],
         pinned: false,
       })
     }
@@ -170,6 +173,14 @@ export function buildVaultEntries(days: Day[], manualItems: EvidenceItem[] = [])
 
   for (const item of manualItems || []) {
     if (!item || !item.title?.trim()) continue
+    const normalizedTags = Array.from(
+      new Set(
+        [item.category, ...(Array.isArray(item.tags) ? item.tags : [])]
+          .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          .map((t) => t.trim().replace(/^#+/, ''))
+          .filter(Boolean)
+      )
+    )
     entries.push({
       id: item.id,
       source: 'manual',
@@ -184,7 +195,8 @@ export function buildVaultEntries(days: Day[], manualItems: EvidenceItem[] = [])
       photos: [],
       gratitudes: [],
       isMilestone: false,
-      category: item.category || 'Сомнения',
+      category: item.category || normalizedTags[0] || 'Сомнения',
+      tags: normalizedTags,
       pinned: Boolean(item.pinned),
     })
   }
@@ -245,7 +257,7 @@ export function filterAndSortVaultEntries(
     sort: VaultSortId
   }
 ): VaultEntry[] {
-  const q = options.query.trim().toLowerCase()
+  const q = options.query.trim().replace(/^#+/, '').toLowerCase()
 
   const filtered = entries.filter((entry) => {
     if (options.filter === 'top') {
@@ -262,6 +274,7 @@ export function filterAndSortVaultEntries(
     if (entry.description && entry.description.toLowerCase().includes(q)) return true
     if (entry.dateLabel.toLowerCase().includes(q)) return true
     if (entry.category && entry.category.toLowerCase().includes(q)) return true
+    if (entry.tags.some((t) => t.toLowerCase().includes(q))) return true
     if (entry.dayId !== null && (`день #${entry.dayId}`.includes(q) || `#${entry.dayId}`.includes(q))) {
       return true
     }

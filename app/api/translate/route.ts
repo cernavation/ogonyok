@@ -102,7 +102,7 @@ export async function POST(request: Request) {
       targetLanguage?: string
     }
 
-    const text = (body.text || '').trim().slice(0, 4000)
+    const text = (body.text || '').trim().slice(0, 32768)
     const requestedTarget = normalizeLangCode(body.targetLang || body.targetLanguage, 'ru')
 
     if (!text) {

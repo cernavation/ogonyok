@@ -1,15 +1,27 @@
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase/server'
+import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
+
+const CHAT_ID_REGEX = /^-?\d{5,20}$/
 
 export async function POST(request: Request) {
+  const ip = getClientIp(request)
+  const rate = await checkRateLimit(`telegram-test:${ip}`, 10, 60)
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { success: false, error: 'Слишком много тестовых отправок. Подождите минуту.' },
+      { status: 429 }
+    )
+  }
+
   const token = process.env.TELEGRAM_BOT_TOKEN
   if (!token) {
     return NextResponse.json(
       {
         success: false,
-        error: 'TELEGRAM_BOT_TOKEN не настроен в .env.local',
+        error: 'Сервис Telegram-бота не настроен в переменных окружения сервера',
       },
-      { status: 400 }
+      { status: 503 }
     )
   }
 
@@ -18,33 +30,46 @@ export async function POST(request: Request) {
     userId?: string
   }
 
-  let chatId = body.chatId || process.env.TELEGRAM_CHAT_ID
+  let chatId = (body.chatId || '').trim()
 
-  // Если передали userId, ищем chat_id в профиле
-  if (!chatId && body.userId) {
-    const supabase = getServerSupabase()
-    if (supabase) {
-      const { data } = await supabase
-        .from('profiles')
-        .select('telegram_chat_id')
-        .eq('id', body.userId)
-        .single()
-      chatId = data?.telegram_chat_id || undefined
+  if (!body.userId) {
+    return NextResponse.json(
+      { success: false, error: 'Требуется авторизация профиля для проверки Telegram' },
+      { status: 400 }
+    )
+  }
+
+  const supabase = getServerSupabase()
+  if (supabase) {
+    const { data: profileRow } = await supabase
+      .from('profiles')
+      .select('id, telegram_chat_id')
+      .eq('id', body.userId)
+      .maybeSingle()
+
+    if (!profileRow) {
+      return NextResponse.json(
+        { success: false, error: 'Профиль не найден' },
+        { status: 404 }
+      )
+    }
+    if (!chatId) {
+      chatId = profileRow.telegram_chat_id || ''
     }
   }
 
-  if (!chatId) {
+  if (!chatId || !CHAT_ID_REGEX.test(chatId)) {
     return NextResponse.json(
       {
         success: false,
-        error: 'Telegram Chat ID не указан. Подключите бота по ссылке или введите свой Chat ID.',
+        error: 'Укажите корректный числовой Telegram Chat ID.',
       },
       { status: 400 }
     )
   }
 
   try {
-    const text = '✦ <b>Winlog: Тестовое сообщение!</b>\n\nСвязь между дневником и Telegram успешно установлена. Напоминания о дневнике активны!'
+    const text = '✦ <b>Winlog: Тестовое сообщение!</b>\n\nСвязь с @winlog_life_bot успешно установлена. Напоминания о дневнике активны!'
 
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
@@ -59,12 +84,19 @@ export async function POST(request: Request) {
 
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as { description?: string }
+      const rawDesc = String(errData.description || '')
+      const isBotNotStartedOrBlocked =
+        /chat not found|bot was blocked by the user|user is deactivated|forbidden/i.test(rawDesc)
+      const friendlyError = isBotNotStartedOrBlocked
+        ? 'Бот ещё не может отправить сообщение: сначала нажми «Открыть бота в Telegram» и отправь /start в @winlog_life_bot, а затем нажми «Проверить связь».'
+        : `Не удалось отправить сообщение (${rawDesc || 'проверьте Chat ID и запустите /start в @winlog_life_bot'})`
       return NextResponse.json(
         {
           success: false,
-          error: `Ошибка Telegram API: ${errData.description || res.statusText}`,
+          code: isBotNotStartedOrBlocked ? 'telegram_start_required' : 'telegram_send_failed',
+          error: friendlyError,
         },
-        { status: 502 }
+        { status: isBotNotStartedOrBlocked ? 400 : 502 }
       )
     }
 
@@ -72,11 +104,11 @@ export async function POST(request: Request) {
       success: true,
       message: 'Тестовое уведомление успешно отправлено в Telegram!',
     })
-  } catch (err) {
+  } catch {
     return NextResponse.json(
       {
         success: false,
-        error: `Не удалось связаться с Telegram: ${err instanceof Error ? err.message : String(err)}`,
+        error: 'Не удалось связаться с сервером Telegram',
       },
       { status: 500 }
     )

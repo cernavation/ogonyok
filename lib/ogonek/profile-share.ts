@@ -175,22 +175,35 @@ export function getProfileCardTheme(id: ProfileCardThemeId): ProfileCardTheme {
    Ссылка, текст, хелперы
    ──────────────────────────────────────────────────────────────────────── */
 
-export function buildProfileShareUrl(username: string): string {
-  const handle = (username || 'profile').replace(/^@/, '')
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://winlog.life'
-  return `${origin}/u/${handle}`
+export function getCanonicalInviteOrigin(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const host = window.location.hostname.toLowerCase()
+    if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.vercel.app')) {
+      return window.location.origin
+    }
+  }
+  return 'https://winlog.life'
 }
 
-export function buildInviteUrl(username: string): string {
-  const handle = (username || 'friend').replace(/^@/, '')
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://winlog.life'
-  return `${origin}/invite/${handle}`
+export function buildInviteUrl(inviteCode?: string | null): string {
+  const cleanCode =
+    typeof inviteCode === 'string' ? inviteCode.trim().toLowerCase() : ''
+  const origin = getCanonicalInviteOrigin()
+  if (!cleanCode) return origin
+  return `${origin}/invite/${encodeURIComponent(cleanCode)}`
+}
+
+export function buildProfileShareUrl(
+  username?: string | null,
+  inviteCode?: string | null
+): string {
+  const origin = getCanonicalInviteOrigin()
+  const cleanUsername =
+    typeof username === 'string' ? username.trim().replace(/^@+/, '') : ''
+  if (cleanUsername) {
+    return `${origin}/u/${encodeURIComponent(cleanUsername)}`
+  }
+  return buildInviteUrl(inviteCode)
 }
 
 function formatNumber(value: number): string {
@@ -518,7 +531,7 @@ export function buildProfileStories(
       from: '#04121a',
       to: '#14524f',
       accent: '#66ffd9',
-      shareText: `🌅 Держу огонь с ${profile.joinedLabel}. Присоединяйся: ${buildProfileShareUrl(profile.username)}`,
+      shareText: `🌅 Держу огонь с ${profile.joinedLabel}. Присоединяйся: ${buildProfileShareUrl(profile.username, profile.inviteCode)}`,
     },
   ]
   return stories

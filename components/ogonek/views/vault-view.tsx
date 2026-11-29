@@ -7,11 +7,13 @@ import {
   Crown,
   Heart,
   Lock,
+  Pencil,
   Pin,
   Plus,
   Search,
   Shuffle,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react'
@@ -41,18 +43,31 @@ type Props = {
   onNavigate: (view: ViewId) => void
   onTogglePin?: (id: string) => void
   onAddEvidence?: (item: Omit<EvidenceItem, 'id'>) => void
+  onUpdateEvidence?: (id: string, patch: Partial<Omit<EvidenceItem, 'id'>>) => void
   onDeleteEvidence?: (id: string) => void
   onNotify?: (msg: string) => void
   soundEnabled?: boolean
 }
 
 const PAGE_SIZE = 24
+const BUILTIN_CATEGORIES = ['Сомнения', 'Спорт', 'Работа', 'Учёба', 'Характер']
+
+function formatTodayRu(): string {
+  return new Date()
+    .toLocaleDateString('ru-RU', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    })
+    .toUpperCase()
+}
 
 export function VaultView({
   evidenceItems = [],
   onNavigate,
   onTogglePin,
   onAddEvidence,
+  onUpdateEvidence,
   onDeleteEvidence,
   onNotify,
   soundEnabled = true,
@@ -65,23 +80,17 @@ export function VaultView({
   const [sort, setSort] = useState<VaultSortId>('newest')
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE)
   const [isAdding, setIsAdding] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [randomProof, setRandomProof] = useState<VaultEntry | null>(null)
   const [openedDay, setOpenedDay] = useState<Day | null>(null)
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
 
-  // Manual add form state
+  // Manual add/edit form state
   const [newTitle, setNewTitle] = useState('')
   const [newDescription, setNewDescription] = useState('')
   const [newCategory, setNewCategory] = useState<string>('Сомнения')
-  const [newDate] = useState(() =>
-    new Date()
-      .toLocaleDateString('ru-RU', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-      })
-      .toUpperCase()
-  )
+  const [newTagsInput, setNewTagsInput] = useState('')
+  const [newDate, setNewDate] = useState(formatTodayRu)
 
   useEffect(() => {
     setSearch('')
@@ -89,11 +98,14 @@ export function VaultView({
     setSort('newest')
     setVisibleLimit(PAGE_SIZE)
     setIsAdding(false)
+    setEditingId(null)
     setRandomProof(null)
     setOpenedDay(null)
     setNewTitle('')
     setNewDescription('')
     setNewCategory('Сомнения')
+    setNewTagsInput('')
+    setNewDate(formatTodayRu())
   }, [activeAccountId])
 
   useEffect(() => {
@@ -169,26 +181,76 @@ export function VaultView({
     setRandomProof(picked)
   }
 
+  const openCreateForm = () => {
+    setEditingId(null)
+    setNewTitle('')
+    setNewDescription('')
+    setNewCategory('Сомнения')
+    setNewTagsInput('')
+    setNewDate(formatTodayRu())
+    setIsAdding(true)
+  }
+
+  const openEditForm = (entry: VaultEntry) => {
+    const manualRaw = evidenceItems.find((m) => m.id === entry.id)
+    const cat = manualRaw?.category || entry.category || 'Сомнения'
+    const extraTags = (manualRaw?.tags || entry.tags)
+      .filter((t) => t.toLowerCase() !== cat.toLowerCase())
+      .map((t) => `#${t}`)
+      .join(' ')
+    playClick(soundEnabled)
+    setEditingId(entry.id)
+    setNewTitle(manualRaw?.title || entry.text)
+    setNewDescription(manualRaw?.description || entry.description || '')
+    setNewCategory(cat)
+    setNewTagsInput(extraTags)
+    setNewDate(manualRaw?.date || entry.dateLabel || formatTodayRu())
+    setIsAdding(true)
+  }
+
   const handleSaveFact = () => {
     if (!newTitle.trim()) {
       onNotify?.('Введите название факта силы')
       return
     }
-    if (onAddEvidence) {
-      onAddEvidence({
-        title: newTitle.trim(),
-        description:
-          newDescription.trim() ||
-          'Ты продолжил, когда было проще остановиться. Характер стал сильнее.',
-        date: newDate.trim(),
-        category: newCategory,
-        pinned: true,
+
+    const parsedExtraTags = newTagsInput
+      .split(/[,\s]+/)
+      .map((t) => t.trim().replace(/^#+/, ''))
+      .filter(Boolean)
+    const finalTags = Array.from(new Set([newCategory, ...parsedExtraTags]))
+
+    const payload = {
+      title: newTitle.trim(),
+      description:
+        newDescription.trim() ||
+        'Ты продолжил, когда было проще остановиться. Характер стал сильнее.',
+      date: newDate.trim() || formatTodayRu(),
+      category: newCategory,
+      tags: finalTags,
+      pinned: true,
+    }
+
+    if (editingId && onUpdateEvidence) {
+      onUpdateEvidence(editingId, {
+        title: payload.title,
+        description: payload.description,
+        date: payload.date,
+        category: payload.category,
+        tags: payload.tags,
       })
+      playSuccess(soundEnabled)
+      onNotify?.('Факт силы обновлён')
+    } else if (onAddEvidence) {
+      onAddEvidence(payload)
       playSuccess(soundEnabled)
       onNotify?.('Факт силы добавлен в Evidence Vault')
     }
+
     setNewTitle('')
     setNewDescription('')
+    setNewTagsInput('')
+    setEditingId(null)
     setIsAdding(false)
   }
 
@@ -225,7 +287,12 @@ export function VaultView({
           type="button"
           onClick={() => {
             playClick(soundEnabled)
-            setIsAdding(!isAdding)
+            if (isAdding) {
+              setIsAdding(false)
+              setEditingId(null)
+            } else {
+              openCreateForm()
+            }
           }}
           className="min-h-[36px] px-3.5 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
         >
@@ -274,7 +341,7 @@ export function VaultView({
               data-testid="vault-search-input"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Поиск гордостей и благодарностей..."
+              placeholder="Поиск гордостей, благодарностей и #тегов..."
               aria-label="Поиск по доказательствам"
               className="flex-1 bg-transparent border-0 outline-none text-[14px] text-white placeholder:text-white/50 min-w-0"
             />
@@ -355,28 +422,24 @@ export function VaultView({
           </div>
         </section>
 
-        {/* Compact Add Form (manual facts) */}
+        {/* Compact Add / Edit Form (manual facts) */}
         {isAdding && (
           <div className="p-4 rounded-2xl bg-[#060608] border border-white/[0.14] flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <span className="text-[14px] font-bold text-[#d76737]">✦ Новый факт силы</span>
-              <span className="text-[13px] text-white/55">Личный архив</span>
-            </div>
-
-            <div>
-              <label className="text-[13px] text-white/65 font-medium block mb-1">
-                Категория
-              </label>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[14px] font-bold text-white">
+                {editingId ? 'Редактировать факт силы' : 'Новый факт силы'}
+              </span>
               <select
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-black border border-white/[0.14] text-white text-[13px] outline-none focus:border-[#d76737]"
+                className="text-[13px] px-3 py-1.5 rounded-full bg-black border border-white/[0.14] text-white font-semibold outline-none focus:border-[#d76737]"
                 aria-label="Категория победы"
               >
-                <option value="Сомнения">Сомнения</option>
-                <option value="Спорт">Спорт</option>
-                <option value="Работа">Работа</option>
-                <option value="Учёба">Учёба</option>
+                {BUILTIN_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -408,10 +471,28 @@ export function VaultView({
               />
             </div>
 
+            <div>
+              <label className="text-[13px] text-white/65 font-medium flex items-center gap-1.5 mb-1">
+                <Tag size={13} className="text-[#d76737]" />
+                <span>Теги (необязательно)</span>
+              </label>
+              <input
+                type="text"
+                value={newTagsInput}
+                onChange={(e) => setNewTagsInput(e.target.value)}
+                placeholder="#дисциплина #фокус"
+                className="w-full px-3 py-2 rounded-xl bg-black border border-white/[0.14] text-white text-[13px] outline-none focus:border-[#d76737]"
+                aria-label="Дополнительные теги"
+              />
+            </div>
+
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setIsAdding(false)}
+                onClick={() => {
+                  setIsAdding(false)
+                  setEditingId(null)
+                }}
                 className="min-h-[36px] px-4 rounded-full text-[13px] font-semibold text-white/65 hover:text-white hover:bg-white/[0.08] transition-colors"
               >
                 Отмена
@@ -421,7 +502,7 @@ export function VaultView({
                 onClick={handleSaveFact}
                 className="min-h-[36px] px-4 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
               >
-                <Check size={14} /> Сохранить факт
+                <Check size={14} /> {editingId ? 'Обновить' : 'Сохранить факт'}
               </button>
             </div>
           </div>
@@ -434,6 +515,9 @@ export function VaultView({
               const isItemLocked = isFree && idx > 0
               const matchedGrat = search.trim() ? findMatchedGratitude(item, search) : null
               const isTopScore = item.score !== null && item.score >= 9
+              const extraTags = item.tags.filter(
+                (t) => !item.category || t.toLowerCase() !== item.category.toLowerCase()
+              )
 
               return (
                 <article
@@ -487,12 +571,35 @@ export function VaultView({
                           {item.category}
                         </span>
                       )}
+                      {extraTags.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => {
+                            playClick(soundEnabled)
+                            setSearch(`#${tag}`)
+                          }}
+                          className="px-2 py-0.5 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.1] text-white/70 hover:text-white text-[13px] transition-colors"
+                        >
+                          #{tag}
+                        </button>
+                      ))}
                     </div>
 
                     {/* Actions for manual items or day shortcut */}
                     <div className="flex items-center gap-1.5 shrink-0">
                       {item.source === 'manual' && (
                         <>
+                          {onUpdateEvidence && (
+                            <button
+                              type="button"
+                              onClick={() => openEditForm(item)}
+                              aria-label="Редактировать факт силы"
+                              className="w-8 h-8 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.08] transition-colors"
+                            >
+                              <Pencil size={15} />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -633,7 +740,7 @@ export function VaultView({
                   setSearch('')
                   setFilter('all')
                 } else {
-                  setIsAdding(true)
+                  openCreateForm()
                 }
               }}
               className="mt-1 min-h-[40px] px-5 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[14px] font-semibold inline-flex items-center gap-1.5 transition-colors"

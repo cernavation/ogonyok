@@ -6,6 +6,7 @@ import { totalUnread } from '@/lib/ogonek/messenger'
 import { playClick } from '@/lib/ogonek/sound'
 import type { ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { useMessageRequests } from '@/lib/ogonek/message-requests-client'
 import { UserAvatar } from './ui'
 
 const ITEMS = [
@@ -22,7 +23,11 @@ type Props = {
 
 export function BottomNav({ view, onNavigate, onCompose }: Props) {
   const { state, currentUser } = useOgonekStore()
-  const unread = Math.max(state.unreadChatCount ?? 0, totalUnread(state.chatThreads ?? {}))
+  const activeId_ = currentUser?.id || state.auth?.activeAccountId || null
+  const msgRequests = useMessageRequests(activeId_)
+  const unread =
+    Math.max(state.unreadChatCount ?? 0, totalUnread(state.chatThreads ?? {})) +
+    msgRequests.incoming.length
 
   // Determine active state: profile/vault/intentions/analytics/leaderboard/settings/premium map to closest or none
   const activeId: ViewId =
@@ -123,6 +128,7 @@ export function BottomNav({ view, onNavigate, onCompose }: Props) {
       {view !== 'settings' && view !== 'messages' && view !== 'leaderboard' && view !== 'premium' && (
         <button
           type="button"
+          data-tour="compose-trigger"
           className="fixed bottom-16 right-4 z-[51] w-14 h-14 rounded-full bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black flex items-center justify-center shadow-lg active:scale-95 transition-all md:hidden"
           aria-label="Записать день"
           onClick={() => {

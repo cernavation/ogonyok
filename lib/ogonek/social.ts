@@ -12,7 +12,8 @@
 import { getSupabase } from '../supabase/client.ts'
 import type { ProfileRecord } from '../supabase/api.ts'
 import {
-  isProfileHiddenFromSearch,
+  canSeeStreakForViewer,
+  isProfilePrivateForViewer,
   resolveAllowGroupInvitesFrom,
   resolveAllowMessagesFrom,
 } from './privacy.ts'
@@ -32,6 +33,8 @@ export interface SocialUser {
   bio?: string
   city?: string
   streak: number
+  streakHidden?: boolean
+  isPrivate?: boolean
   verified: boolean
   isFounder?: boolean
   difficultyLevel?: number
@@ -40,7 +43,7 @@ export interface SocialUser {
   isFollowing?: boolean
   isHiddenFromSearch?: boolean
   allowMessagesFrom?: 'everyone' | 'friends' | 'nobody'
-  allowGroupInvitesFrom?: 'friends' | 'nobody'
+  allowGroupInvitesFrom?: 'everyone' | 'friends' | 'nobody'
   lastSeenAt?: string | null
 }
 
@@ -162,56 +165,91 @@ export async function searchSocialUsers(
   const supabase = getSupabase()
   if (supabase) {
     try {
-      // Попытка вызвать RPC search_profiles_v2
-      const { data, error } = await supabase.rpc('search_profiles_v2', {
-        search_query: query,
-        page_limit: limit,
-        page_offset: offset,
-        viewer_id: viewerId,
-      })
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      const { clean, spaceless, words } = normalizeSearchQuery(query)
 
-      if (!error && Array.isArray(data)) {
-        const ids = data.map((r: any) => r.id).filter(Boolean)
-        const privacyById = new Map<string, any>()
-        if (ids.length > 0) {
-          try {
-            const { data: privacyRows } = await supabase
-              .from('profiles')
-              .select('id, is_anonymous, who_can_find, who_can_message, privacy')
-              .in('id', ids)
-            for (const row of privacyRows || []) {
-              privacyById.set(row.id, row)
-            }
-          } catch {}
+      let q = supabase.from('profiles').select('*')
+      if (viewerId && UUID_RE.test(viewerId)) {
+        q = q.neq('id', viewerId)
+      }
+      if (clean) {
+        if (words.length > 1 && spaceless) {
+          q = q.or(
+            `username.ilike.%${clean}%,display_name.ilike.%${clean}%,username.ilike.%${spaceless}%,display_name.ilike.%${spaceless}%`
+          )
+        } else {
+          q = q.or(`username.ilike.%${clean}%,display_name.ilike.%${clean}%`)
         }
+      }
 
-        const visibleRows = data.filter((r: any) => {
-          const pRow = privacyById.get(r.id)
-          if (pRow && isProfileHiddenFromSearch(pRow)) return false
-          return !isProfileHiddenFromSearch(r)
-        })
+      const [{ data: profilesData, error }, myBlocksRes, blockedMeRes, outRes, inRes] =
+        await Promise.all([
+          q.order('updated_at', { ascending: false }).range(offset, offset + limit - 1),
+          viewerId && UUID_RE.test(viewerId)
+            ? supabase.from('blocks').select('blocked_id').eq('blocker_id', viewerId)
+            : Promise.resolve({ data: [] as any[] }),
+          viewerId && UUID_RE.test(viewerId)
+            ? supabase.from('blocks').select('blocker_id').eq('blocked_id', viewerId)
+            : Promise.resolve({ data: [] as any[] }),
+          viewerId && UUID_RE.test(viewerId)
+            ? supabase.from('follows').select('following_id').eq('follower_id', viewerId)
+            : Promise.resolve({ data: [] as any[] }),
+          viewerId && UUID_RE.test(viewerId)
+            ? supabase.from('follows').select('follower_id').eq('following_id', viewerId)
+            : Promise.resolve({ data: [] as any[] }),
+        ])
 
-        const users: SocialUser[] = visibleRows.map((r: any) => {
-          const pRow = privacyById.get(r.id) || r
-          return {
-            id: r.id,
-            username: r.username,
-            displayName: r.display_name || `@${r.username}`,
-            avatarUrl: r.avatar_url,
-            bio: r.bio || '',
-            city: r.city || '',
-            streak: Number(r.streak || 0),
-            verified: Boolean(r.verified),
-            isFounder: Boolean(r.is_founder),
-            difficultyLevel: Number(r.difficulty_level || 1),
-            friendshipStatus: (r.friendship_status as FriendshipStatus) || 'none',
-            isRequester: Boolean(r.is_requester),
-            isFollowing: Boolean(r.is_following),
-            isHiddenFromSearch: isProfileHiddenFromSearch(pRow),
-            allowMessagesFrom: resolveAllowMessagesFrom(pRow),
-            allowGroupInvitesFrom: resolveAllowGroupInvitesFrom(pRow),
-          }
-        })
+      if (!error && Array.isArray(profilesData)) {
+        const blockedSet = new Set<string>()
+        for (const row of myBlocksRes.data || []) {
+          if (row.blocked_id) blockedSet.add(String(row.blocked_id))
+        }
+        for (const row of blockedMeRes.data || []) {
+          if (row.blocker_id) blockedSet.add(String(row.blocker_id))
+        }
+        const followingSet = new Set<string>(
+          (outRes.data || []).map((r: any) => String(r.following_id)).filter(Boolean)
+        )
+        const followerSet = new Set<string>(
+          (inRes.data || []).map((r: any) => String(r.follower_id)).filter(Boolean)
+        )
+
+        const users: SocialUser[] = profilesData
+          .filter((r: any) => !blockedSet.has(String(r.id)))
+          .map((r: any) => {
+            const isFollowing = followingSet.has(String(r.id))
+            const isMutual = isFollowing && followerSet.has(String(r.id))
+            const isPrivate = isProfilePrivateForViewer({
+              viewerId,
+              targetProfile: r,
+              isMutualFriend: isMutual,
+            })
+            const showStreak = canSeeStreakForViewer({
+              viewerId,
+              targetProfile: r,
+              isMutualFriend: isMutual,
+            })
+            return {
+              id: r.id,
+              username: r.username,
+              displayName: r.display_name || `@${r.username}`,
+              avatarUrl: r.avatar_image || r.avatar_url || null,
+              avatarColor: r.avatar_color || '#d76737',
+              bio: isPrivate ? '' : r.bio || '',
+              city: isPrivate ? '' : r.city || '',
+              streak: showStreak ? Number(r.streak_count ?? r.streak ?? 0) : 0,
+              streakHidden: !showStreak,
+              isPrivate,
+              verified: Boolean(r.verified),
+              isFounder: Boolean(r.is_founder),
+              difficultyLevel: isPrivate ? undefined : Number(r.level ?? r.difficulty_level ?? 1),
+              friendshipStatus: isMutual ? 'accepted' : 'none',
+              isFollowing,
+              isHiddenFromSearch: false,
+              allowMessagesFrom: resolveAllowMessagesFrom(r),
+              allowGroupInvitesFrom: resolveAllowGroupInvitesFrom(r),
+            }
+          })
         return { users }
       }
     } catch {}
@@ -559,7 +597,7 @@ export async function getFriendsListApi(
             difficultyLevel: Number(p?.level || 1),
             friendshipStatus: 'accepted' as FriendshipStatus,
             isFollowing: true,
-            isHiddenFromSearch: p ? isProfileHiddenFromSearch(p) : false,
+            isHiddenFromSearch: false,
             allowMessagesFrom: p ? resolveAllowMessagesFrom(p) : 'everyone',
             allowGroupInvitesFrom: p ? resolveAllowGroupInvitesFrom(p) : 'friends',
             lastSeenAt: p?.last_seen_at || null,
@@ -722,6 +760,8 @@ export async function getFeedUnreadSummary(options?: {
   return { friendsUnread: 0, followingUnread: 0 }
 }
 
+let friendshipsChannelSeq = 0
+
 /**
  * Подписка на Realtime события таблицы friendships
  */
@@ -732,26 +772,32 @@ export function subscribeToFriendships(
   const supabase = getSupabase()
   if (!supabase || !userId) return () => {}
 
-  const channelName = `friendships_${userId}_${Date.now()}`
-  const channel = supabase
-    .channel(channelName)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'friendships' },
-      (payload: any) => {
-        const row = (payload.new || payload.old) as any
-        if (!row) {
-          onChange()
-          return
+  try {
+    const channelName = `friendships_${userId}_${Date.now()}_${++friendshipsChannelSeq}`
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'friendships' },
+        (payload: any) => {
+          const row = (payload.new || payload.old) as any
+          if (!row) {
+            onChange()
+            return
+          }
+          if (row.user_id === userId || row.friend_id === userId) {
+            onChange()
+          }
         }
-        if (row.user_id === userId || row.friend_id === userId) {
-          onChange()
-        }
-      }
-    )
-    .subscribe()
+      )
+      .subscribe()
 
-  return () => {
-    supabase.removeChannel(channel)
+    return () => {
+      try {
+        void supabase.removeChannel(channel)
+      } catch {}
+    }
+  } catch {
+    return () => {}
   }
 }

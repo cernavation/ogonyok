@@ -87,7 +87,7 @@ const LOOKS: Record<Look, Settings> = {
     halo: 0.8, shadow: 0, ripple: 0.5, startZoom: 1.8, drift: 0.05,
     opticalDepth: 0.85, bevelWidth: 0.2, dispersion: 1.1,
     colorBleed: 0.55, corner: 5, cornerPull: 1.5, edgeSmear: 1.3, tilt: 0, cornerWidth: 1.25, cornerFocus: 0.42,
-    background: "#000000", plateColor: "#05070b", logoColor: "#ffa600", originalColors: true,
+    background: "#060608", plateColor: "#060608", logoColor: "#d76737", originalColors: true,
   },
 }
 
@@ -389,12 +389,12 @@ vec2 refractSample(float x, float bwF, float eta, float R, vec2 dirOut, vec2 p, 
 float gauss(float x, float c, float w) { float d = (x - c) / w; return exp(-0.5 * d * d); }
 float band(float x, float a, float b, float w) { return smoothstep(a - w, a, x) * (1.0 - smoothstep(b, b + w, x)); }
 
-// Brand fire spectrum: deep molten orange -> luminous amber -> golden fire
+// Winlog terracotta dispersion spectrum centered on #d76737
 float bump(float x, float c, float w) { float d = (x - c) / w; return exp(-0.5 * d * d); }
 vec3 spectrum(float x) {
-  float r = clamp(1.0 - 0.1 * x, 0.0, 1.0);
-  float g = clamp(0.32 + 0.48 * bump(x, 0.55, 0.3) + 0.18 * (1.0 - x), 0.0, 1.0);
-  float b = clamp(0.02 + 0.12 * bump(x, 0.85, 0.15), 0.0, 1.0);
+  float r = clamp(0.843 - 0.04 * x, 0.0, 1.0);
+  float g = clamp(0.380 + 0.08 * bump(x, 0.55, 0.3) + 0.03 * (1.0 - x), 0.0, 1.0);
+  float b = clamp(0.200 + 0.04 * bump(x, 0.85, 0.2), 0.0, 1.0);
   return vec3(r, g, b);
 }
 
@@ -450,8 +450,8 @@ void main() {
   }
   float shadowFall = max(sd, 0.0) / (0.9 * uPlateScale);
   bg *= 1.0 - uShadow * 0.03 * exp(-shadowFall * shadowFall) * step(0.0, sd);
-  vec3 haloCol = mix(vec3(1.0, 0.52, 0.16), vec3(1.0), uLightScene);
-  bg = mix(bg, haloCol, clamp(uHalo * (0.30 * exp(-outside / (0.025 * uPlateScale)) + 0.07 * exp(-outside / (0.12 * uPlateScale))), 0.0, 1.0) * step(0.0, sd));
+  vec3 haloCol = mix(vec3(0.843, 0.404, 0.216), vec3(1.0), uLightScene);
+  bg = mix(bg, haloCol, clamp(uHalo * (0.14 * exp(-outside / (0.025 * uPlateScale)) + 0.04 * exp(-outside / (0.10 * uPlateScale))), 0.0, 1.0) * step(0.0, sd));
 
   vec3 col = bg;
   float soft = px + uBlur * 0.8 + 0.06 * uDissolve * (1.0 - uKeep) * uPlateScale;
@@ -507,7 +507,7 @@ void main() {
 
     float glassAmt = pow(1.0 - uDissolve, 1.5);
     float lit = uSpec * glassAmt;
-    vec3 rimCol = mix(vec3(1.0, 0.68, 0.32), vec3(1.0), uLightGlass);
+    vec3 rimCol = mix(vec3(0.843, 0.404, 0.216), vec3(1.0), uLightGlass);
 
     // Light backdrop: the thick edge glows softly white over a clear face, with a hairline that is
     // bright along the top and right and a thin dark silhouette down the left and bottom.
@@ -542,7 +542,7 @@ void main() {
     // While the glass holds the logo a soft band of golden light crosses the face, brightest near the rim.
     float sweepD = dot(p / uPlateScale, normalize(vec2(0.8, 0.6))) - uSweep;
     float sheen = uSheen * glassAmt * exp(-sweepD * sweepD / 0.03) * (0.55 + 0.45 * (1.0 - x));
-    vec3 sheenCol = mix(vec3(1.0, 0.75, 0.42), vec3(1.0), uLightGlass);
+    vec3 sheenCol = mix(vec3(0.878, 0.471, 0.294), vec3(1.0), uLightGlass);
     glass = mix(glass, sheenCol, sheen * mix(0.18, 0.35, uLightGlass));
 
     float cov = clamp(0.5 - sd / soft, 0.0, 1.0);
@@ -1110,22 +1110,24 @@ export function GlassRevealPriday({ tuning, ...props }: GlassRevealPridayProps) 
       logo={PRIDAY_FLAME_MARK}
       label="Winlog"
       look="dark"
-      background="#000000"
+      background="#060608"
       plateColor="#060608"
       logoColor="#d76737"
       originalColors={true}
       logoScale={0.64}
       finalScale={0.86}
+      speed={2.2}
       {...props}
       tuning={{
-        startZoom: 2.0,
-        opticalDepth: 0.85,
-        dispersion: 1.1,
-        colorBleed: 0.55,
-        bevelWidth: 0.2,
-        specular: 0.55,
-        halo: 0.8,
-        present: 2.2,
+        startZoom: 1.7,
+        opticalDepth: 0.7,
+        dispersion: 0.75,
+        colorBleed: 0.3,
+        bevelWidth: 0.18,
+        specular: 0.4,
+        halo: 0.35,
+        glide: 1.0,
+        present: 1.0,
         ...tuning,
       }}
     />

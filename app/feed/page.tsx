@@ -1,14 +1,11 @@
-'use client'
+import type { Metadata } from 'next'
+import { AppRoutePage } from '@/components/ogonek/app-route-page'
 
-import { useEffect } from 'react'
+export const metadata: Metadata = {
+  title: 'Лента · Winlog',
+  description: 'Личная лента побед и благодарностей в Winlog',
+}
 
-export default function FeedRedirectPage() {
-  useEffect(() => {
-    window.location.replace('/app')
-  }, [])
-  return (
-    <div className="w-full min-h-screen bg-black flex items-center justify-center select-none">
-      <div className="w-8 h-8 rounded-full border-2 border-white/20 border-t-[#d76737] animate-spin" />
-    </div>
-  )
+export default function FeedPage() {
+  return <AppRoutePage initialRoute={{ view: 'home', feedTab: 'mine' }} />
 }

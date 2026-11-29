@@ -21,7 +21,8 @@ import {
 } from 'lucide-react'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import { formatLastSeenStatus, getFriend } from '@/lib/ogonek/friends'
-import { buildInviteUrl } from '@/lib/ogonek/profile-share'
+import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
+import { InviteLinkCard } from './invite-link-card'
 import {
   type SocialUser,
   blockUserApi,
@@ -100,6 +101,7 @@ export function FriendsModal({
     addGroupMembers,
     removeGroupMember,
     updateStore,
+    setProfileInviteCode,
   } = useOgonekStore()
 
   const viewerId = currentUser?.id || state?.auth?.activeAccountId || null
@@ -362,15 +364,17 @@ export function FriendsModal({
 
   const handleCopyInviteLink = async () => {
     playClick(soundEnabled)
-    const url = buildInviteUrl(currentUsername)
-    try {
-      await navigator.clipboard.writeText(url)
+    const res = await ensureAndCopyMyInviteLink(
+      state?.profile?.inviteCode,
+      setProfileInviteCode
+    )
+    if (res.ok) {
       setCopiedLink(true)
       playSuccess(soundEnabled)
       onNotify('Ссылка-приглашение скопирована!')
       setTimeout(() => setCopiedLink(false), 2000)
-    } catch {
-      onNotify('Не удалось скопировать ссылку')
+    } else if (res.error) {
+      onNotify(res.error)
     }
   }
 
@@ -569,6 +573,9 @@ export function FriendsModal({
           {/* ─── ВКЛАДКА 1: ДРУЗЬЯ (N) ─────────────────────────────────── */}
           {activeTab === 'friends' && (
             <div className="space-y-3">
+              {/* Персональная ссылка-приглашение в друзья */}
+              <InviteLinkCard compact onNotify={onNotify} soundEnabled={soundEnabled} />
+
               {/* Быстрый фильтр по своим друзьям */}
               {(friends.length > 0 || filterQuery) && (
                 <div className="relative">

@@ -4,16 +4,24 @@ import { NextResponse } from 'next/server'
 import { evaluateReminder } from '@/lib/ogonek/reminder-logic'
 import type { StreakState } from '@/lib/ogonek/streak'
 
+import { getAuthenticatedUser } from '@/lib/server/auth'
+
 const SNAPSHOT_FILE = path.join(process.cwd(), '.data', 'streak-snapshot.json')
 
 export async function POST(request: Request) {
-  // Check CRON_SECRET if configured
   const cronSecret = process.env.CRON_SECRET
+  const authHeader = request.headers.get('authorization')
+  const bearer = authHeader?.replace(/^Bearer\s+/i, '').trim()
+
   if (cronSecret) {
-    const authHeader = request.headers.get('authorization')
-    const token = authHeader?.replace(/^Bearer\s+/i, '').trim()
-    if (token !== cronSecret) {
+    if (bearer !== cronSecret) {
       return NextResponse.json({ error: 'Не авторизован' }, { status: 401 })
+    }
+  } else {
+    const authed = await getAuthenticatedUser(request).catch(() => null)
+    const isOwner = authed?.user?.user_metadata?.username === 'cernavation'
+    if (!isOwner) {
+      return NextResponse.json({ error: 'Требуется авторизация или CRON_SECRET' }, { status: 401 })
     }
   }
 

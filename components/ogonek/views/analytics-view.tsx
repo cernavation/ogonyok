@@ -29,6 +29,8 @@ const RecapModal = dynamic(() => import('../analytics/recap-modal').then((m) => 
 
 type Props = {
   days?: Day[]
+  /** Единый источник правды стрика (закрытые дни), синхронизированный с RightRail */
+  streak?: number
   onNavigate: (view: ViewId) => void
   onSelectDay?: (dayId: number) => void
   onNotify?: (message: string) => void
@@ -37,6 +39,7 @@ type Props = {
 
 export function AnalyticsView({
   days,
+  streak: streakProp,
   onNavigate,
   onSelectDay,
   onNotify,
@@ -62,8 +65,11 @@ export function AnalyticsView({
 
   // Single source of truth matching AppShell -> RightRail
   const unifiedStreak = useMemo(() => {
+    if (typeof streakProp === 'number' && Number.isFinite(streakProp)) {
+      return streakProp
+    }
     return effectiveDays.length || calculateStreak(effectiveDays)
-  }, [effectiveDays])
+  }, [streakProp, effectiveDays])
 
   const periodStats = useMemo(
     () => computePeriodStats(effectiveDays, period, unifiedStreak),

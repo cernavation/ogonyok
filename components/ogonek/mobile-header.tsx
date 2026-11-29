@@ -1,6 +1,5 @@
 'use client'
 
-import { CURRENT_DAY } from '@/lib/ogonek/data'
 import type { StreakStatus } from '@/lib/ogonek/streak'
 import { FlameIcon } from './flame-icon'
 
@@ -16,7 +15,7 @@ type Props = {
 
 export function MobileHeader({
   title = 'Главная',
-  streak = CURRENT_DAY,
+  streak = 0,
   streakStatus = 'safe',
   hoursLeft,
   userInitials = 'ОГ',

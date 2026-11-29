@@ -10,6 +10,7 @@ import {
   clearProfileMemoryCache,
   getEvidenceVaultStatus,
   publishStoryToDb,
+  updateStoryInDb,
   deleteStoryFromDb,
   sendDirectMessageToDb,
   getAllUserDirectMessages,
@@ -56,6 +57,8 @@ import {
   toggleCommentLikeInDb,
   toggleCommentReactionInDb,
   deleteCommentInDb,
+  fetchReactionsForTargets,
+  toggleDayReactionInDb,
   type DirectMessageRecord,
   type OfficialBroadcastRecord,
 } from '../supabase/api.ts'
@@ -309,6 +312,14 @@ let cloudDaysLoadSeq = 0
 const pendingVisibilityUpdates = new Map<number, PendingVisibilityEntry>()
 const VISIBILITY_GUARD_WINDOW_MS = 15_000
 
+let reactionMutationSeq = 0
+const pendingReactionTargets = new Map<string, number>()
+const UUID_TARGET_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function isDayReactionTarget(target: string): boolean {
+  return /^(?:u:[^:]+:)?day:\d+(?::(?:pride|grat):\d+)?$/i.test((target || '').trim())
+}
+
 function markPendingVisibilityMutation(dayId: number): number {
   const seq = ++visibilityMutationSeq
   pendingVisibilityUpdates.set(dayId, {
@@ -506,7 +517,7 @@ async function hydrateStateFromSupabaseSession(
         subscription_tier: dbSubscriptionTier,
         subscription_expires_at: dbSubscriptionExpiresAt,
         subscription_valid_until: dbSubscriptionExpiresAt,
-        verified: dbProfile?.verified ?? (isCerna ? true : existing.snapshot.verified),
+        verified: dbProfile?.verified === true,
       },
     }
   } else {
@@ -515,7 +526,7 @@ async function hydrateStateFromSupabaseSession(
       displayName,
       username,
       email: session.user.email,
-      verified: isCerna ? true : (dbProfile?.verified ?? true),
+      verified: dbProfile?.verified === true,
       now: new Date(nowISO),
     })
     account.id = userId
@@ -537,12 +548,71 @@ async function hydrateStateFromSupabaseSession(
       avatarColor,
       bannerImage,
       coverUrl: bannerImage,
+      bio: dbProfile?.bio ?? cachedState.profile.bio,
+      country: dbProfile?.country ?? dbProfile?.privacy?.country ?? cachedState.profile.country ?? '',
+      city: dbProfile?.city ?? cachedState.profile.city ?? '',
+      website: dbProfile?.website ?? cachedState.profile.website ?? '',
+      phone: dbProfile?.phone ?? dbProfile?.privacy?.phone ?? cachedState.profile.phone ?? null,
+      age: typeof dbProfile?.age === 'number' ? dbProfile.age : (cachedState.profile.age ?? null),
+      usernameChangedAtISO: dbProfile?.username_changed_at ?? dbProfile?.settings?.username_changed_at ?? cachedState.profile.usernameChangedAtISO ?? null,
       level: userLevel,
       difficultyLevel: userLevel,
-      verified: isCerna ? true : (dbProfile?.verified ?? cachedState.profile.verified),
+      levelChangesUsed: Number(dbProfile?.level_changes_used ?? dbProfile?.settings?.level_changes_used ?? cachedState.profile.levelChangesUsed ?? 0) || 0,
+      levelChangedAtISO: dbProfile?.level_changed_at ?? cachedState.profile.levelChangedAtISO ?? null,
+      telegramChatId: dbProfile?.telegram_chat_id ?? dbProfile?.privacy?.telegram_chat_id ?? cachedState.profile.telegramChatId ?? null,
+      telegramReminderTime: dbProfile?.telegram_reminder_time ?? dbProfile?.privacy?.telegram_reminder_time ?? cachedState.profile.telegramReminderTime ?? '21:00',
+      telegramReminderEnabled:
+        typeof dbProfile?.telegram_reminder_enabled === 'boolean'
+          ? dbProfile.telegram_reminder_enabled
+          : typeof dbProfile?.privacy?.telegram_reminder_enabled === 'boolean'
+          ? dbProfile.privacy.telegram_reminder_enabled
+          : Boolean(cachedState.profile.telegramReminderEnabled),
+      timezone: dbProfile?.timezone ?? cachedState.profile.timezone ?? null,
+      inLeaderboard:
+        dbProfile?.show_in_leaderboard !== undefined
+          ? dbProfile.show_in_leaderboard !== 'nobody'
+          : typeof dbProfile?.in_leaderboard === 'boolean'
+          ? dbProfile.in_leaderboard
+          : cachedState.profile.inLeaderboard,
+      verified: dbProfile?.verified === true,
+      inviteCode: dbProfile?.invite_code ?? cachedState.profile.inviteCode ?? null,
+      streak:
+        !isCerna && cachedState.days.length === 0
+          ? 0
+          : Math.max(
+              Number(dbProfile?.streak_count ?? 0) || 0,
+              Number(dbProfile?.streak ?? 0) || 0,
+              Number(cachedState.profile?.streak_count ?? 0) || 0,
+              Number(cachedState.profile?.streak ?? 0) || 0
+            ),
+      streak_count:
+        !isCerna && cachedState.days.length === 0
+          ? 0
+          : Math.max(
+              Number(dbProfile?.streak_count ?? 0) || 0,
+              Number(dbProfile?.streak ?? 0) || 0,
+              Number(cachedState.profile?.streak_count ?? 0) || 0,
+              Number(cachedState.profile?.streak ?? 0) || 0
+            ),
       subscription_tier: dbSubscriptionTier,
       subscription_expires_at: dbSubscriptionExpiresAt,
       subscription_valid_until: dbSubscriptionExpiresAt,
+      tour_completed:
+        typeof dbProfile?.tour_completed === 'boolean'
+          ? dbProfile.tour_completed
+          : typeof dbProfile?.settings?.tour_completed === 'boolean'
+          ? dbProfile.settings.tour_completed
+          : cachedState.profile.tour_completed,
+      onboarding_completed:
+        typeof dbProfile?.onboarding_completed === 'boolean'
+          ? dbProfile.onboarding_completed
+          : typeof dbProfile?.settings?.onboarding_completed === 'boolean'
+          ? dbProfile.settings.onboarding_completed
+          : typeof dbProfile?.privacy?.onboarding_completed === 'boolean'
+          ? dbProfile.privacy.onboarding_completed
+          : typeof dbProfile?.tour_completed === 'boolean'
+          ? dbProfile.tour_completed
+          : cachedState.profile.onboarding_completed,
     }),
     privacy: dbProfile
       ? sanitizePrivacySettings({
@@ -550,9 +620,16 @@ async function hydrateStateFromSupabaseSession(
           ...(dbProfile.privacy && typeof dbProfile.privacy === 'object' ? dbProfile.privacy : {}),
           ...(dbProfile.who_can_find ? { whoCanFind: dbProfile.who_can_find } : {}),
           ...(dbProfile.who_can_message ? { whoCanMessage: dbProfile.who_can_message } : {}),
-          ...(dbProfile.who_can_call ? { whoCanCall: dbProfile.who_can_call } : {}),
           ...(dbProfile.who_can_see_online ? { whoCanSeeOnline: dbProfile.who_can_see_online } : {}),
-          ...(dbProfile.default_day_visibility ? { defaultDayVisibility: dbProfile.default_day_visibility } : {}),
+          ...(dbProfile.default_visibility || dbProfile.default_day_visibility
+            ? { defaultDayVisibility: dbProfile.default_visibility || dbProfile.default_day_visibility }
+            : {}),
+          ...(dbProfile.default_group_id !== undefined ? { defaultGroupId: dbProfile.default_group_id } : {}),
+          ...(dbProfile.show_in_leaderboard
+            ? { showInLeaderboard: dbProfile.show_in_leaderboard, hideFromLeaderboards: dbProfile.show_in_leaderboard === 'nobody' }
+            : dbProfile.in_leaderboard === false
+            ? { showInLeaderboard: 'nobody', hideFromLeaderboards: true }
+            : {}),
           ...(typeof dbProfile.is_hidden_from_search === 'boolean'
             ? { isHiddenFromSearch: dbProfile.is_hidden_from_search }
             : {}),
@@ -579,6 +656,7 @@ async function hydrateStateFromSupabaseSession(
     lastViewedFollowingFeedAt:
       dbProfile?.last_viewed_following_feed_at || cachedState.lastViewedFollowingFeedAt || null,
   }
+  cachedState = purgeFakeSeedDaysFromState(cachedState)
   saveStore(cachedState, undefined, true)
   emitChange()
   if (typeof window !== 'undefined') {
@@ -765,6 +843,55 @@ function ensureSanitizedMessengerState(state: OgonekStoreState): OgonekStoreStat
   }
 }
 
+const FAKE_SEED_PRIDE_TEXT = 'Зафиксировал победу дня в летописи'
+
+function isFakeTemplateDay(day: Day | null | undefined): boolean {
+  if (!day || !Array.isArray(day.prides)) return false
+  return day.prides.some(
+    (p) => typeof p?.text === 'string' && p.text.includes(FAKE_SEED_PRIDE_TEXT)
+  )
+}
+
+/**
+ * Автоматически вычищает шаблонные демо-дни и устаревший локальный кеш для всех
+ * пользователей кроме @cernavation при старте и загрузке стора.
+ */
+function purgeFakeSeedDaysFromState(state: OgonekStoreState): OgonekStoreState {
+  const cleanUsername = (state.profile?.username || '').toLowerCase()
+  if (cleanUsername === 'cernavation') return state
+
+  const prevDays = Array.isArray(state.days) ? state.days : []
+  const filteredDays = prevDays.filter((d) => !isFakeTemplateDay(d))
+  const strippedDays = filteredDays.length !== prevDays.length
+
+  const hasFakeDemoAch =
+    Array.isArray(state.verifiedAchievements) &&
+    state.verifiedAchievements.some(
+      (a) =>
+        (typeof a?.title === 'string' && a.title.includes('719 дней')) ||
+        (typeof a?.topic === 'string' && a.topic.includes('719 дней'))
+    )
+
+  const nextStreak = filteredDays.length === 0 ? 0 : calculateStreak(filteredDays)
+  const curStreak = Number((state.profile as any)?.streak_count ?? state.profile?.streak ?? 0)
+  const needsStreakReset = strippedDays || (filteredDays.length === 0 && curStreak !== 0)
+
+  if (!strippedDays && !hasFakeDemoAch && !needsStreakReset) {
+    return state
+  }
+
+  return {
+    ...state,
+    days: filteredDays,
+    verifiedAchievements: hasFakeDemoAch ? [] : state.verifiedAchievements,
+    profile: {
+      ...state.profile,
+      streak: nextStreak,
+      streak_count: nextStreak,
+    },
+  }
+}
+
 export function getSnapshot(): OgonekStoreState {
   if (typeof window === 'undefined') {
     return DEFAULT_STORE_STATE
@@ -774,6 +901,11 @@ export function getSnapshot(): OgonekStoreState {
     cachedState = migrateSplitDays(cachedState)
     cachedState = ensureSanitizedMessengerState(cachedState)
     cachedState = stripLegacyDemoComments(cachedState)
+    const beforePurge = cachedState
+    cachedState = purgeFakeSeedDaysFromState(cachedState)
+    if (cachedState !== beforePurge) {
+      saveStoreImmediate(cachedState)
+    }
     isInitialized = true
     initSupabaseSessionSync()
   }
@@ -791,11 +923,15 @@ export function getServerSnapshot(): OgonekStoreState {
  * Это исправляет баг "дописывания в существующий день".
  */
 function migrateSplitDays(state: OgonekStoreState): OgonekStoreState {
-  const days = state.days
+  const days = Array.isArray(state?.days) ? state.days : []
   let needsMigration = false
 
-  // Check if any day has more than 5 prides (overflow from the old bug)
+  // Check if any day has more than 5 prides (overflow from the old bug) or missing arrays
   for (const day of days) {
+    if (!day || !Array.isArray(day.prides) || !Array.isArray(day.gratitudes) || !Array.isArray(day.tags)) {
+      needsMigration = true
+      break
+    }
     if (day.prides.length > 5) {
       needsMigration = true
       break
@@ -805,26 +941,36 @@ function migrateSplitDays(state: OgonekStoreState): OgonekStoreState {
   if (!needsMigration) return state
 
   const newDays: Day[] = []
-  let maxId = Math.max(...days.map((d) => d.id), 0)
+  let maxId = Math.max(...days.map((d) => (typeof d?.id === 'number' ? d.id : 0)), 0)
 
-  for (const day of days) {
-    if (day.prides.length <= 5) {
+  for (const rawDay of days) {
+    if (!rawDay || typeof rawDay !== 'object') continue
+    const dayPrides = Array.isArray(rawDay.prides) ? rawDay.prides : []
+    const dayGratitudes = Array.isArray(rawDay.gratitudes) ? rawDay.gratitudes : []
+    const dayTags = Array.isArray(rawDay.tags) ? rawDay.tags : ['Для тебя']
+    const day: Day = {
+      ...rawDay,
+      prides: dayPrides,
+      gratitudes: dayGratitudes,
+      tags: dayTags,
+    }
+    if (dayPrides.length <= 5) {
       newDays.push(day)
       continue
     }
 
     // Split: first 5 prides stay in original day, rest go to a new day
-    const originalPrides = day.prides.slice(0, 5).map((p, i) => ({
+    const originalPrides = dayPrides.slice(0, 5).map((p, i) => ({
       ...p,
       num: String(i + 1).padStart(2, '0'),
     }))
-    const extraPrides = day.prides.slice(5).map((p, i) => ({
+    const extraPrides = dayPrides.slice(5).map((p, i) => ({
       ...p,
       num: String(i + 1).padStart(2, '0'),
     }))
 
-    const originalGratitudes = day.gratitudes.slice(0, 5)
-    const extraGratitudes = day.gratitudes.slice(5)
+    const originalGratitudes = dayGratitudes.slice(0, 5)
+    const extraGratitudes = dayGratitudes.slice(5)
 
     // Keep original day intact with first 5
     newDays.push({
@@ -888,7 +1034,11 @@ function stripLegacyDemoComments(state: OgonekStoreState): OgonekStoreState {
  * Преобразование карточки дня из базы Supabase в модель Day стора
  */
 export function mapCloudDayToDay(row: any): Day {
-  const dayId = Number(row.client_id || row.day_number || row.id)
+  const parsedClient = row.client_id != null ? Number(row.client_id) : NaN
+  const dayId =
+    Number.isFinite(parsedClient) && parsedClient > 0
+      ? parsedClient
+      : Number(row.day_number) || Number(row.id) || 1
   const sortEntries = (a: any, b: any) => {
     const posA = typeof a?.position === 'number' && !Number.isNaN(a.position) ? a.position : Number.MAX_SAFE_INTEGER
     const posB = typeof b?.position === 'number' && !Number.isNaN(b.position) ? b.position : Number.MAX_SAFE_INTEGER
@@ -935,8 +1085,8 @@ export function mapCloudDayToDay(row: any): Day {
     visibility: (row.visibility || 'public') as VisibilityLevel,
     groupId: row.group_id || null,
     targetGroupIds: Array.isArray(row.target_group_ids) ? row.target_group_ids : [],
-    aiScore: typeof row.ai_score === 'number' ? row.ai_score : undefined,
-    score: typeof row.ai_score === 'number' ? row.ai_score : undefined,
+    aiScore: typeof row.ai_score === 'number' && !isNaN(row.ai_score) && row.ai_score > 0 ? row.ai_score : undefined,
+    score: typeof row.ai_score === 'number' && !isNaN(row.ai_score) && row.ai_score > 0 ? row.ai_score : undefined,
     aiVerdict: row.ai_verdict || undefined,
     user_id: row.user_id,
     userId: row.user_id,
@@ -985,6 +1135,20 @@ export async function syncDayToSupabase(day: Day, overrideUid?: string): Promise
     const dayGroupUuid = dayVis === 'group' ? resolveGroupUuid(day.groupId) : null
     const dayTargetGroups = dayGroupUuid ? [dayGroupUuid] : []
 
+    const syncDayScore = (() => {
+      if (typeof day.aiScore === 'number' && !isNaN(day.aiScore) && day.aiScore > 0) {
+        return Number(day.aiScore.toFixed(1))
+      }
+      if (typeof day.score === 'number' && !isNaN(day.score) && day.score > 0) {
+        return Number(day.score.toFixed(1))
+      }
+      const prideScores = (day.prides || [])
+        .map((p) => (typeof p?.score === 'number' && p.score > 0 ? p.score : p?.scale))
+        .filter((s): s is number => typeof s === 'number' && !isNaN(s) && s > 0)
+      if (prideScores.length === 0) return null
+      return Number((prideScores.reduce((a, b) => a + b, 0) / prideScores.length).toFixed(1))
+    })()
+
     const dayRow = {
       user_id: uid,
       client_id: clientId,
@@ -1006,11 +1170,7 @@ export async function syncDayToSupabase(day: Day, overrideUid?: string): Promise
       visibility: dayVis,
       group_id: dayGroupUuid,
       target_group_ids: dayTargetGroups,
-      ...(typeof day.aiScore === 'number'
-        ? { ai_score: day.aiScore }
-        : typeof day.score === 'number'
-        ? { ai_score: day.score }
-        : {}),
+      ...(syncDayScore !== null ? { ai_score: syncDayScore } : {}),
       ...(day.aiVerdict ? { ai_verdict: day.aiVerdict } : {}),
       client_updated_at: nowISO,
     }
@@ -1025,7 +1185,7 @@ export async function syncDayToSupabase(day: Day, overrideUid?: string): Promise
         position: idx,
         num: String(p.num || idx + 1).padStart(2, '0'),
         text: p.text || '',
-        scale: typeof p.scale === 'number' && !isNaN(p.scale) ? p.scale : 7,
+        scale: typeof p.scale === 'number' && !isNaN(p.scale) && p.scale >= 0 ? p.scale : 0,
         overcome: typeof p.overcome === 'number' && !isNaN(p.overcome) ? p.overcome : 0,
         visibility: pVis,
         group_id: pGroupUuid,
@@ -1223,7 +1383,10 @@ export async function syncAllDaysToSupabase(days: Day[], overrideUid?: string) {
     }
 
     const maxDay = days.reduce((max, d) => Math.max(max, d.id), 0)
-    const finalStreak = Math.max(maxDay, days.length, 720)
+    const isFounder = (getSnapshot().profile?.username || '').toLowerCase() === 'cernavation'
+    const finalStreak = isFounder
+      ? Math.max(maxDay, days.length, 720)
+      : calculateStreak(days)
     await supabase
       .from('profiles')
       .update({
@@ -1499,13 +1662,19 @@ export function useOgonekStore() {
 
         const newPrideEntries: PrideEntry[] = payload.prides.map((text, idx) => {
           const r = payload.ratings?.[idx]
-          const sc = typeof r?.score === 'number' ? r.score : (r?.scale ?? 8)
+          const rawScore =
+            typeof r?.score === 'number' && !isNaN(r.score)
+              ? r.score
+              : typeof r?.scale === 'number' && !isNaN(r.scale)
+              ? r.scale
+              : 0
+          const hasRating = rawScore > 0
           return {
             num: String(idx + 1).padStart(2, '0'),
             text,
-            scale: Math.max(1, Math.min(10, Math.round(sc))),
-            score: sc,
-            overcome: r?.overcome ?? 1,
+            scale: hasRating ? Math.max(1, Math.min(10, Math.round(rawScore))) : 0,
+            score: hasRating ? rawScore : undefined,
+            overcome: r?.overcome ?? (hasRating ? 1 : 0),
             visibility: normalizeVisibility(
               payload.prideVisibilities?.[idx] ?? payload.visibility ?? DEFAULT_VISIBILITY
             ),
@@ -1526,11 +1695,16 @@ export function useOgonekStore() {
           targetGroupIds: payload.targetGroupIds,
         }))
 
-        // Расчёт или передача точного балла дня (например 8.8)
-        let exactDayScore = payload.score ?? payload.aiScore
-        if (typeof exactDayScore !== 'number' || isNaN(exactDayScore)) {
+        // Расчёт или передача точного балла дня (например 8.4 или 8.8)
+        let exactDayScore =
+          typeof payload.score === 'number' && !isNaN(payload.score) && payload.score > 0
+            ? payload.score
+            : typeof payload.aiScore === 'number' && !isNaN(payload.aiScore) && payload.aiScore > 0
+            ? payload.aiScore
+            : undefined
+        if (exactDayScore === undefined) {
           const validScores = newPrideEntries
-            .map((p) => p.score ?? p.scale)
+            .map((p) => (typeof p.score === 'number' && p.score > 0 ? p.score : p.scale))
             .filter((s): s is number => typeof s === 'number' && !isNaN(s) && s > 0)
           if (validScores.length > 0) {
             exactDayScore = Number((validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(1))
@@ -1576,7 +1750,8 @@ export function useOgonekStore() {
             new Date(b.dateISO!).getTime() - new Date(a.dateISO!).getTime()
         )
 
-        const newStreak = calculateStreak(nextDays)
+        const maxDayNum = nextDays.reduce((max, d) => Math.max(max, d.id), 0)
+        const newStreak = Math.max(calculateStreak(nextDays), maxDayNum, nextDays.length)
 
         return {
           ...prev,
@@ -1664,10 +1839,16 @@ export function useOgonekStore() {
 
       if (supabase && uid) {
         try {
-          const currentStreak = calculateStreak(getSnapshot().days)
+          const currentDays = getSnapshot().days
+          const maxDayNum = currentDays.reduce((max, d) => Math.max(max, d.id), 0)
+          const currentStreak = Math.max(calculateStreak(currentDays), maxDayNum, currentDays.length)
           await supabase
             .from('profiles')
-            .update({ streak_count: currentStreak, updated_at: new Date().toISOString() })
+            .update({
+              streak_count: currentStreak,
+              streak: currentStreak,
+              updated_at: new Date().toISOString(),
+            })
             .eq('id', uid)
         } catch {}
       }
@@ -1687,32 +1868,39 @@ export function useOgonekStore() {
         const updatedPrides: PrideEntry[] = payload.prides.map((text, idx) => {
           const existingPride = targetDay.prides[idx]
           const customRating = payload.ratings?.[idx]
-          const heuristic = evaluatePrideItemHeuristic(text)
+
+          const hasCustomRating =
+            customRating !== undefined &&
+            ((typeof customRating.score === 'number' && !isNaN(customRating.score)) ||
+              (typeof customRating.scale === 'number' && !isNaN(customRating.scale)))
+          const rawCustomScore = hasCustomRating
+            ? (typeof customRating?.score === 'number' ? customRating.score : (customRating?.scale ?? 0))
+            : undefined
 
           const sc =
-            typeof customRating?.score === 'number'
-              ? customRating.score
-              : (typeof customRating?.scale === 'number'
-                  ? customRating.scale
-                  : (existingPride && typeof existingPride.score === 'number'
-                      ? existingPride.score
-                      : (existingPride && typeof existingPride.scale === 'number' && existingPride.scale > 0
-                          ? existingPride.scale
-                          : heuristic.scale)))
+            rawCustomScore !== undefined
+              ? rawCustomScore
+              : existingPride && typeof existingPride.score === 'number' && existingPride.score > 0
+              ? existingPride.score
+              : existingPride && typeof existingPride.scale === 'number' && existingPride.scale > 0
+              ? existingPride.scale
+              : 0
 
-          const scale = Math.max(1, Math.min(10, Math.round(sc)))
+          const scale = sc > 0 ? Math.max(1, Math.min(10, Math.round(sc))) : 0
 
           const overcome =
             customRating?.overcome ??
             (existingPride && typeof existingPride.overcome === 'number'
               ? existingPride.overcome
-              : heuristic.overcome)
+              : sc > 0
+              ? 1
+              : 0)
 
           return {
             num: String(idx + 1).padStart(2, '0'),
             text,
             scale,
-            score: sc,
+            score: sc > 0 ? sc : undefined,
             overcome,
             visibility: normalizeVisibility(
               payload.prideVisibilities?.[idx] ??
@@ -1744,13 +1932,22 @@ export function useOgonekStore() {
           }
         })
 
-        let exactDayScore = payload.score ?? payload.aiScore ?? targetDay.score ?? targetDay.aiScore
-        if (typeof exactDayScore !== 'number' || isNaN(exactDayScore)) {
+        let exactDayScore =
+          typeof payload.score === 'number' && !isNaN(payload.score) && payload.score > 0
+            ? payload.score
+            : typeof payload.aiScore === 'number' && !isNaN(payload.aiScore) && payload.aiScore > 0
+            ? payload.aiScore
+            : undefined
+        if (exactDayScore === undefined) {
           const validScores = updatedPrides
-            .map((p) => p.score ?? p.scale)
+            .map((p) => (typeof p.score === 'number' && p.score > 0 ? p.score : p.scale))
             .filter((s): s is number => typeof s === 'number' && !isNaN(s) && s > 0)
           if (validScores.length > 0) {
             exactDayScore = Number((validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(1))
+          } else if (typeof targetDay.score === 'number' && targetDay.score > 0) {
+            exactDayScore = targetDay.score
+          } else if (typeof targetDay.aiScore === 'number' && targetDay.aiScore > 0) {
+            exactDayScore = targetDay.aiScore
           }
         }
 
@@ -2006,6 +2203,18 @@ export function useOgonekStore() {
           pinned: newItem.pinned,
         }).catch((err) => console.warn('[Ogonek] Add evidence vault item error:', err))
       }
+    },
+    [updateStore]
+  )
+
+  const updateEvidenceItem = useCallback(
+    (id: string, patch: Partial<Omit<EvidenceItem, 'id'>>) => {
+      updateStore((prev) => ({
+        ...prev,
+        evidenceItems: prev.evidenceItems.map((item) =>
+          item.id === id ? { ...item, ...patch } : item
+        ),
+      }))
     },
     [updateStore]
   )
@@ -2988,6 +3197,10 @@ export function useOgonekStore() {
         return {
           ...prev,
           privacy: nextPrivacy,
+          profile: {
+            ...prev.profile,
+            inLeaderboard: nextPrivacy.showInLeaderboard !== 'nobody' && !nextPrivacy.hideFromLeaderboards,
+          },
         }
       })
 
@@ -2995,16 +3208,20 @@ export function useOgonekStore() {
       const snap = getSnapshot()
       const activeId = snap.auth?.activeAccountId
       if (activeId && nextPrivacy) {
+        const pSnap = nextPrivacy as PrivacySettings
         updateProfileInDb(activeId, {
-          privacy: nextPrivacy,
-          who_can_find: (nextPrivacy as PrivacySettings).whoCanFind,
-          who_can_message: (nextPrivacy as PrivacySettings).whoCanMessage,
-          who_can_call: (nextPrivacy as PrivacySettings).whoCanCall,
-          who_can_see_online: (nextPrivacy as PrivacySettings).whoCanSeeOnline,
-          default_day_visibility: (nextPrivacy as PrivacySettings).defaultDayVisibility,
-          is_hidden_from_search: Boolean((nextPrivacy as PrivacySettings).isHiddenFromSearch),
-          allow_messages_from: (nextPrivacy as PrivacySettings).allowMessagesFrom ?? (nextPrivacy as PrivacySettings).whoCanMessage,
-          allow_group_invites_from: (nextPrivacy as PrivacySettings).allowGroupInvitesFrom ?? 'friends',
+          privacy: pSnap,
+          who_can_find: pSnap.whoCanFind,
+          who_can_message: pSnap.allowMessagesFrom ?? pSnap.whoCanMessage,
+          who_can_see_online: pSnap.whoCanSeeOnline,
+          default_visibility: pSnap.defaultDayVisibility,
+          default_day_visibility: pSnap.defaultDayVisibility,
+          default_group_id: pSnap.defaultGroupId ?? null,
+          show_in_leaderboard: pSnap.showInLeaderboard ?? (pSnap.hideFromLeaderboards ? 'nobody' : 'everyone'),
+          in_leaderboard: pSnap.showInLeaderboard !== 'nobody' && !pSnap.hideFromLeaderboards,
+          is_hidden_from_search: Boolean(pSnap.isHiddenFromSearch),
+          allow_messages_from: pSnap.allowMessagesFrom ?? pSnap.whoCanMessage,
+          allow_group_invites_from: pSnap.allowGroupInvitesFrom ?? 'friends',
         } as any).catch((err: any) => {
           console.warn('[updatePrivacy] Remote update error:', err)
         })
@@ -3218,12 +3435,24 @@ export function useOgonekStore() {
   const updateProfile = useCallback(
     (patch: Partial<OgonekProfile>) => {
       updateStore((prev) => {
-        const nextProfile = sanitizeProfile({ ...prev.profile, ...patch })
+        const nowISO = new Date().toISOString()
+        const prevCleanUsername = (prev.profile.username || '').trim().replace(/^@/, '').toLowerCase()
+        const nextCleanUsername =
+          patch.username !== undefined
+            ? String(patch.username).trim().replace(/^@/, '').toLowerCase()
+            : prevCleanUsername
+        const didUsernameChange = Boolean(patch.username !== undefined && nextCleanUsername && nextCleanUsername !== prevCleanUsername)
+
+        const nextProfile = sanitizeProfile({
+          ...prev.profile,
+          ...patch,
+          ...(didUsernameChange ? { usernameChangedAtISO: nowISO } : {}),
+        })
         if (
           patch.monthlyGoal !== undefined &&
           patch.monthlyGoal !== prev.profile.monthlyGoal
         ) {
-          nextProfile.monthlyGoalUpdatedAtISO = new Date().toISOString()
+          nextProfile.monthlyGoalUpdatedAtISO = nowISO
         }
         // ЭТАП 18: правки профиля пишем и в слепок активного аккаунта,
         // чтобы личность сохранялась при переключении между аккаунтами.
@@ -3232,16 +3461,29 @@ export function useOgonekStore() {
           try {
             const userLevel = nextProfile.difficultyLevel || nextProfile.level || 1
             const privacyPayload = {
+              ...(prev.privacy ?? {}),
               ...(nextProfile.privacy ?? {}),
               is_anonymous: Boolean(nextProfile.isAnonymous),
+              ...(nextProfile.country ? { country: nextProfile.country } : {}),
+              ...(nextProfile.phone ? { phone: nextProfile.phone } : {}),
+              ...(nextProfile.telegramChatId !== undefined ? { telegram_chat_id: nextProfile.telegramChatId } : {}),
+              ...(nextProfile.telegramReminderTime ? { telegram_reminder_time: nextProfile.telegramReminderTime } : {}),
+              ...(nextProfile.telegramReminderEnabled !== undefined
+                ? { telegram_reminder_enabled: Boolean(nextProfile.telegramReminderEnabled) }
+                : {}),
+              ...(nextProfile.onboarding_completed !== undefined
+                ? { onboarding_completed: Boolean(nextProfile.onboarding_completed) }
+                : {}),
             }
             const payload: Record<string, any> = {
               id: activeId,
               display_name: nextProfile.displayName,
               username: nextProfile.username,
               bio: nextProfile.bio,
+              country: nextProfile.country ?? '',
               city: nextProfile.city,
               website: nextProfile.website || '',
+              phone: nextProfile.phone ?? null,
               level: userLevel,
               difficulty_level: userLevel,
               avatar_image: nextProfile.avatarImage,
@@ -3256,15 +3498,35 @@ export function useOgonekStore() {
               settings: {
                 ...((nextProfile as any).settings ?? {}),
                 level: userLevel,
+                ...(nextProfile.usernameChangedAtISO ? { username_changed_at: nextProfile.usernameChangedAtISO } : {}),
               },
-              updated_at: new Date().toISOString(),
+              updated_at: nowISO,
             }
-            if (nextProfile.age !== undefined && nextProfile.age !== null) {
+            if (nextProfile.usernameChangedAtISO !== undefined) {
+              payload.username_changed_at = nextProfile.usernameChangedAtISO
+            }
+            if (nextProfile.telegramChatId !== undefined) {
+              payload.telegram_chat_id = nextProfile.telegramChatId
+            }
+            if (nextProfile.telegramReminderTime !== undefined) {
+              payload.telegram_reminder_time = nextProfile.telegramReminderTime
+            }
+            if (nextProfile.telegramReminderEnabled !== undefined) {
+              payload.telegram_reminder_enabled = Boolean(nextProfile.telegramReminderEnabled)
+            }
+            if (nextProfile.timezone !== undefined) {
+              payload.timezone = nextProfile.timezone
+            }
+            if (nextProfile.age !== undefined) {
               payload.age = nextProfile.age
             }
             if (nextProfile.tour_completed !== undefined) {
               payload.tour_completed = nextProfile.tour_completed
               payload.settings.tour_completed = nextProfile.tour_completed
+            }
+            if (nextProfile.onboarding_completed !== undefined) {
+              payload.onboarding_completed = nextProfile.onboarding_completed
+              payload.settings.onboarding_completed = nextProfile.onboarding_completed
             }
             updateProfileInDb(activeId, payload).catch((err: any) => {
               console.warn('[Ogonek] Upsert profile error:', err)
@@ -3293,6 +3555,20 @@ export function useOgonekStore() {
   const resetProfile = useCallback(() => {
     updateStore((prev) => ({ ...prev, profile: sanitizeProfile(DEFAULT_STORE_STATE.profile) }))
   }, [updateStore])
+
+  /** Локально обновляет invite_code профиля в сторе (синхронизация с серверным /api/invite/code) */
+  const setProfileInviteCode = useCallback(
+    (inviteCode: string | null) => {
+      updateStore((prev) => ({
+        ...prev,
+        profile: sanitizeProfile({
+          ...prev.profile,
+          inviteCode: inviteCode ?? null,
+        }),
+      }))
+    },
+    [updateStore]
+  )
 
   /**
    * ДРУЗЬЯ:
@@ -3728,14 +4004,75 @@ export function useOgonekStore() {
       if (!story) return
       updateStore((prev) => ({
         ...prev,
-        myStories: [story, ...(prev.myStories ?? [])].slice(0, 30),
+        myStories: [story, ...(prev.myStories ?? []).filter((s) => s.id !== story.id)].slice(0, 30),
       }))
 
       const activeId = getSnapshot().auth?.activeAccountId
       if (activeId && !activeId.startsWith('anon-') && !activeId.startsWith('acct-guest')) {
-        publishStoryToDb(activeId, story).catch((err) => {
-          console.warn('[Ogonek] Publish story to DB error:', err)
-        })
+        publishStoryToDb(activeId, story)
+          .then((res) => {
+            if (res.ok && res.story?.id) {
+              updateStore((prev) => ({
+                ...prev,
+                myStories: (prev.myStories ?? []).map((s) =>
+                  s.id === story.id
+                    ? {
+                        ...s,
+                        dbId: res.story!.id,
+                        createdAtISO: res.story!.created_at || s.createdAtISO,
+                        expiresAtISO: res.story!.expires_at || s.expiresAtISO,
+                      }
+                    : s
+                ),
+              }))
+            }
+          })
+          .catch((err) => {
+            console.warn('[Ogonek] Publish story to DB error:', err)
+          })
+      }
+    },
+    [updateStore]
+  )
+
+  /** Обновляет уже опубликованный кадр «Моей истории» и проставляет updatedAtISO */
+  const updateMyStory = useCallback(
+    (story: MyStory) => {
+      if (!story) return
+      const nowISO = new Date().toISOString()
+      const nextStory: MyStory = {
+        ...story,
+        updatedAtISO: story.updatedAtISO || nowISO,
+      }
+      updateStore((prev) => ({
+        ...prev,
+        myStories: (prev.myStories ?? []).map((s) =>
+          s.id === nextStory.id || (nextStory.dbId && s.dbId === nextStory.dbId) ? nextStory : s
+        ),
+      }))
+
+      const activeId = getSnapshot().auth?.activeAccountId
+      if (activeId && !activeId.startsWith('anon-') && !activeId.startsWith('acct-guest')) {
+        updateStoryInDb(activeId, nextStory)
+          .then((res) => {
+            if (res.ok && res.story) {
+              updateStore((prev) => ({
+                ...prev,
+                myStories: (prev.myStories ?? []).map((s) =>
+                  s.id === nextStory.id
+                    ? {
+                        ...s,
+                        dbId: res.story!.id || s.dbId,
+                        updatedAtISO: res.story!.updated_at || nextStory.updatedAtISO,
+                      }
+                    : s
+                ),
+              }))
+            }
+          })
+          .catch((err) => {
+            console.warn('[Ogonek] Update story in DB error:', err)
+          })
       }
     },
     [updateStore]
@@ -3833,17 +4170,90 @@ export function useOgonekStore() {
   }, [updateStore])
 
   /**
+   * Батч-гидрация реакций из `public.reactions` для видимых карточек дней.
+   */
+  const loadReactionsForTargets = useCallback(
+    async (targets: string[]): Promise<{ ok: boolean; error?: string }> => {
+      const cleanTargets = Array.from(
+        new Set(targets.filter((t) => typeof t === 'string' && t.trim().length > 0))
+      )
+      if (cleanTargets.length === 0) return { ok: true }
+
+      const seqBeforeByTarget = new Map<string, number>()
+      for (const t of cleanTargets) {
+        seqBeforeByTarget.set(t, pendingReactionTargets.get(t) ?? 0)
+      }
+
+      const snap = getSnapshot()
+      const uid = snap.auth?.activeAccountId || null
+      const res = await fetchReactionsForTargets(cleanTargets, uid)
+      if (!res.ok) {
+        return { ok: false, error: res.error }
+      }
+
+      updateStore((prev) => {
+        const nextDayReactions: ReactionCounts = { ...(prev.dayReactions ?? {}) }
+        const nextMyReactions: MyReactions = { ...(prev.myReactions ?? {}) }
+        let changed = false
+
+        for (const t of cleanTargets) {
+          if ((pendingReactionTargets.get(t) ?? 0) !== (seqBeforeByTarget.get(t) ?? 0)) {
+            continue
+          }
+          const fetchedCounts = res.countsByTarget[t] ?? {}
+          const fetchedMine = res.myReactionsByTarget[t] ?? []
+
+          const prevCounts = nextDayReactions[t] ?? {}
+          const prevMine = nextMyReactions[t] ?? []
+
+          if (JSON.stringify(prevCounts) !== JSON.stringify(fetchedCounts)) {
+            if (Object.keys(fetchedCounts).length > 0) {
+              nextDayReactions[t] = fetchedCounts
+            } else {
+              delete nextDayReactions[t]
+            }
+            changed = true
+          }
+
+          if (JSON.stringify(prevMine) !== JSON.stringify(fetchedMine)) {
+            if (fetchedMine.length > 0) {
+              nextMyReactions[t] = fetchedMine
+            } else {
+              delete nextMyReactions[t]
+            }
+            changed = true
+          }
+        }
+
+        if (!changed) return prev
+        return {
+          ...prev,
+          dayReactions: nextDayReactions,
+          myReactions: nextMyReactions,
+        }
+      })
+
+      return { ok: true }
+    },
+    [updateStore]
+  )
+
+  /**
    * ЖИВЫЕ РЕАКЦИИ:
-   * Переключает реакцию пользователя на цель (день или отдельную запись).
-   * target: "day:12" | "day:12:pride:0" | "day:12:grat:2"
+   * Переключает реакцию пользователя на цель (день или отдельную запись)
+   * и синхронизирует INSERT/DELETE с `public.reactions` в Supabase (с откатом при ошибке).
+   * target: "u:<ownerUuid>:day:<dayClientId>" | "day:12" | "day:12:pride:0" | "day:12:grat:2"
    * Возвращает true, если реакция теперь активна.
    */
   const toggleReaction = useCallback(
-    (target: string, emojiId: string): boolean => {
+    (target: string, emojiId: string, onError?: (error: string) => void): boolean => {
       if (!target || !emojiId) return false
       const current = getSnapshot()
-      const mineBefore = current.myReactions[target] ?? []
-      const willBeActive = !mineBefore.includes(emojiId)
+      const prevCountsSnapshot: Record<string, number> = { ...(current.dayReactions[target] ?? {}) }
+      const prevMineSnapshot: string[] = [...(current.myReactions[target] ?? [])]
+      const willBeActive = !prevMineSnapshot.includes(emojiId)
+      const seq = ++reactionMutationSeq
+      pendingReactionTargets.set(target, seq)
 
       updateStore((prev) => {
         const countsForTarget: Record<string, number> = { ...(prev.dayReactions[target] ?? {}) }
@@ -3880,6 +4290,57 @@ export function useOgonekStore() {
 
         return { ...prev, dayReactions, myReactions }
       })
+
+      if (isDayReactionTarget(target)) {
+        const uid = current.auth?.activeAccountId || null
+        const isGuest = !uid || uid.startsWith('anon-') || uid.startsWith('acct-guest')
+        if (!isGuest && (UUID_TARGET_RE.test(uid) || typeof window !== 'undefined')) {
+          void toggleDayReactionInDb({
+            userId: uid,
+            targetKey: target,
+            emojiId,
+            willReact: willBeActive,
+          }).then((res) => {
+            if (pendingReactionTargets.get(target) !== seq) return
+            if (!res.ok) {
+              updateStore((prev) => {
+                const dayReactions: ReactionCounts = { ...prev.dayReactions }
+                const myReactions: MyReactions = { ...prev.myReactions }
+                if (Object.keys(prevCountsSnapshot).length > 0) {
+                  dayReactions[target] = prevCountsSnapshot
+                } else {
+                  delete dayReactions[target]
+                }
+                if (prevMineSnapshot.length > 0) {
+                  myReactions[target] = prevMineSnapshot
+                } else {
+                  delete myReactions[target]
+                }
+                return { ...prev, dayReactions, myReactions }
+              })
+              onError?.(res.error || 'Не удалось сохранить реакцию')
+              return
+            }
+            if (res.counts !== undefined && res.myReactions !== undefined) {
+              updateStore((prev) => {
+                const dayReactions: ReactionCounts = { ...prev.dayReactions }
+                const myReactions: MyReactions = { ...prev.myReactions }
+                if (Object.keys(res.counts!).length > 0) {
+                  dayReactions[target] = res.counts!
+                } else {
+                  delete dayReactions[target]
+                }
+                if (res.myReactions!.length > 0) {
+                  myReactions[target] = res.myReactions!
+                } else {
+                  delete myReactions[target]
+                }
+                return { ...prev, dayReactions, myReactions }
+              })
+            }
+          })
+        }
+      }
 
       return willBeActive
     },
@@ -3954,7 +4415,7 @@ export function useOgonekStore() {
         gifUrl?: string | null
       }
     ): Promise<{ ok: boolean; comment?: Comment | null; error?: string }> => {
-      const trimmed = (text ?? '').trim().slice(0, 2000)
+      const trimmed = (text ?? '').trim().slice(0, 32768)
       const cleanGifUrl =
         typeof options?.gifUrl === 'string' && options.gifUrl.trim()
           ? options.gifUrl.trim().slice(0, 1000)
@@ -4377,8 +4838,17 @@ export function useOgonekStore() {
         ...prev,
         days: prev.days.map((d) => {
           if (d.id !== dayId) return d
-          const prides = d.prides.map((p, i) => (i === index ? { ...p, scale: clamped } : p))
-          return { ...d, prides }
+          const prides = d.prides.map((p, i) =>
+            i === index ? { ...p, scale: clamped, score: clamped } : p
+          )
+          const valid = prides
+            .map((p) => (typeof p.score === 'number' && p.score > 0 ? p.score : p.scale))
+            .filter((v): v is number => typeof v === 'number' && !isNaN(v) && v > 0)
+          const avg =
+            valid.length > 0
+              ? Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(1))
+              : undefined
+          return { ...d, prides, score: avg, aiScore: avg }
         }),
       }))
     },
@@ -4410,8 +4880,17 @@ export function useOgonekStore() {
         ...prev,
         days: prev.days.map((d) => {
           if (d.id !== dayId) return d
-          const prides = d.prides.map((p, i) => (i === index ? { ...p, scale: 0 } : p))
-          return { ...d, prides }
+          const prides = d.prides.map((p, i) =>
+            i === index ? { ...p, scale: 0, score: undefined } : p
+          )
+          const valid = prides
+            .map((p) => (typeof p.score === 'number' && p.score > 0 ? p.score : p.scale))
+            .filter((v): v is number => typeof v === 'number' && !isNaN(v) && v > 0)
+          const avg =
+            valid.length > 0
+              ? Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(1))
+              : undefined
+          return { ...d, prides, score: avg, aiScore: avg }
         }),
       }))
     },
@@ -5281,10 +5760,18 @@ export function useOgonekStore() {
       // Специальная обработка официального системного чата Priday (FAQ-бот + живая задержка печатания + поддержка в Supabase)
       if (isPridayChat(friendId)) {
         const nowISO = new Date().toISOString()
+        const mediaAttachments = extra?.media ? [extra.media] : null
         const userMessage = makeChatMessage({
           authorId: MY_CHAT_ID,
           text: clean,
           attachment: attachment ?? null,
+          media: extra?.media ?? null,
+          mediaUrl: extra?.media?.url ?? null,
+          attachments: mediaAttachments,
+          type:
+            extra?.media?.type === 'audio'
+              ? 'voice'
+              : (extra?.media?.type ?? extra?.type),
           createdAtISO: nowISO,
           read: true,
           status: 'read',
@@ -5323,6 +5810,11 @@ export function useOgonekStore() {
             actionId: matchedAction?.id ?? null,
             replyText,
             isSupport,
+            clientId: userMessage.id,
+            media: extra?.media ?? null,
+            mediaUrl: extra?.media?.url ?? null,
+            attachments: mediaAttachments,
+            attachment: attachment ?? null,
           })
         }
 
@@ -5464,8 +5956,8 @@ export function useOgonekStore() {
                         ...threads,
                         [friendId]: {
                           ...thread,
-                          messages: thread.messages.map((m) =>
-                            m.id === message.id ? { ...m, dbId: res.message!.id, status: 'sent' } : m
+                          messages: (Array.isArray(thread.messages) ? thread.messages : []).map((m) =>
+                            m && m.id === message.id ? { ...m, dbId: res.message!.id, status: 'sent' } : m
                           ),
                         },
                       },
@@ -6209,9 +6701,10 @@ export function useOgonekStore() {
     (friendId: string, messageId: string, emojiId: string): boolean => {
       if (!friendId || !messageId || !emojiId) return false
       const thread = threadOf(getSnapshot().chatThreads ?? {}, friendId)
-      const target = thread.messages.find((m) => m.id === messageId)
-      const willBeActive = !target?.reactions.some(
-        (r) => r.by === MY_CHAT_ID && r.emojiId === emojiId
+      const target = thread.messages.find((m) => m && m.id === messageId)
+      const targetReactions = Array.isArray(target?.reactions) ? target.reactions : []
+      const willBeActive = !targetReactions.some(
+        (r) => r && r.by === MY_CHAT_ID && r.emojiId === emojiId
       )
 
       let nextReactions: any[] = []
@@ -6220,12 +6713,13 @@ export function useOgonekStore() {
         const threads = prev.chatThreads ?? {}
         const t = threadOf(threads, friendId)
         const messages = t.messages.map((m) => {
-          if (m.id !== messageId) return m
+          if (!m || m.id !== messageId) return m
           targetDbId = m.dbId || m.id
-          const mine = m.reactions.some((r) => r.by === MY_CHAT_ID && r.emojiId === emojiId)
+          const currentReactions = Array.isArray(m.reactions) ? m.reactions : []
+          const mine = currentReactions.some((r) => r && r.by === MY_CHAT_ID && r.emojiId === emojiId)
           const updated = mine
-            ? m.reactions.filter((r) => !(r.by === MY_CHAT_ID && r.emojiId === emojiId))
-            : [...m.reactions, { emojiId, by: MY_CHAT_ID }]
+            ? currentReactions.filter((r) => !(r && r.by === MY_CHAT_ID && r.emojiId === emojiId))
+            : [...currentReactions, { emojiId, by: MY_CHAT_ID }]
           nextReactions = updated
           return {
             ...m,
@@ -6273,12 +6767,13 @@ export function useOgonekStore() {
         const threads = prev.chatThreads ?? {}
         const thread = threads[friendId]
         if (!thread) return prev
-        const hasUnreadMsgs = (thread.messages ?? []).some(
+        const threadMessages = Array.isArray(thread.messages) ? thread.messages : []
+        const hasUnreadMsgs = threadMessages.some(
           (m) => m && m.authorId !== MY_CHAT_ID && !m.read
         )
         const hasUnread = unreadCount(thread) > 0 || hasUnreadMsgs
-        const nextMessages = thread.messages.map((m) =>
-          m.authorId !== MY_CHAT_ID && !m.read ? { ...m, read: true } : m
+        const nextMessages = threadMessages.map((m) =>
+          m && m.authorId !== MY_CHAT_ID && !m.read ? { ...m, read: true } : m
         )
         const nextThreads: ChatThreads = {
           ...threads,
@@ -6764,9 +7259,12 @@ export function useOgonekStore() {
     (newLevel: number, reason?: string) => {
       if (newLevel < 1 || newLevel > 5) return
       const nowISO = new Date().toISOString()
+      let nextChangesUsed = 0
       updateStore((prev) => {
         const currentLevel = prev.profile.difficultyLevel ?? prev.profile.level ?? 2
         const history = prev.profile.levelHistory ?? []
+        const prevUsed = Math.max(0, Number(prev.profile.levelChangesUsed ?? 0))
+        nextChangesUsed = prevUsed + 1
         const entry: LevelHistoryEntry = {
           id: `lh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
           fromLevel: currentLevel,
@@ -6782,6 +7280,7 @@ export function useOgonekStore() {
             ...prev.profile,
             level: newLevel,
             difficultyLevel: newLevel,
+            levelChangesUsed: nextChangesUsed,
             levelChangedAtISO: nowISO,
             levelHistory: [entry, ...history],
           },
@@ -6791,7 +7290,7 @@ export function useOgonekStore() {
       // Реальный UPDATE в Supabase profiles
       const activeId = getSnapshot().auth?.activeAccountId
       if (activeId && !activeId.startsWith('anon-') && !activeId.startsWith('acct-guest')) {
-        updateProfileLevel(activeId, newLevel).catch((err) => {
+        updateProfileLevel(activeId, newLevel, nextChangesUsed).catch((err) => {
           console.warn('[Ogonek] Update difficulty level in Supabase error:', err)
         })
       }
@@ -7056,7 +7555,12 @@ export function useOgonekStore() {
         )
         if (alreadyExists) return prev
 
-        const isViewingPriday = prev.chatActiveFriendId === PRIDAY_CHAT_ID && typeof window !== 'undefined' && window.location.search.includes('view=messages')
+        const isViewingPriday =
+          prev.chatActiveFriendId === PRIDAY_CHAT_ID &&
+          typeof window !== 'undefined' &&
+          (window.location.pathname.startsWith('/messages') ||
+            window.location.pathname.startsWith('/chats') ||
+            window.location.search.includes('view=messages'))
         const finalMsg: ChatMessage = isViewingPriday ? { ...mapped, read: true, status: 'read' } : mapped
         const nextThreads: ChatThreads = {
           ...threads,
@@ -7119,7 +7623,9 @@ export function useOgonekStore() {
       const isViewingPriday =
         snap.chatActiveFriendId === PRIDAY_CHAT_ID &&
         typeof window !== 'undefined' &&
-        window.location.search.includes('view=messages')
+        (window.location.pathname.startsWith('/messages') ||
+          window.location.pathname.startsWith('/chats') ||
+          window.location.search.includes('view=messages'))
 
       const milestoneMsg = {
         ...makeChatMessage({
@@ -7249,16 +7755,26 @@ export function useOgonekStore() {
                 buildPridayWelcomeMessage(pridayDbMessages[0]?.createdAtISO || new Date().toISOString()),
             ]
 
-        const localExtraPriday = (prevPriday?.messages ?? []).filter(
-          (lm) =>
-            (lm.actorMeta?.kind === 'canned' || lm.actorMeta?.kind === 'milestone') &&
-            !pridayDbMessages.some(
-              (dm) =>
-                (dm.dbId && dm.dbId === lm.dbId) ||
-                (lm.actorMeta?.milestoneDay && dm.actorMeta?.milestoneDay === lm.actorMeta.milestoneDay) ||
-                (dm.text === lm.text && Math.abs(new Date(dm.createdAtISO).getTime() - new Date(lm.createdAtISO).getTime()) < 5000)
-            )
-        )
+        const localExtraPriday = (prevPriday?.messages ?? []).filter((lm) => {
+          const kind = lm?.actorMeta?.kind
+          const keepLocalSupportOrCanned =
+            kind === 'support_user' ||
+            kind === 'support_reply' ||
+            kind === 'canned' ||
+            kind === 'milestone' ||
+            (!kind && lm.id !== 'priday-welcome')
+          if (!keepLocalSupportOrCanned) return false
+          return !pridayDbMessages.some(
+            (dm) =>
+              dm.id === lm.id ||
+              (dm.dbId && dm.dbId === lm.dbId) ||
+              (lm.actorMeta?.milestoneDay && dm.actorMeta?.milestoneDay === lm.actorMeta.milestoneDay) ||
+              (dm.authorId === lm.authorId &&
+                dm.text === lm.text &&
+                (dm.media?.url || '') === (lm.media?.url || '') &&
+                Math.abs(new Date(dm.createdAtISO).getTime() - new Date(lm.createdAtISO).getTime()) < 5000)
+          )
+        })
         const mergedPridayMessages = [...baseWelcome, ...pridayDbMessages, ...localExtraPriday].sort(
           (a, b) => new Date(a.createdAtISO).getTime() - new Date(b.createdAtISO).getTime()
         )
@@ -7873,13 +8389,25 @@ export function useOgonekStore() {
       let avatarColor: string | null = null
       let bannerImage = params.bannerUrl ?? null
       let dbLevel: number | null = null
+      let dbLevelChangesUsed: number | null = null
+      let dbLevelChangedAt: string | null = null
+      let dbUsernameChangedAt: string | null = null
+      let dbCountry: string | null = null
       let dbCity: string | null = null
       let dbWebsite: string | null = null
+      let dbPhone: string | null = null
       let dbVerified: boolean | null = null
+      let dbInviteCode: string | null = null
       let dbBio: string | null = null
       let dbAge: number | null = null
       let dbIsAnon: boolean | null = null
       let dbTourCompleted: boolean | null = null
+      let dbOnboardingCompleted: boolean | null = null
+      let dbTelegramChatId: string | null = null
+      let dbTelegramReminderTime: string | null = null
+      let dbTelegramReminderEnabled: boolean | null = null
+      let dbTimezone: string | null = null
+      let dbInLeaderboard: boolean | null = null
       let dbPrivacy: any = null
       let dbSubscriptionTier: 'free' | 'pro' | 'premium' | 'ultra' | null = null
       let dbSubscriptionExpiresAt: string | null = null
@@ -7898,9 +8426,16 @@ export function useOgonekStore() {
               ...rawPrivacy,
               ...(dbProfile.who_can_find ? { whoCanFind: dbProfile.who_can_find } : {}),
               ...(dbProfile.who_can_message ? { whoCanMessage: dbProfile.who_can_message } : {}),
-              ...(dbProfile.who_can_call ? { whoCanCall: dbProfile.who_can_call } : {}),
               ...(dbProfile.who_can_see_online ? { whoCanSeeOnline: dbProfile.who_can_see_online } : {}),
-              ...(dbProfile.default_day_visibility ? { defaultDayVisibility: dbProfile.default_day_visibility } : {}),
+              ...(dbProfile.default_visibility || dbProfile.default_day_visibility
+                ? { defaultDayVisibility: dbProfile.default_visibility || dbProfile.default_day_visibility }
+                : {}),
+              ...(dbProfile.default_group_id !== undefined ? { defaultGroupId: dbProfile.default_group_id } : {}),
+              ...(dbProfile.show_in_leaderboard
+                ? { showInLeaderboard: dbProfile.show_in_leaderboard, hideFromLeaderboards: dbProfile.show_in_leaderboard === 'nobody' }
+                : dbProfile.in_leaderboard === false
+                ? { showInLeaderboard: 'nobody', hideFromLeaderboards: true }
+                : {}),
               ...(typeof dbProfile.is_hidden_from_search === 'boolean'
                 ? { isHiddenFromSearch: dbProfile.is_hidden_from_search }
                 : {}),
@@ -7930,18 +8465,49 @@ export function useOgonekStore() {
               (dbProfile.settings?.level ? Number(dbProfile.settings.level) : null) ??
               (dbProfile.difficulty_level ? Number(dbProfile.difficulty_level) : null) ??
               null
+            if (typeof dbProfile.level_changes_used === 'number') {
+              dbLevelChangesUsed = dbProfile.level_changes_used
+            } else if (typeof dbProfile.settings?.level_changes_used === 'number') {
+              dbLevelChangesUsed = dbProfile.settings.level_changes_used
+            }
+            if (typeof dbProfile.level_changed_at === 'string') dbLevelChangedAt = dbProfile.level_changed_at
+            if (typeof dbProfile.username_changed_at === 'string') {
+              dbUsernameChangedAt = dbProfile.username_changed_at
+            } else if (typeof dbProfile.settings?.username_changed_at === 'string') {
+              dbUsernameChangedAt = dbProfile.settings.username_changed_at
+            }
+            if (dbProfile.country ?? dbProfile.privacy?.country) dbCountry = dbProfile.country || dbProfile.privacy?.country
             if (dbProfile.city) dbCity = dbProfile.city
             if (dbProfile.website) dbWebsite = dbProfile.website
+            if (dbProfile.phone ?? dbProfile.privacy?.phone) dbPhone = dbProfile.phone || dbProfile.privacy?.phone
             if (typeof dbProfile.verified === 'boolean') dbVerified = dbProfile.verified
+            if (typeof dbProfile.invite_code === 'string' && dbProfile.invite_code.trim()) {
+              dbInviteCode = dbProfile.invite_code.trim().toLowerCase()
+            }
             if (dbProfile.bio) dbBio = dbProfile.bio
             if (typeof dbProfile.age === 'number') dbAge = dbProfile.age
             if (typeof dbProfile.is_anonymous === 'boolean') dbIsAnon = dbProfile.is_anonymous
+            if (dbProfile.telegram_chat_id !== undefined) dbTelegramChatId = dbProfile.telegram_chat_id
+            else if (dbProfile.privacy?.telegram_chat_id) dbTelegramChatId = dbProfile.privacy.telegram_chat_id
+            if (dbProfile.telegram_reminder_time) dbTelegramReminderTime = dbProfile.telegram_reminder_time
+            else if (dbProfile.privacy?.telegram_reminder_time) dbTelegramReminderTime = dbProfile.privacy.telegram_reminder_time
+            if (typeof dbProfile.telegram_reminder_enabled === 'boolean') dbTelegramReminderEnabled = dbProfile.telegram_reminder_enabled
+            else if (typeof dbProfile.privacy?.telegram_reminder_enabled === 'boolean') dbTelegramReminderEnabled = dbProfile.privacy.telegram_reminder_enabled
+            if (dbProfile.timezone) dbTimezone = dbProfile.timezone
+            if (typeof dbProfile.in_leaderboard === 'boolean') dbInLeaderboard = dbProfile.in_leaderboard
             if (typeof dbProfile.tour_completed === 'boolean') {
               dbTourCompleted = dbProfile.tour_completed
             } else if (typeof dbProfile.settings?.tour_completed === 'boolean') {
               dbTourCompleted = dbProfile.settings.tour_completed
-            } else if (typeof dbProfile.onboarding_completed === 'boolean') {
-              dbTourCompleted = dbProfile.onboarding_completed
+            }
+            if (typeof dbProfile.onboarding_completed === 'boolean') {
+              dbOnboardingCompleted = dbProfile.onboarding_completed
+            } else if (typeof dbProfile.settings?.onboarding_completed === 'boolean') {
+              dbOnboardingCompleted = dbProfile.settings.onboarding_completed
+            } else if (typeof dbProfile.privacy?.onboarding_completed === 'boolean') {
+              dbOnboardingCompleted = dbProfile.privacy.onboarding_completed
+            } else if (dbTourCompleted === true) {
+              dbOnboardingCompleted = true
             }
           }
         }
@@ -7993,7 +8559,7 @@ export function useOgonekStore() {
               subscription_tier: effectiveTier,
               subscription_expires_at: effectiveExpiresAt,
               subscription_valid_until: effectiveExpiresAt,
-              verified: isOwner ? true : (dbVerified !== null ? dbVerified : existing.snapshot.verified),
+              verified: dbVerified === true,
             },
           }
         } else {
@@ -8002,7 +8568,7 @@ export function useOgonekStore() {
             displayName,
             username: cleanNick,
             email,
-            verified: isOwner ? true : (dbVerified ?? false),
+            verified: dbVerified === true,
             now: new Date(nowISO),
           })
           account.id = accountId
@@ -8028,20 +8594,36 @@ export function useOgonekStore() {
             avatarColor: avatarColor || baseProfile.avatarColor || '#FF5C00',
             bannerImage: account.snapshot.bannerImage,
             coverUrl: account.snapshot.bannerImage,
-            verified: isOwner ? true : (dbVerified !== null ? dbVerified : (existing ? baseProfile.verified : false)),
+            verified: dbVerified === true,
+            inviteCode: dbInviteCode ?? (existing && !isSwitchingAccount ? baseProfile.inviteCode : null),
             level: effectiveLevel,
             difficultyLevel: effectiveLevel,
+            levelChangesUsed: dbLevelChangesUsed !== null ? dbLevelChangesUsed : (existing && !isSwitchingAccount ? (baseProfile.levelChangesUsed ?? 0) : 0),
+            levelChangedAtISO: dbLevelChangedAt !== null ? dbLevelChangedAt : (existing && !isSwitchingAccount ? baseProfile.levelChangedAtISO : null),
+            usernameChangedAtISO: dbUsernameChangedAt !== null ? dbUsernameChangedAt : (existing && !isSwitchingAccount ? baseProfile.usernameChangedAtISO : null),
             subscription_tier: effectiveTier,
             subscription_expires_at: effectiveExpiresAt,
             subscription_valid_until: effectiveExpiresAt,
             monthlyGoal: existing && !isSwitchingAccount ? baseProfile.monthlyGoal : '',
             bio: dbBio !== null ? dbBio : (account.snapshot.bio || ''),
+            country: dbCountry !== null ? dbCountry : (existing && !isSwitchingAccount ? (baseProfile.country || '') : ''),
             city: dbCity !== null ? dbCity : (account.snapshot.city || ''),
             website: dbWebsite !== null ? dbWebsite : (existing && !isSwitchingAccount ? baseProfile.website : ''),
+            phone: dbPhone !== null ? dbPhone : (existing && !isSwitchingAccount ? (baseProfile.phone ?? null) : null),
+            telegramChatId: dbTelegramChatId !== null ? dbTelegramChatId : (existing && !isSwitchingAccount ? (baseProfile.telegramChatId ?? null) : null),
+            telegramReminderTime: dbTelegramReminderTime !== null ? dbTelegramReminderTime : (existing && !isSwitchingAccount ? (baseProfile.telegramReminderTime ?? '21:00') : '21:00'),
+            telegramReminderEnabled: dbTelegramReminderEnabled !== null ? dbTelegramReminderEnabled : (existing && !isSwitchingAccount ? Boolean(baseProfile.telegramReminderEnabled) : false),
+            timezone: dbTimezone !== null ? dbTimezone : (existing && !isSwitchingAccount ? (baseProfile.timezone ?? null) : null),
+            inLeaderboard: dbInLeaderboard !== null ? dbInLeaderboard : (existing && !isSwitchingAccount ? baseProfile.inLeaderboard : true),
             age: dbAge !== null ? dbAge : (existing && !isSwitchingAccount ? baseProfile.age : null),
             isAnonymous: dbIsAnon !== null ? dbIsAnon : (existing && !isSwitchingAccount ? baseProfile.isAnonymous : false),
             tour_completed: dbTourCompleted !== null ? dbTourCompleted : (existing && !isSwitchingAccount ? Boolean(baseProfile.tour_completed) : false),
-            onboarding_completed: dbTourCompleted !== null ? dbTourCompleted : (existing && !isSwitchingAccount ? Boolean(baseProfile.onboarding_completed) : false),
+            onboarding_completed:
+              dbOnboardingCompleted !== null
+                ? dbOnboardingCompleted
+                : dbTourCompleted === true
+                ? true
+                : (existing && !isSwitchingAccount ? Boolean(baseProfile.onboarding_completed) : false),
           }),
           privacy: dbPrivacy ? sanitizePrivacySettings(dbPrivacy) : baseState.privacy,
           days: isSwitchingAccount
@@ -8049,7 +8631,7 @@ export function useOgonekStore() {
             : isOwner
               ? baseState.days
               : baseState.days.length > 0 && prev.auth.accounts.some((a) => a.id === accountId)
-                ? baseState.days
+                ? baseState.days.filter((d) => !isFakeTemplateDay(d))
                 : [],
           followingIds: remoteGraph.followingIds,
           exploreFollowingIds: remoteGraph.followingIds,
@@ -8102,13 +8684,14 @@ export function useOgonekStore() {
         } catch {}
       }
 
-      // Автозагрузка дней из облака Supabase для активного аккаунта, если локальный стейт пуст
+      // Автозагрузка и сверка дней из облака Supabase для активного аккаунта
       if (params.userId) {
         const uid = params.userId || accountId
         const supabase = getSupabase()
         if (supabase && uid) {
+          const isOwner = cleanNick === 'cernavation'
           const currentDays = getSnapshot().days
-          if (!currentDays || currentDays.length === 0) {
+          if (!isOwner || !currentDays || currentDays.length === 0) {
             try {
               const { data: cloudDays, error: daysErr } = await supabase
                 .from('days')
@@ -8116,13 +8699,27 @@ export function useOgonekStore() {
                 .eq('user_id', uid)
                 .order('date_iso', { ascending: false })
 
-              if (!daysErr && Array.isArray(cloudDays) && cloudDays.length > 0) {
-                const mappedDays = cloudDays.map(mapCloudDayToDay)
+              if (!daysErr && Array.isArray(cloudDays)) {
+                const mappedDays = cloudDays
+                  .map(mapCloudDayToDay)
+                  .filter((d) => isOwner || !isFakeTemplateDay(d))
                 updateStore((prev) => {
                   if (prev.auth.activeAccountId && prev.auth.activeAccountId !== accountId) {
                     return prev
                   }
-                  if (!prev.days || prev.days.length === 0) {
+                  if (!isOwner) {
+                    const nextStreak = mappedDays.length === 0 ? 0 : calculateStreak(mappedDays)
+                    return {
+                      ...prev,
+                      days: mappedDays,
+                      profile: {
+                        ...prev.profile,
+                        streak: nextStreak,
+                        streak_count: nextStreak,
+                      },
+                    }
+                  }
+                  if ((!prev.days || prev.days.length === 0) && mappedDays.length > 0) {
                     return { ...prev, days: mappedDays }
                   }
                   return prev
@@ -8203,14 +8800,28 @@ export function useOgonekStore() {
           }
 
           let finalCount = mapped.length
+          let syncedStreak = 0
           updateStore((prev) => {
-            const safeDays = mergePreservingPendingVisibility(
+            const isFounder = (prev.profile?.username || '').toLowerCase() === 'cernavation'
+            const cleanMapped = isFounder ? mapped : mapped.filter((d) => !isFakeTemplateDay(d))
+            const cloudIds = new Set(cleanMapped.map((d) => String(d.cloudId ?? d.id)))
+            const merged = mergePreservingPendingVisibility(
               prev.days,
-              mapped,
+              cleanMapped,
               mutSeqAtLoadStart
             )
+            // Для всех кроме @cernavation вычищаем шаблонные дни и любые локальные дни,
+            // которых нет в реальном ответе Supabase для этого user_id
+            const safeDays = isFounder
+              ? merged
+              : merged.filter((d) => !isFakeTemplateDay(d) && cloudIds.has(String(d.cloudId ?? d.id)))
             finalCount = safeDays.length
-            const nextStreak = calculateStreak(safeDays)
+            const maxDayNum = safeDays.reduce((max, d) => Math.max(max, d.id), 0)
+            const nextStreak =
+              safeDays.length === 0
+                ? 0
+                : Math.max(calculateStreak(safeDays), maxDayNum, safeDays.length)
+            syncedStreak = nextStreak
             return {
               ...prev,
               days: safeDays,
@@ -8221,6 +8832,24 @@ export function useOgonekStore() {
               },
             }
           }, true)
+          if (
+            syncedStreak > 0 &&
+            UUID_TARGET_RE.test(uid) &&
+            syncedStreak >
+              Math.max(
+                Number((snap.profile as any)?.streak_count ?? 0) || 0,
+                Number((snap.profile as any)?.streak ?? 0) || 0
+              )
+          ) {
+            void supabase
+              .from('profiles')
+              .update({
+                streak_count: syncedStreak,
+                streak: syncedStreak,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', uid)
+          }
           return { ok: true, count: finalCount }
         }
         return { ok: false, count: 0, error: daysRes.error }
@@ -8258,9 +8887,12 @@ export function useOgonekStore() {
         const resolvedBanner = dbProfile.banner_image || dbProfile.cover_url || null
 
         updateStore((prev) => {
+          const cleanDays = isOwner ? prev.days : prev.days.filter((d) => !isFakeTemplateDay(d))
           const effectiveStreak = isOwner
-            ? Math.max(dbProfile.streak_count || 0, prev.days.length, 720)
-            : Math.max(dbProfile.streak_count || 0, prev.days.length)
+            ? Math.max(dbProfile.streak_count || 0, cleanDays.length, 720)
+            : cleanDays.length === 0
+            ? 0
+            : Math.max(dbProfile.streak_count || 0, cleanDays.length)
 
           const updatedProfile = sanitizeProfile({
             ...prev.profile,
@@ -8273,16 +8905,78 @@ export function useOgonekStore() {
             bannerImage: resolvedBanner ?? prev.profile.bannerImage,
             coverUrl: resolvedBanner ?? prev.profile.coverUrl,
             bio: dbProfile.bio ?? prev.profile.bio,
+            country: dbProfile.country ?? dbProfile.privacy?.country ?? prev.profile.country ?? '',
             city: dbProfile.city ?? prev.profile.city,
             website: dbProfile.website ?? prev.profile.website,
-            verified: typeof dbProfile.verified === 'boolean' ? dbProfile.verified : (isOwner ? true : prev.profile.verified),
+            phone: dbProfile.phone ?? dbProfile.privacy?.phone ?? prev.profile.phone ?? null,
+            age: typeof dbProfile.age === 'number' ? dbProfile.age : prev.profile.age,
+            usernameChangedAtISO: dbProfile.username_changed_at ?? dbProfile.settings?.username_changed_at ?? prev.profile.usernameChangedAtISO ?? null,
+            verified: dbProfile.verified === true,
+            inviteCode: dbProfile.invite_code ?? prev.profile.inviteCode ?? null,
             level: effectiveLevel,
             difficultyLevel: effectiveLevel,
+            levelChangesUsed: Number(dbProfile.level_changes_used ?? dbProfile.settings?.level_changes_used ?? prev.profile.levelChangesUsed ?? 0) || 0,
+            levelChangedAtISO: dbProfile.level_changed_at ?? prev.profile.levelChangedAtISO ?? null,
+            telegramChatId: dbProfile.telegram_chat_id ?? dbProfile.privacy?.telegram_chat_id ?? prev.profile.telegramChatId ?? null,
+            telegramReminderTime: dbProfile.telegram_reminder_time ?? dbProfile.privacy?.telegram_reminder_time ?? prev.profile.telegramReminderTime ?? '21:00',
+            telegramReminderEnabled:
+              typeof dbProfile.telegram_reminder_enabled === 'boolean'
+                ? dbProfile.telegram_reminder_enabled
+                : typeof dbProfile.privacy?.telegram_reminder_enabled === 'boolean'
+                ? dbProfile.privacy.telegram_reminder_enabled
+                : Boolean(prev.profile.telegramReminderEnabled),
+            timezone: dbProfile.timezone ?? prev.profile.timezone ?? null,
+            inLeaderboard:
+              dbProfile.show_in_leaderboard !== undefined
+                ? dbProfile.show_in_leaderboard !== 'nobody'
+                : typeof dbProfile.in_leaderboard === 'boolean'
+                ? dbProfile.in_leaderboard
+                : prev.profile.inLeaderboard,
             streak_count: effectiveStreak,
             streak: effectiveStreak,
             subscription_tier: effectiveTier,
             subscription_expires_at: effectiveValidUntil,
             subscription_valid_until: effectiveValidUntil,
+            tour_completed:
+              typeof dbProfile.tour_completed === 'boolean'
+                ? dbProfile.tour_completed
+                : typeof dbProfile.settings?.tour_completed === 'boolean'
+                ? dbProfile.settings.tour_completed
+                : prev.profile.tour_completed,
+            onboarding_completed:
+              typeof dbProfile.onboarding_completed === 'boolean'
+                ? dbProfile.onboarding_completed
+                : typeof dbProfile.settings?.onboarding_completed === 'boolean'
+                ? dbProfile.settings.onboarding_completed
+                : typeof dbProfile.privacy?.onboarding_completed === 'boolean'
+                ? dbProfile.privacy.onboarding_completed
+                : dbProfile.tour_completed === true
+                ? true
+                : prev.profile.onboarding_completed,
+          })
+
+          const nextPrivacy = sanitizePrivacySettings({
+            ...prev.privacy,
+            ...(dbProfile.privacy && typeof dbProfile.privacy === 'object' ? dbProfile.privacy : {}),
+            ...(dbProfile.who_can_find ? { whoCanFind: dbProfile.who_can_find } : {}),
+            ...(dbProfile.who_can_message ? { whoCanMessage: dbProfile.who_can_message } : {}),
+            ...(dbProfile.who_can_see_online ? { whoCanSeeOnline: dbProfile.who_can_see_online } : {}),
+            ...(dbProfile.default_visibility || dbProfile.default_day_visibility
+              ? { defaultDayVisibility: dbProfile.default_visibility || dbProfile.default_day_visibility }
+              : {}),
+            ...(dbProfile.default_group_id !== undefined ? { defaultGroupId: dbProfile.default_group_id } : {}),
+            ...(dbProfile.show_in_leaderboard
+              ? { showInLeaderboard: dbProfile.show_in_leaderboard, hideFromLeaderboards: dbProfile.show_in_leaderboard === 'nobody' }
+              : dbProfile.in_leaderboard === false
+              ? { showInLeaderboard: 'nobody', hideFromLeaderboards: true }
+              : {}),
+            ...(typeof dbProfile.is_hidden_from_search === 'boolean'
+              ? { isHiddenFromSearch: dbProfile.is_hidden_from_search }
+              : {}),
+            ...(dbProfile.allow_messages_from ? { allowMessagesFrom: dbProfile.allow_messages_from } : {}),
+            ...(dbProfile.allow_group_invites_from
+              ? { allowGroupInvitesFrom: dbProfile.allow_group_invites_from }
+              : {}),
           })
 
           const updatedAccounts = prev.auth.accounts.map((a) => {
@@ -8307,6 +9001,7 @@ export function useOgonekStore() {
           return {
             ...prev,
             profile: updatedProfile,
+            privacy: nextPrivacy,
             auth: {
               ...prev.auth,
               accounts: updatedAccounts,
@@ -8471,9 +9166,10 @@ export function useOgonekStore() {
   const sendOfficialBroadcast = useCallback(
     async (
       text: string,
-      mediaUrl?: string | null
+      mediaUrl?: string | null,
+      attachments?: Array<{ type?: string; url: string; name?: string; sizeBytes?: number }> | null
     ): Promise<{ ok: boolean; error?: string; totalUsers?: number }> => {
-      const res = await publishOfficialBroadcastApi({ text, mediaUrl })
+      const res = await publishOfficialBroadcastApi({ text, mediaUrl, attachments })
       if (!res.ok || !res.broadcast) {
         return { ok: false, error: res.error || 'Не удалось отправить рассылку' }
       }
@@ -8626,6 +9322,7 @@ export function useOgonekStore() {
     clearComposerDraft,
     toggleEvidencePin,
     addEvidenceItem,
+    updateEvidenceItem,
     deleteEvidenceItem,
     setSoundEnabled,
     setSoundVolume,
@@ -8687,6 +9384,7 @@ export function useOgonekStore() {
     removeVerifiedAchievement,
     updateProfile,
     resetProfile,
+    setProfileInviteCode,
     toggleFollow,
     toggleExploreFollow,
     ensureMutualFriendshipChat,
@@ -8707,6 +9405,7 @@ export function useOgonekStore() {
     markStoriesViewed,
     resetStoryViews,
     postMyStory,
+    updateMyStory,
     removeMyStory,
     clearMyStories,
     importState,
@@ -8765,6 +9464,7 @@ export function useOgonekStore() {
     updateChatSettings,
     deliverScheduledMessages,
     setDifficultyLevel,
+    loadReactionsForTargets,
     toggleReaction,
     getReactionsFor,
     getMyReactionsFor,
