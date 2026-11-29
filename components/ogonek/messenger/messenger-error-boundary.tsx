@@ -34,7 +34,7 @@ export class MessengerErrorBoundary extends Component<Props, State> {
     console.error('[Messenger Crash Details]:', error, errorInfo)
   }
 
-  handleResetCache = () => {
+  handleResetCache = async () => {
     try {
       localStorage.removeItem('ogonek_messenger_state')
       // Также безопасно очищаем закэшированные треды в основном хранилище
@@ -56,6 +56,20 @@ export class MessengerErrorBoundary extends Component<Props, State> {
     } catch (e) {
       console.warn('Error clearing localStorage:', e)
     }
+
+    try {
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const cacheKeys = await caches.keys()
+        await Promise.all(cacheKeys.map((k) => caches.delete(k).catch(() => false)))
+      }
+    } catch {}
+
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations()
+        await Promise.all(regs.map((r) => r.update().catch(() => {})))
+      }
+    } catch {}
 
     if (this.props.onReset) {
       this.props.onReset()

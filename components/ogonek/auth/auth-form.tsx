@@ -520,7 +520,7 @@ export function AuthForm({
                 autoCapitalize="none"
                 spellCheck={false}
                 value={username}
-                placeholder="cernavation"
+                placeholder="alex_ivanov"
                 onChange={(e) => {
                   const cleanVal = e.target.value
                     .replace(/^@+/, '')
@@ -566,7 +566,7 @@ export function AuthForm({
                     aria-label="Полное имя"
                     autoComplete="name"
                     value={displayName}
-                    placeholder="Полное имя"
+                    placeholder="Александр Иванов"
                     onChange={(e) => {
                       setDisplayName(e.target.value)
                       if (error) setError(null)
@@ -754,7 +754,7 @@ export function AuthForm({
                 autoCapitalize="none"
                 spellCheck={false}
                 value={username}
-                placeholder="cernavation"
+                placeholder="alex_ivanov"
                 onChange={(e) => {
                   const val = e.target.value.replace(/^@+/, '')
                   setUsername(val)

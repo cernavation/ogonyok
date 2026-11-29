@@ -172,8 +172,37 @@ describe('Этап 3: Чистые URL по всему приложению и �
     assert.ok(!nextCfg.includes("source: '/feed'") && !nextCfg.includes('source: "/feed"'), 'next.config.mjs не должен редиректить /feed -> /app')
 
     const sw = readRepoFile('public/sw.js')
-    assert.ok(sw.includes("winlog-pwa-v5"), 'SW должен использовать новую версию кэша winlog-pwa-v5')
-    assert.ok(sw.includes("request.mode === 'navigate'") && sw.includes("cache: 'no-store'"), 'SW должен отдавать HTML/навигацию Network-First')
+    assert.ok(sw.includes('winlog-pwa-v6'), 'SW должен использовать новую версию кэша winlog-pwa-v6')
+    assert.ok(
+      sw.includes("pathname.startsWith('/_next/')") &&
+        sw.includes("pathname.startsWith('/api/')") &&
+        sw.includes('self.skipWaiting()') &&
+        sw.includes('self.clients.claim()'),
+      'SW должен исключать /_next/ и /api/ из кэша и вызывать skipWaiting/clients.claim'
+    )
+    assert.ok(sw.includes("request.mode === 'navigate'") && sw.includes("cache: 'no-store'"), 'SW должен отдавать HTML Network-Only')
+
+    const swReg = readRepoFile('components/ogonek/sw-register.tsx')
+    assert.ok(
+      swReg.includes("register('/sw.js'") &&
+        swReg.includes('registration.update()') &&
+        swReg.includes('visibilitychange') &&
+        swReg.includes('controllerchange') &&
+        swReg.includes('sessionStorage'),
+      'ServiceWorkerRegister должен обновлять SW, слушать controllerchange и защищаться от цикла через sessionStorage'
+    )
+
+    const msgErr = readRepoFile('components/ogonek/messenger/messenger-error-boundary.tsx')
+    assert.ok(msgErr.includes('caches.keys()') && msgErr.includes('.update()'), 'MessengerErrorBoundary должен сбрасывать CacheStorage и обновлять SW')
+
+    const preloader = readRepoFile('components/ui/preloader.tsx')
+    assert.ok(preloader.includes('#d76737') && preloader.includes('MAX_VISIBLE_MS = 950'), 'Preloader должен использовать #d76737 и <= 1.2s')
+
+    const reveal = readRepoFile('components/ui/liquid-glass-logo-reveal.tsx')
+    assert.ok(reveal.includes('logoColor: "#d76737"') && !reveal.includes('#ffa600'), 'GlassRevealPriday не должен вспыхивать старым #ffa600')
+
+    const authForm = readRepoFile('components/ogonek/auth/auth-form.tsx')
+    assert.ok(!authForm.includes('placeholder="cernavation"') && authForm.includes('placeholder="alex_ivanov"'), 'Placeholder в auth-form должен быть alex_ivanov')
 
     const errorPage = readRepoFile('app/error.tsx')
     assert.ok(errorPage.includes("'/feed'") || errorPage.includes('"/feed"'), 'app/error.tsx должен вести на /feed')
