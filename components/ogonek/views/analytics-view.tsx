@@ -1,40 +1,31 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
-import {
-  ArrowLeft,
-  ChevronDown,
-  ChevronUp,
-  Flame,
-  Lightbulb,
-  Sparkles,
-  TrendingUp,
-  Trophy,
-  Calendar,
-  Layers,
-  Zap,
-  RefreshCw,
-  ArrowUpRight,
-  BarChart2,
-} from 'lucide-react'
-import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
-import { normalizeTier } from '@/lib/ogonek/permissions'
-import {
-  buildDynamics,
-  computeBestWeek,
-  computeMonthComparison,
-  computeFrequentTopics,
-  buildThreeTakeaways,
-} from '@/lib/ogonek/analytics'
-import { computeStreak, calculateStreak } from '@/lib/ogonek/streak'
-import type { AnalyticsPeriod, Day, ViewId } from '@/lib/ogonek/types'
+import { ArrowLeft, BarChart2, Share2, Sparkles } from 'lucide-react'
 import dynamic from 'next/dynamic'
-import { AnalyticsPeriodSwitcher } from '../analytics/period-switcher'
-import { FlameIcon } from '../flame-icon'
-import { Button, Card, Badge } from '../ui'
+import { useMemo, useState } from 'react'
+import { normalizeTier } from '@/lib/ogonek/permissions'
+import { playClick } from '@/lib/ogonek/sound'
+import {
+  STATS_PERIOD_OPTIONS,
+  buildYearHeatmap,
+  computePeriodStats,
+  type StatsPeriod,
+} from '@/lib/ogonek/stats-2'
+import { calculateStreak } from '@/lib/ogonek/streak'
+import type { Day, ViewId } from '@/lib/ogonek/types'
+import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import {
+  DayDetailModal,
+  ScoreDynamicsChart,
+  StatsKpiRow,
+  WeekdayRhythmChart,
+  YearHeatmap,
+} from '../analytics'
+import { Lightbox } from '../lightbox'
 
-const DynamicsChart = dynamic(() => import('../analytics/dynamics-chart').then((m) => m.DynamicsChart), { ssr: false })
-const MonthlyKpiPanel = dynamic(() => import('../analytics/monthly-kpi-panel').then((m) => m.MonthlyKpiPanel), { ssr: false })
+const RecapModal = dynamic(() => import('../analytics/recap-modal').then((m) => m.RecapModal), {
+  ssr: false,
+})
 
 type Props = {
   days?: Day[]
@@ -45,17 +36,20 @@ type Props = {
 }
 
 export function AnalyticsView({
-  days = [],
+  days,
   onNavigate,
+  onSelectDay,
   onNotify,
   soundEnabled = true,
 }: Props) {
-  const [period, setPeriod] = useState<AnalyticsPeriod>('month')
-  const [showArchive, setShowArchive] = useState(false)
-  const [insightSeed, setInsightSeed] = useState(0)
-  const [isRefreshingInsights, setIsRefreshingInsights] = useState(false)
-
   const { state } = useOgonekStore()
+  const [period, setPeriod] = useState<StatsPeriod>('30d')
+  const [recapOpen, setRecapOpen] = useState(false)
+  const [openedDay, setOpenedDay] = useState<Day | null>(null)
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
+
+  const effectiveDays = useMemo(() => days ?? state.days ?? [], [days, state.days])
+
   const username = state.profile?.username
   const isCerna = (username || '').toLowerCase() === 'cernavation'
   const effectiveTier = normalizeTier(
@@ -66,159 +60,152 @@ export function AnalyticsView({
   const isUltra = effectiveTier === 'ultra' || isCerna
   const isFree = !isUltra && effectiveTier === 'free'
 
-  const realStreak = useMemo(() => {
-    const fromDays = calculateStreak(days)
-    const fromProfile = state.profile?.streak_count || (state.profile as any)?.streak || 0
-    return Math.max(fromDays, fromProfile)
-  }, [days, state.profile?.streak_count, (state.profile as any)?.streak])
+  // Single source of truth matching AppShell -> RightRail
+  const unifiedStreak = useMemo(() => {
+    return effectiveDays.length || calculateStreak(effectiveDays)
+  }, [effectiveDays])
 
-  const streakInfo = useMemo(() => {
-    const dates = new Set<string>()
-    for (const d of days) {
-      if (d.dateISO) {
-        dates.add(d.dateISO.slice(0, 10))
-      }
-    }
-    const computed = computeStreak(dates, new Date())
-    const currentStreak = Math.max(realStreak, computed.streak)
-    const bestStreak = Math.max(computed.best, currentStreak)
-    return {
-      ...computed,
-      streak: currentStreak,
-      best: bestStreak,
-    }
-  }, [days, realStreak])
-  const dynamics = useMemo(() => buildDynamics(days, period), [days, period])
+  const periodStats = useMemo(
+    () => computePeriodStats(effectiveDays, period, unifiedStreak),
+    [effectiveDays, period, unifiedStreak]
+  )
 
-  const totalPrides = useMemo(() => {
-    return days.reduce((acc, d) => acc + (d.prides?.length || 0), 0)
-  }, [days])
+  const yearHeatmap = useMemo(() => buildYearHeatmap(effectiveDays), [effectiveDays])
 
-  const avgRating = useMemo(() => {
-    let total = 0
-    let count = 0
-    days.forEach((d) => {
-      (d.prides || []).forEach((p) => {
-        if (typeof p.scale === 'number' && p.scale > 0) {
-          total += p.scale
-          count++
-        }
-      })
-    })
-    return count > 0 ? (total / count).toFixed(1) : '8.6'
-  }, [days])
-
-  const bestWeek = useMemo(() => computeBestWeek(days), [days])
-  const monthComp = useMemo(() => computeMonthComparison(days), [days])
-  const frequentTopics = useMemo(() => computeFrequentTopics(days), [days])
-  const takeaways = useMemo(() => {
-    return buildThreeTakeaways(days, streakInfo.streak, avgRating, frequentTopics, insightSeed)
-  }, [days, streakInfo.streak, avgRating, frequentTopics, insightSeed])
-
-  const handleRefreshInsights = async () => {
-    setIsRefreshingInsights(true)
-    try {
-      // Имитируем быстрый вызов ИИ / расчёт свежих гипотез
-      await new Promise((r) => setTimeout(r, 400))
-      setInsightSeed((s) => s + 1)
-      onNotify?.('ИИ обновил выводы на основе твоих записей ✨')
-    } finally {
-      setIsRefreshingInsights(false)
+  const handleOpenDayById = (dayId: number) => {
+    const match = effectiveDays.find((d) => d.id === dayId)
+    if (match) {
+      playClick(soundEnabled)
+      setOpenedDay(match)
+    } else {
+      onSelectDay?.(dayId)
     }
   }
 
   return (
-    <div className="min-h-screen pb-24">
-      {/* Header */}
-      <header className="sticky top-0 z-20 flex items-center gap-3 px-4 py-3.5 bg-[var(--bg)]/90 backdrop-blur-md border-b border-[var(--line)]">
+    <div className="min-h-screen bg-black pb-24">
+      {/* Sticky Pure Black Header */}
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 px-4 py-3 bg-black/90 backdrop-blur-md border-b border-white/[0.11]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            className="w-9 h-9 min-w-[36px] min-h-[36px] -ml-1 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+            onClick={() => {
+              playClick(soundEnabled)
+              onNavigate('home')
+            }}
+            aria-label="Назад"
+          >
+            <ArrowLeft size={19} />
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-[18px] sm:text-[20px] font-bold tracking-tight text-white truncate leading-tight">
+              Статистика
+            </h1>
+            <p className="text-[13px] text-white/60 truncate">Динамика побед</p>
+          </div>
+        </div>
+
         <button
           type="button"
-          className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors"
-          onClick={() => onNavigate('home')}
-          aria-label="Назад"
+          data-testid="share-recap-btn"
+          onClick={() => {
+            playClick(soundEnabled)
+            setRecapOpen(true)
+          }}
+          className="min-h-[36px] px-3.5 sm:px-4 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
         >
-          <ArrowLeft size={20} />
+          <Share2 size={14} className="shrink-0" />
+          <span>Поделиться итогами</span>
         </button>
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-[var(--text)]">
-            Статистика & Стрик
-          </h1>
-          <p className="text-[13px] text-[var(--muted)] font-normal">
-            Качество и динамика твоих побед
-          </p>
-        </div>
       </header>
 
-      <div className="p-4 sm:p-6 max-w-2xl mx-auto flex flex-col gap-6">
-        {/* 1. Сверху одно большое число (стрик) */}
-        <div className="flex flex-col items-center justify-center text-center py-4">
-          <div className="flex items-baseline gap-2.5">
-            <span className="text-6xl sm:text-7xl font-black text-[var(--text)] tracking-tight">
-              {streakInfo.streak}
-            </span>
-            <span className="text-xl font-bold text-[var(--accent)]">дней подряд</span>
-          </div>
-          <p className="text-[14px] text-[var(--text-2)] mt-1">
-            Winlog не сгорает при пропуске · Рекорд: <strong className="text-[var(--text)]">{streakInfo.best} дн.</strong> · Средний балл <strong className="text-[var(--text)]">★ {avgRating}</strong>
-          </p>
+      <div className="p-4 sm:p-5 flex flex-col gap-4 max-w-full">
+        {/* 1. Period Switcher Capsule */}
+        <div
+          className="w-full rounded-full bg-[#0a0a0c] border border-white/[0.12] p-1 flex items-center gap-1"
+          role="tablist"
+          aria-label="Период статистики"
+        >
+          {STATS_PERIOD_OPTIONS.map((opt) => {
+            const active = period === opt.id
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                data-testid={`stats-period-${opt.id}`}
+                aria-selected={active}
+                onClick={() => {
+                  playClick(soundEnabled)
+                  setPeriod(opt.id)
+                }}
+                className={`flex-auto min-h-[36px] px-2.5 sm:px-3.5 rounded-full text-[13px] font-semibold transition-colors whitespace-nowrap text-center ${
+                  active ? 'bg-[#d76737] text-black' : 'text-white/65 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
         </div>
 
-        {/* 2. Один график (тонкие линии/столбики акцентом и серым) */}
-        <div className="p-5 rounded-2xl border border-[var(--line)] bg-[var(--bg-elev)] flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-[16px] font-bold text-[var(--text)] flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-[var(--accent)]" />
-              Динамика силы дней
-            </h2>
-            <AnalyticsPeriodSwitcher value={period} onChange={setPeriod} />
-          </div>
+        {/* 2. Top KPI Row (2x2 mobile, 4-col desktop) */}
+        <StatsKpiRow stats={periodStats} />
 
-          <div className="pt-2">
-            <DynamicsChart series={dynamics} period={period} />
-          </div>
+        {/* 3. Interactive 365-Day Heatmap */}
+        <YearHeatmap heatmap={yearHeatmap} onOpenDay={handleOpenDayById} />
+
+        {/* 4. Smooth SVG Trend Chart + Weekday Rhythm Bar Chart */}
+        <div className="grid grid-cols-1 sm:grid-cols-[1.35fr_1fr] gap-3">
+          <ScoreDynamicsChart
+            points={periodStats.trendPoints}
+            period={period}
+            rangeLabel={periodStats.rangeLabel}
+          />
+          <WeekdayRhythmChart weekdayStats={periodStats.weekdayStats} />
         </div>
 
-        {/* 3. 3 коротких инсайта строками. Без цветных плашек-«алертов» */}
-        <div className="p-5 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] flex flex-col gap-2">
-          <div className="flex items-center justify-between mb-1">
-            <h3 className="text-[15px] font-bold text-[var(--text)]">
-              Инсайты летописи
-            </h3>
-            <button
-              type="button"
-              disabled={isRefreshingInsights}
-              onClick={handleRefreshInsights}
-              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-2)] hover:text-[var(--text)] transition-colors disabled:opacity-50 min-h-[34px] px-2.5 py-1"
-            >
-              <RefreshCw size={12} className={isRefreshingInsights ? 'animate-spin' : ''} />
-              <span>Обновить</span>
-            </button>
+        {/* 5. Clean Real-Data Insights */}
+        <section
+          className="rounded-2xl bg-[#060608] border border-white/[0.11] p-4 flex flex-col gap-1"
+          aria-label="Выводы по периоду"
+        >
+          <div className="flex items-center gap-2 mb-1">
+            <Sparkles size={15} className="text-[#d76737]" />
+            <h2 className="text-[15px] font-bold text-white">Выводы за период</h2>
           </div>
 
-          {takeaways.slice(0, 3).map((item, idx) => (
-            <div key={item.id || idx} className="flex items-start gap-3 py-2.5 border-b border-[var(--border)] last:border-0">
-              <span className="w-2 h-2 rounded-full bg-[var(--accent)] mt-2 flex-none" />
-              <div className="flex-1 text-[14px] leading-relaxed text-[var(--text)]">
-                <strong className="font-bold text-[var(--text)]">{item.title}:</strong>{' '}
-                <span className="text-[var(--text-2)]">{item.description}</span>
+          <div className="divide-y divide-white/[0.08]">
+            {periodStats.insights.map((item) => (
+              <div key={item.id} className="py-2.5 flex items-start gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#d76737] mt-2 shrink-0" />
+                <div className="text-[14px] leading-relaxed min-w-0">
+                  <strong className="font-semibold text-white">{item.title}:</strong>{' '}
+                  <span className="text-white/65">{item.description}</span>
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </section>
 
-        {/* Мягкий баннер расширенной аналитики (CONTRACT Шаг 12) */}
+        {/* Soft Upgrade Banner for Free users (preserves Step 12 E2E contract) */}
         {isFree && (
           <div
             id="analytics-upgrade-banner"
-            className="p-4 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)] flex items-center justify-between gap-3 text-xs"
+            className="p-4 rounded-2xl bg-[#060608] border border-white/[0.11] flex items-center justify-between gap-3"
           >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-indigo-500/10 text-indigo-400 flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-[#d76737]/15 text-[#d76737] flex items-center justify-center shrink-0">
                 <BarChart2 size={16} />
               </div>
-              <div>
-                <h4 className="font-bold text-[var(--text)]">Когортный анализ и глубокая аналитика</h4>
-                <p className="text-[var(--text-2)] mt-0.5">Доступны на тарифах Премиум и Ultra</p>
+              <div className="min-w-0">
+                <h4 className="font-bold text-[14px] text-white truncate">
+                  Глубокая аналитика и ИИ-инсайты
+                </h4>
+                <p className="text-[13px] text-white/60 mt-0.5 truncate">
+                  Доступны на тарифах Премиум и Ultra
+                </p>
               </div>
             </div>
             <button
@@ -231,13 +218,36 @@ export function AnalyticsView({
                   })
                 )
               }}
-              className="px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:opacity-90 text-white font-bold text-xs transition-opacity shrink-0 shadow-sm"
+              className="min-h-[36px] px-4 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black font-semibold text-[13px] transition-colors shrink-0"
             >
               Подробнее
             </button>
           </div>
         )}
       </div>
+
+      {/* Recap Card Modal */}
+      {recapOpen && (
+        <RecapModal
+          days={effectiveDays}
+          streak={unifiedStreak}
+          onClose={() => setRecapOpen(false)}
+          onNotify={onNotify}
+          soundEnabled={soundEnabled}
+        />
+      )}
+
+      {/* Day Detail Modal from Heatmap */}
+      {openedDay && (
+        <DayDetailModal
+          day={openedDay}
+          onClose={() => setOpenedDay(null)}
+          onOpenPhoto={(src) => setLightboxSrc(src)}
+          onOpenInFeed={onSelectDay}
+        />
+      )}
+
+      {lightboxSrc && <Lightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />}
     </div>
   )
 }
