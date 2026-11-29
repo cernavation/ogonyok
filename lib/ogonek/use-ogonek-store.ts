@@ -4415,7 +4415,7 @@ export function useOgonekStore() {
         gifUrl?: string | null
       }
     ): Promise<{ ok: boolean; comment?: Comment | null; error?: string }> => {
-      const trimmed = (text ?? '').trim().slice(0, 2000)
+      const trimmed = (text ?? '').trim().slice(0, 32768)
       const cleanGifUrl =
         typeof options?.gifUrl === 'string' && options.gifUrl.trim()
           ? options.gifUrl.trim().slice(0, 1000)

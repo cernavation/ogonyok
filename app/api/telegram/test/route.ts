@@ -88,7 +88,7 @@ export async function POST(request: Request) {
       const isBotNotStartedOrBlocked =
         /chat not found|bot was blocked by the user|user is deactivated|forbidden/i.test(rawDesc)
       const friendlyError = isBotNotStartedOrBlocked
-        ? 'Бот ещё не может тебе написать: сначала нажми «Открыть бота в Telegram», кликни Запустить (/start) в @winlog_life_bot, а затем нажми «Проверить связь».'
+        ? 'Бот ещё не может отправить сообщение: сначала нажми «Открыть бота в Telegram» и отправь /start в @winlog_life_bot, а затем нажми «Проверить связь».'
         : `Не удалось отправить сообщение (${rawDesc || 'проверьте Chat ID и запустите /start в @winlog_life_bot'})`
       return NextResponse.json(
         {

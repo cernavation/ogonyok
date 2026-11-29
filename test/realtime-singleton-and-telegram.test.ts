@@ -57,7 +57,7 @@ describe('Хотфикс Realtime channel collision и UX Telegram-бота', ()
     assert.ok(testRoute.includes('chat not found|bot was blocked by the user'))
     assert.ok(
       testRoute.includes(
-        'Бот ещё не может тебе написать: сначала нажми «Открыть бота в Telegram», кликни Запустить (/start) в @winlog_life_bot, а затем нажми «Проверить связь».'
+        'Бот ещё не может отправить сообщение: сначала нажми «Открыть бота в Telegram» и отправь /start в @winlog_life_bot, а затем нажми «Проверить связь».'
       )
     )
 
@@ -74,5 +74,26 @@ describe('Хотфикс Realtime channel collision и UX Telegram-бота', ()
     assert.ok(panel.includes('@winlog_life_bot'))
     assert.ok(panel.includes('Проверить связь'))
     assert.ok(panel.includes('telegram_start_required'))
+  })
+
+  it('4. Все текстовые лимиты расширены до 32 768 символов и не обрезают длинные посты', () => {
+    const messenger = readRepoFile('lib/ogonek/messenger.ts')
+    assert.ok(messenger.includes('export const CHAT_MESSAGE_LIMIT = 32768'))
+
+    const comments = readRepoFile('lib/ogonek/comments.ts')
+    assert.ok(comments.includes('export const MAX_COMMENT_LENGTH = 32768'))
+
+    const stories = readRepoFile('lib/ogonek/stories.ts')
+    assert.ok(stories.includes('export const MAX_STORY_TEXT_LENGTH = 32768'))
+
+    const broadcast = readRepoFile('app/api/admin/broadcast/route.ts')
+    assert.ok(broadcast.includes('.slice(0, 32768)'))
+
+    const api = readRepoFile('lib/supabase/api.ts')
+    assert.ok(api.includes('rowSizeBytes > 131072'))
+    assert.ok(!api.includes('rowSizeBytes > 4096'))
+
+    const chatPane = readRepoFile('components/ogonek/messenger/messenger-chat-pane.tsx')
+    assert.ok(chatPane.includes('maxLength={32768}') && chatPane.includes('overflow-y-auto'))
   })
 })

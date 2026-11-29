@@ -23,7 +23,7 @@ import type {
 } from './types'
 import { normalizeVisibility } from './visibility.ts'
 
-export const MAX_STORY_TEXT_LENGTH = 600
+export const MAX_STORY_TEXT_LENGTH = 32768
 
 /** Палитра классических градиентов кадров */
 const SLIDE_THEMES: Array<{ from: string; to: string; accent: string }> = [

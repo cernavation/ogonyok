@@ -826,8 +826,8 @@ export function StoryComposerModal({
               }}
               maxLength={MAX_STORY_TEXT_LENGTH}
               rows={isDesktop ? 4 : 3}
-              placeholder="Напиши фразу или длинную гордость до 600 символов — шрифт подстроится сам…"
-              className="w-full resize-none rounded-2xl border border-white/15 bg-black/60 p-3 text-[16px] md:text-[14px] text-white placeholder:text-white/35 focus:border-[#d76737] focus:outline-none leading-relaxed"
+              placeholder="Напиши фразу или длинную гордость целиком — шрифт подстроится сам…"
+              className="w-full resize-none rounded-2xl border border-white/15 bg-black/60 p-3 text-[16px] md:text-[14px] text-white placeholder:text-white/35 focus:border-[#d76737] focus:outline-none leading-relaxed max-h-[240px] overflow-y-auto"
             />
           </div>
 

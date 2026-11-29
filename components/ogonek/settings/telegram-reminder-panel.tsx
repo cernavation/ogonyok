@@ -167,7 +167,7 @@ export function TelegramReminderPanel({
           data?.code === 'telegram_start_required' ||
           /chat not found|bot was blocked by the user/i.test(rawErr)
         const msg = isNotStarted
-          ? 'Бот ещё не может тебе написать: сначала нажми «Открыть бота в Telegram», кликни Запустить (/start) в @winlog_life_bot, а затем нажми «Проверить связь».'
+          ? 'Бот ещё не может отправить сообщение: сначала нажми «Открыть бота в Telegram» и отправь /start в @winlog_life_bot, а затем нажми «Проверить связь».'
           : rawErr || 'Не удалось отправить сообщение в Telegram'
         setTestFeedback({ kind: 'error', text: msg })
         onNotify(msg)
@@ -292,11 +292,11 @@ export function TelegramReminderPanel({
             className="rounded-xl border border-[#d76737]/30 bg-[#d76737]/[0.07] px-3.5 py-2.5 text-[12px] text-[var(--text-primary)] leading-relaxed flex flex-col gap-1"
           >
             <div>
-              1) Открой <span className="font-semibold text-[#d76737]">@winlog_life_bot</span> и нажми{' '}
-              <code className="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px]">/start</code> — бот сразу пришлёт твой Chat ID (или привяжется автоматически).
+              1. Открой бота <span className="font-semibold text-[#d76737]">@winlog_life_bot</span> и нажми{' '}
+              <code className="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px]">/start</code> — бот пришлет твой ID (или привяжет его автоматически).
             </div>
             <div>
-              2) Вставь цифры сюда и нажми <span className="font-semibold">«Проверить связь»</span>.
+              2. Вставь цифры сюда и нажми <span className="font-semibold">«Проверить связь»</span>.
             </div>
           </div>
         )}

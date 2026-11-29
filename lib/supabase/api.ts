@@ -1607,7 +1607,7 @@ export async function createCommentInDb(params: {
   const supabase = getSupabase()
   if (!supabase) return { ok: false, error: 'База данных не подключена' }
 
-  const trimmed = (params.text || '').trim().slice(0, 2000)
+  const trimmed = (params.text || '').trim().slice(0, 32768)
   const cleanGifUrl =
     typeof params.gifUrl === 'string' && params.gifUrl.trim() ? params.gifUrl.trim().slice(0, 1000) : null
   if (!trimmed && !cleanGifUrl) return { ok: false, error: 'Введите текст или выберите GIF' }
@@ -2413,8 +2413,8 @@ export async function publishStoryToDb(
       user_id: userId,
       emoji: story.emoji || '🔥',
       kicker: story.kicker || '',
-      headline: (story.headline || '').slice(0, 600),
-      detail: (story.detail || '').slice(0, 600),
+      headline: (story.headline || '').slice(0, 32768),
+      detail: (story.detail || '').slice(0, 32768),
       from_color: story.from || '#261109',
       to_color: story.to || '#08080a',
       accent: story.accent || '#d76737',
@@ -2503,8 +2503,8 @@ export async function updateStoryInDb(
     const patch: Record<string, any> = {
       emoji: story.emoji || '🔥',
       kicker: story.kicker || '',
-      headline: (story.headline || '').slice(0, 600),
-      detail: (story.detail || '').slice(0, 600),
+      headline: (story.headline || '').slice(0, 32768),
+      detail: (story.detail || '').slice(0, 32768),
       from_color: story.from || '#261109',
       to_color: story.to || '#08080a',
       accent: story.accent || '#d76737',
@@ -2932,7 +2932,7 @@ export async function createStoryCommentInDb(
   const supabase = getSupabase()
   if (!supabase || !storyId) return { ok: false, error: 'База данных не подключена' }
 
-  const trimmed = (text || '').trim().slice(0, 1000)
+  const trimmed = (text || '').trim().slice(0, 32768)
   if (!trimmed) return { ok: false, error: 'Введите комментарий' }
 
   const authUid = await resolveCurrentAuthUid(viewerId)
@@ -3231,9 +3231,9 @@ export async function sendDirectMessageToDb(params: {
       sent_at: nowISO,
     }
 
-    // Проверка размера строки (лимит 2 КБ по контракту)
+    // Проверка размера строки (расширено до 128 КБ для длинных постов до 32 768 символов)
     const rowSizeBytes = new TextEncoder().encode(JSON.stringify(payload)).length
-    if (rowSizeBytes > 4096) {
+    if (rowSizeBytes > 131072) {
       return { ok: false, error: `Размер строки сообщения (${rowSizeBytes} байт) превышает допустимый лимит` }
     }
 

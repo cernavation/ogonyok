@@ -204,7 +204,7 @@ export async function POST(request: NextRequest) {
   try {
     if (action === 'send') {
       const targetUserId = String(body?.targetUserId || '').trim()
-      const introText = String(body?.introText || '').trim().slice(0, 1000)
+      const introText = String(body?.introText || '').trim().slice(0, 32768)
 
       if (!UUID_REGEX.test(targetUserId) || targetUserId === viewerId) {
         return NextResponse.json(

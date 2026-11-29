@@ -811,8 +811,8 @@ export function CommentsThread({
             }}
             placeholder={replyTo ? 'Написать ответ...' : 'Написать комментарий...'}
             aria-label="Написать комментарий"
-            style={{ maxHeight: 100 }}
-            className="w-full bg-transparent resize-none text-[14px] leading-[20px] text-[#e7e9ea] placeholder:text-[#71767b] outline-none"
+            style={{ maxHeight: 180 }}
+            className="w-full bg-transparent resize-none text-[14px] leading-[20px] text-[#e7e9ea] placeholder:text-[#71767b] outline-none overflow-y-auto"
           />
 
           {/* Превью выбранной GIF (без вставки URL в текст!) */}
@@ -879,7 +879,7 @@ export function CommentsThread({
             </div>
 
             <div className="flex items-center gap-2">
-              {draft.length > 1500 && (
+              {draft.length > 30000 && (
                 <span className="text-[11px] text-[#71767b] tabular-nums">
                   {draft.length}/{MAX_COMMENT_LENGTH}
                 </span>

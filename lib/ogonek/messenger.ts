@@ -57,7 +57,7 @@ export {
 export const MY_CHAT_ID = 'me'
 
 /** Сколько символов влезает в одно сообщение */
-export const CHAT_MESSAGE_LIMIT = 1200
+export const CHAT_MESSAGE_LIMIT = 32768
 
 /* ────────────────────────────────────────────────────────────────────────
    Быстрые ответы и реакции

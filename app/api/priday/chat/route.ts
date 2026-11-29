@@ -84,7 +84,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 })
   }
 
-  const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 1200) : ''
+  const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 32768) : ''
   const actionId = typeof body?.actionId === 'string' ? body.actionId : null
   if (!text && !actionId) {
     return NextResponse.json({ ok: false, error: 'Message text is required' }, { status: 400 })

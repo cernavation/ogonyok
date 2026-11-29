@@ -230,7 +230,7 @@ export function sanitizeComments(value: unknown): CommentsByTarget {
           typeof c.initials === 'string' && c.initials.trim()
             ? c.initials.trim().slice(0, 3)
             : 'П',
-        text: text.slice(0, 2000),
+        text: text.slice(0, 32768),
         gifUrl,
         createdAt:
           typeof c.createdAt === 'string' && c.createdAt

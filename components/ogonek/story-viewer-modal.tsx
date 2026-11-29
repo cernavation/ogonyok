@@ -708,7 +708,7 @@ export function StoryViewerModal({
                 type="text"
                 value={commentInput}
                 onChange={(e) => setCommentInput(e.target.value)}
-                maxLength={1000}
+                maxLength={32768}
                 placeholder="Написать комментарий…"
                 className="flex-1 min-w-0 h-10 rounded-full border border-white/15 bg-white/[0.06] px-4 text-[16px] sm:text-[14px] text-white placeholder:text-white/45 focus:outline-none focus:border-[#d76737]"
               />

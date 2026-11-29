@@ -178,7 +178,7 @@ export async function POST(request: Request) {
     )
   }
 
-  const cleanText = rawText.slice(0, 4000)
+  const cleanText = rawText.slice(0, 32768)
   const cleanMediaUrl =
     rawMediaUrl && (/^https?:\/\//i.test(rawMediaUrl) || rawMediaUrl.startsWith('/'))
       ? rawMediaUrl.slice(0, 1000)

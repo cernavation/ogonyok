@@ -211,19 +211,19 @@ export function MessageRequestModal({
               <textarea
                 id="message-request-intro"
                 rows={3}
-                maxLength={1000}
+                maxLength={32768}
                 value={introText}
                 onChange={(e) => {
                   setIntroText(e.target.value)
                   if (errorMsg) setErrorMsg(null)
                 }}
                 placeholder="Например: Привет, это Лёша!"
-                className="w-full rounded-xl bg-black border border-white/[0.14] focus:border-[#d76737] px-3.5 py-2.5 text-[15px] sm:text-[14px] text-white placeholder:text-white/30 outline-none resize-none transition-colors"
+                className="w-full rounded-xl bg-black border border-white/[0.14] focus:border-[#d76737] px-3.5 py-2.5 text-[15px] sm:text-[14px] text-white placeholder:text-white/30 outline-none resize-none max-h-[180px] overflow-y-auto transition-colors"
                 autoFocus
               />
               <div className="flex items-center justify-between text-[11px] text-white/40">
                 <span>После принятия сообщение появится в чате первым</span>
-                <span>{introText.length}/1000</span>
+                <span>{introText.length}/32768</span>
               </div>
             </div>
 

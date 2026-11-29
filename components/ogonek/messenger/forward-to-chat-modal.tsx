@@ -270,7 +270,7 @@ export function ForwardToChatModal({
           onChange={(e) => setNote(e.target.value)}
           placeholder="Добавить подпись к карточке (необязательно)…"
           rows={2}
-          maxLength={400}
+          maxLength={32768}
           aria-label="Подпись к карточке"
         />
 

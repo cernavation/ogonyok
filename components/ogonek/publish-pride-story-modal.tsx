@@ -299,8 +299,8 @@ export function PublishPrideStoryModal({
               onChange={(e) => setHeadline(e.target.value)}
               maxLength={MAX_STORY_TEXT_LENGTH}
               rows={3}
-              placeholder="О чём твоя гордость? (до 600 символов)"
-              className="resize-none rounded-xl border border-zinc-800/80 bg-black px-3 py-2.5 text-[16px] sm:text-[14px] text-[#e7e9ea] placeholder:text-[#71767b] focus:border-[#d76737] focus:outline-none"
+              placeholder="О чём твоя гордость?"
+              className="resize-none rounded-xl border border-zinc-800/80 bg-black px-3 py-2.5 text-[16px] sm:text-[14px] text-[#e7e9ea] placeholder:text-[#71767b] focus:border-[#d76737] focus:outline-none max-h-[200px] overflow-y-auto"
             />
           </label>
 
@@ -309,7 +309,7 @@ export function PublishPrideStoryModal({
             <input
               value={detail}
               onChange={(e) => setDetail(e.target.value)}
-              maxLength={200}
+              maxLength={32768}
               placeholder={detailFallback}
               className="rounded-xl border border-zinc-800/80 bg-black px-3 py-2.5 text-[16px] sm:text-[14px] text-[#e7e9ea] placeholder:text-[#71767b] focus:border-[#d76737] focus:outline-none"
             />

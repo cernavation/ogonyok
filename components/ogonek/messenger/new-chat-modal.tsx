@@ -730,8 +730,8 @@ export function NewChatModal({
                   onChange={(e) => setGroupDescription(e.target.value)}
                   placeholder="О чём эта группа или общая цель (необязательно)"
                   rows={2}
-                  className="w-full rounded-xl border border-white/[0.12] bg-black p-3 text-xs text-white placeholder:text-[#71767b] focus:border-[#d76737] outline-none resize-none transition-colors"
-                  maxLength={200}
+                  className="w-full rounded-xl border border-white/[0.12] bg-black p-3 text-xs text-white placeholder:text-[#71767b] focus:border-[#d76737] outline-none resize-none max-h-[160px] overflow-y-auto transition-colors"
+                  maxLength={32768}
                 />
               </div>
             </div>

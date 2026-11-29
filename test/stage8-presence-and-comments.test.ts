@@ -259,7 +259,7 @@ describe('Этап 8 — Честный Presence/last_seen_at + Топ-3 дру�
   })
 
   it('7. Апгрейд комментариев: плоские 2 уровня, авторост инпута, превью GIF, реакции и шеринг', () => {
-    assert.equal(MAX_COMMENT_LENGTH, 2000)
+    assert.equal(MAX_COMMENT_LENGTH, 32768)
     assert.deepEqual([...COMMENT_QUICK_REACTIONS], ['🔥', '❤️', '😂', '👏', '💯', '😮'])
 
     // Проверяем 2-уровневое дерево и привязку любого ответа внутри ветки к корню (без 3-й лесенки)

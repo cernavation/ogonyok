@@ -759,13 +759,14 @@ export function MessengerChatPane({
     if (el) el.scrollTop = el.scrollHeight
   }, [allMessages.length, isPridayTyping, typingName])
 
-  // Авторесайз текстового поля ввода
+  // Авторесайз текстового поля ввода (со свободным скроллом для длинных постов до 32 768 символов)
   useEffect(() => {
     const el = textareaRef.current
     if (!el) return
     el.style.height = 'auto'
-    const newHeight = Math.min(el.scrollHeight, 160)
+    const newHeight = Math.min(el.scrollHeight, 180)
     el.style.height = `${Math.max(newHeight, 36)}px`
+    el.style.overflowY = el.scrollHeight > 180 ? 'auto' : 'hidden'
   }, [draft])
 
   const handleScroll = () => {
@@ -2077,7 +2078,7 @@ export function MessengerChatPane({
               </div>
 
               {/* Поле-пилюля flex:1 */}
-              <div className="flex-1 min-w-0 md:min-w-[200px] min-h-[42px] md:min-h-[48px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-2.5 md:px-4 py-1.5 md:py-2 flex items-center gap-1.5 md:gap-2 focus-within:border-[var(--accent)] transition-colors relative shadow-inner">
+              <div className="flex-1 min-w-0 md:min-w-[200px] min-h-[42px] md:min-h-[48px] rounded-3xl border border-[var(--border)] bg-[var(--bg-elev)] px-2.5 md:px-4 py-1.5 md:py-2 flex items-center gap-1.5 md:gap-2 focus-within:border-[var(--accent)] transition-colors relative shadow-inner">
                 <textarea
                   ref={textareaRef}
                   value={draft}
@@ -2097,7 +2098,8 @@ export function MessengerChatPane({
                       : 'Написать сообщение...'
                   }
                   rows={1}
-                  className="flex-1 min-w-0 bg-transparent text-[16px] md:text-[15px] leading-snug md:leading-relaxed text-[var(--text)] placeholder:text-[var(--text-2)] resize-none outline-none max-h-[160px]"
+                  maxLength={32768}
+                  className="flex-1 min-w-0 bg-transparent text-[16px] md:text-[15px] leading-snug md:leading-relaxed text-[var(--text)] placeholder:text-[var(--text-2)] resize-none outline-none max-h-[180px] overflow-y-auto"
                   aria-label="Текст сообщения"
                 />
 
