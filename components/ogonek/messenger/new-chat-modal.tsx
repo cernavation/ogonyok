@@ -21,10 +21,19 @@ import {
   searchProfiles,
   type ProfileRecord,
 } from '@/lib/supabase/api'
-import { canInviteUserToGroup, canMessageUser } from '@/lib/ogonek/privacy'
+import {
+  canInviteUserToGroup,
+  canMessageUser,
+  isProfilePrivateForViewer,
+} from '@/lib/ogonek/privacy'
+import {
+  resolvePeerMessageRequestStatus,
+  useMessageRequests,
+} from '@/lib/ogonek/message-requests-client'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { uploadChatMedia } from '@/lib/ogonek/chat-media-service'
+import { MessageRequestModal, type MessageRequestTargetUser } from './message-request-modal'
 import { UserAvatar, VerifiedBadge } from '../ui'
 
 type Props = {
@@ -92,6 +101,12 @@ export function NewChatModal({
 
   const currentUserId = state.auth?.activeAccountId ?? undefined
   const friendIdsSet = useMemo(() => new Set(state.friendIds ?? []), [state.friendIds])
+  const msgRequests = useMessageRequests(currentUserId)
+  const [requestTarget, setRequestTarget] = useState<{
+    user: MessageRequestTargetUser
+    status: 'none' | 'pending' | 'accepted' | 'rejected'
+    isBlocked: boolean
+  } | null>(null)
 
   // Debounced Supabase search для личных чатов
   useEffect(() => {
@@ -157,13 +172,32 @@ export function NewChatModal({
   // Открыть личный диалог (с проверкой приватности кто может писать мне)
   const openDirect = (profile: ProfileRecord) => {
     const isMutual = friendIdsSet.has(profile.id)
+    const reqInfo = resolvePeerMessageRequestStatus(msgRequests, profile.id, state.blockedUserIds)
     const perm = canMessageUser({
       viewerId: currentUserId,
       targetProfile: profile,
       isMutualFriend: isMutual,
+      messageRequestStatus: reqInfo.status,
+      isBlocked: reqInfo.isBlocked,
     })
+    if (perm.blocked) {
+      onNotify('Пользователь недоступен')
+      return
+    }
     if (!perm.allowed) {
-      onNotify(perm.reason || 'Пользователь ограничил получение личных сообщений')
+      playClick(soundEnabled)
+      setRequestTarget({
+        user: {
+          id: profile.id,
+          name: profile.display_name || `@${profile.username}`,
+          username: profile.username,
+          avatarUrl: profile.avatar_url || profile.avatar_image || null,
+          avatarColor: profile.avatar_color || '#d76737',
+          verified: Boolean(profile.verified),
+        },
+        status: reqInfo.status,
+        isBlocked: reqInfo.isBlocked,
+      })
       return
     }
     playClick(soundEnabled)
@@ -385,10 +419,23 @@ export function NewChatModal({
                 </div>
               ) : (
                 profiles.map((profile) => {
+                  const isMutual = friendIdsSet.has(profile.id)
+                  const reqInfo = resolvePeerMessageRequestStatus(
+                    msgRequests,
+                    profile.id,
+                    state.blockedUserIds
+                  )
                   const dmPerm = canMessageUser({
                     viewerId: currentUserId,
                     targetProfile: profile,
-                    isMutualFriend: friendIdsSet.has(profile.id),
+                    isMutualFriend: isMutual,
+                    messageRequestStatus: reqInfo.status,
+                    isBlocked: reqInfo.isBlocked,
+                  })
+                  const isPrivate = isProfilePrivateForViewer({
+                    viewerId: currentUserId,
+                    targetProfile: profile,
+                    isMutualFriend: isMutual,
                   })
                   return (
                     <button
@@ -396,10 +443,12 @@ export function NewChatModal({
                       type="button"
                       role="option"
                       aria-selected={false}
-                      aria-disabled={!dmPerm.allowed}
-                      title={!dmPerm.allowed ? dmPerm.reason : undefined}
+                      aria-disabled={dmPerm.blocked}
+                      title={dmPerm.blocked ? 'Пользователь недоступен' : dmPerm.reason || undefined}
                       className={`w-full px-4 py-3 flex items-center gap-3 transition-colors text-left ${
-                        dmPerm.allowed ? 'hover:bg-white/[0.04] cursor-pointer' : 'opacity-50 cursor-not-allowed'
+                        dmPerm.blocked
+                          ? 'opacity-45 cursor-not-allowed'
+                          : 'hover:bg-white/[0.04] cursor-pointer'
                       }`}
                       onClick={() => openDirect(profile)}
                     >
@@ -410,14 +459,22 @@ export function NewChatModal({
                             {profile.display_name || profile.username}
                           </span>
                           {profile.verified && <VerifiedBadge size="xs" />}
-                          {!dmPerm.allowed && (
-                            <span className="text-[10px] font-semibold text-[#71767b] px-1.5 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.1] shrink-0">
-                              ЛС закрыты
+                          {dmPerm.blocked ? (
+                            <span className="text-[10px] font-semibold text-white/45 px-1.5 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] shrink-0">
+                              Недоступен
                             </span>
-                          )}
+                          ) : dmPerm.pending ? (
+                            <span className="text-[10px] font-semibold text-white/75 px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.12] shrink-0">
+                              Запрос отправлен
+                            </span>
+                          ) : !dmPerm.allowed ? (
+                            <span className="text-[10px] font-semibold text-[#d76737] px-1.5 py-0.5 rounded-full bg-[#d76737]/15 border border-[#d76737]/30 shrink-0">
+                              По запросу
+                            </span>
+                          ) : null}
                         </div>
                         <p className="text-xs text-[#71767b] truncate mt-0.5">
-                          @{profile.username}{profile.city ? ` · ${profile.city}` : ''}
+                          @{profile.username}{!isPrivate && profile.city ? ` · ${profile.city}` : ''}
                         </p>
                       </div>
                     </button>
@@ -748,6 +805,32 @@ export function NewChatModal({
           </div>
         )}
       </motion.div>
+      {requestTarget && (
+        <MessageRequestModal
+          isOpen={Boolean(requestTarget)}
+          targetUser={requestTarget.user}
+          existingStatus={requestTarget.status}
+          isBlocked={requestTarget.isBlocked}
+          onClose={() => setRequestTarget(null)}
+          onOpenDirectChat={(uid) => {
+            setRequestTarget(null)
+            const prof = profiles.find((p) => p.id === uid)
+            if (prof) {
+              startChatWithFriend(prof.id, {
+                name: prof.display_name || `@${prof.username}`,
+                username: prof.username,
+                avatarUrl: prof.avatar_url || prof.avatar_image || undefined,
+                avatarColor: prof.avatar_color || undefined,
+                verified: Boolean(prof.verified),
+              })
+            }
+            onClose()
+            onOpenThread?.(uid)
+          }}
+          onNotify={onNotify}
+          soundEnabled={soundEnabled}
+        />
+      )}
     </div>,
     document.body
   )

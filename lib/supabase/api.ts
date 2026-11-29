@@ -2,7 +2,9 @@ import { getSupabase } from './client.ts'
 import { canChangeLevel, evaluateDayClosing, getTargetDayForNewEntry, type DiaryDayRecord, type EntryType } from '../ogonek/diary-engine.ts'
 import {
   canFindProfileInSearch,
+  canSeeStreakForViewer,
   isProfileHiddenFromSearch,
+  isProfilePrivateForViewer,
   resolveAllowGroupInvitesFrom,
   resolveAllowMessagesFrom,
   resolveShowInLeaderboard,
@@ -360,6 +362,51 @@ async function getMutualFriendIdsSet(
   return mutualSet
 }
 
+async function getBlockedUserIdsSet(supabase: any, viewerId?: string | null): Promise<Set<string>> {
+  const blocked = new Set<string>()
+  if (!supabase || !viewerId || !UUID_REGEX.test(viewerId)) return blocked
+  try {
+    const [{ data: myBlocks }, { data: blockedMe }] = await Promise.all([
+      supabase.from('blocks').select('blocked_id').eq('blocker_id', viewerId),
+      supabase.from('blocks').select('blocker_id').eq('blocked_id', viewerId),
+    ])
+    for (const r of myBlocks || []) {
+      if ((r as any).blocked_id) blocked.add(String((r as any).blocked_id))
+    }
+    for (const r of blockedMe || []) {
+      if ((r as any).blocker_id) blocked.add(String((r as any).blocker_id))
+    }
+  } catch {}
+  return blocked
+}
+
+function sanitizeProfileForSearchResult(
+  mapped: ProfileRecord,
+  rawRow: any,
+  viewerId: string | null,
+  isMutualFriend: boolean
+): ProfileRecord {
+  const isPrivate = isProfilePrivateForViewer({
+    viewerId,
+    targetProfile: rawRow,
+    isMutualFriend,
+  })
+  const showStreak = canSeeStreakForViewer({
+    viewerId,
+    targetProfile: rawRow,
+    isMutualFriend,
+  })
+  if (!isPrivate && showStreak) return mapped
+  return {
+    ...mapped,
+    bio: isPrivate ? '' : mapped.bio,
+    city: isPrivate ? '' : mapped.city,
+    country: isPrivate ? '' : mapped.country,
+    streak: showStreak ? mapped.streak : 0,
+    streak_count: showStreak ? mapped.streak_count : 0,
+  }
+}
+
 export async function searchProfiles(query: string, currentUserIdOrUsername?: string): Promise<ProfileRecord[]> {
   const searchQuery = query.trim().replace(/^@+/, '')
   const qLower = searchQuery.toLowerCase()
@@ -383,13 +430,14 @@ export async function searchProfiles(query: string, currentUserIdOrUsername?: st
         }
       }
 
-      const [profilesRes, mutualSet] = await Promise.all([
+      const [profilesRes, mutualSet, blockedSet] = await Promise.all([
         supabase
           .from('profiles')
           .select('*')
           .or(orClause)
           .limit(30),
         isUuid ? getMutualFriendIdsSet(supabase, currentUserIdOrUsername) : Promise.resolve(new Set<string>()),
+        isUuid ? getBlockedUserIdsSet(supabase, currentUserIdOrUsername) : Promise.resolve(new Set<string>()),
       ])
 
       const { data, error } = profilesRes
@@ -403,13 +451,65 @@ export async function searchProfiles(query: string, currentUserIdOrUsername?: st
             !canFindProfileInSearch({
               viewerId: isUuid ? currentUserIdOrUsername : null,
               targetProfile: row,
-              isMutualFriend: mutualSet.has(String(row.id)),
+              isBlocked: blockedSet.has(String(row.id)),
             })
           ) {
             continue
           }
 
-          results.push(mapProfileRecord(row))
+          const mapped = mapProfileRecord(row)
+          results.push(
+            sanitizeProfileForSearchResult(
+              mapped,
+              row,
+              isUuid ? (currentUserIdOrUsername ?? null) : null,
+              mutualSet.has(String(row.id))
+            )
+          )
+        }
+      }
+    } catch {}
+  }
+
+  if (!supabase && results.length === 0 && searchQuery && typeof window !== 'undefined') {
+    try {
+      const sp = new URLSearchParams({ q: searchQuery })
+      if (isUuid && currentUserIdOrUsername) sp.set('viewerId', currentUserIdOrUsername)
+      const res = await fetch(`/api/friends/search?${sp.toString()}`)
+      if (res.ok) {
+        const payload = await res.json()
+        if (Array.isArray(payload?.users)) {
+          for (const u of payload.users) {
+            const isPriv = Boolean(u.isPrivate)
+            results.push({
+              id: u.id,
+              username: u.username || 'user',
+              display_name: u.displayName || `@${u.username || 'user'}`,
+              avatar_url: u.avatarUrl || null,
+              avatar_image: u.avatarUrl || null,
+              bio: isPriv ? '' : u.bio || '',
+              city: isPriv ? '' : u.city || '',
+              streak: u.streakHidden || isPriv ? 0 : Number(u.streak ?? 0),
+              streak_count: u.streakHidden || isPriv ? 0 : Number(u.streak ?? 0),
+              verified: Boolean(u.verified),
+              level: Number(u.difficultyLevel || 1),
+              difficulty_level: Number(u.difficultyLevel || 1),
+              is_anonymous: Boolean(u.isAnonymous),
+              allow_messages_from: u.allowMessagesFrom || 'everyone',
+              who_can_message: u.allowMessagesFrom || 'everyone',
+              who_can_find: 'everyone',
+              is_hidden_from_search: false,
+              last_seen_at: u.lastSeenAt || null,
+              privacy: {
+                profileVisibility: isPriv ? 'private' : 'public',
+                showStreakPublicly: !u.streakHidden,
+                allowMessagesFrom: u.allowMessagesFrom || 'everyone',
+              },
+            })
+          }
+          if (results.length > 0) {
+            return results
+          }
         }
       }
     } catch {}
@@ -457,9 +557,10 @@ export async function getRecentProfiles(limit = 30, currentUserIdOrUsername?: st
         q = q.neq('id', currentUserIdOrUsername)
       }
 
-      const [profilesRes, mutualSet] = await Promise.all([
+      const [profilesRes, mutualSet, blockedSet] = await Promise.all([
         q,
         isUuid ? getMutualFriendIdsSet(supabase, currentUserIdOrUsername) : Promise.resolve(new Set<string>()),
+        isUuid ? getBlockedUserIdsSet(supabase, currentUserIdOrUsername) : Promise.resolve(new Set<string>()),
       ])
 
       const { data, error } = profilesRes
@@ -472,13 +573,21 @@ export async function getRecentProfiles(limit = 30, currentUserIdOrUsername?: st
             !canFindProfileInSearch({
               viewerId: isUuid ? currentUserIdOrUsername : null,
               targetProfile: row,
-              isMutualFriend: mutualSet.has(String(row.id)),
+              isBlocked: blockedSet.has(String(row.id)),
             })
           ) {
             continue
           }
 
-          results.push(mapProfileRecord(row))
+          const mapped = mapProfileRecord(row)
+          results.push(
+            sanitizeProfileForSearchResult(
+              mapped,
+              row,
+              isUuid ? (currentUserIdOrUsername ?? null) : null,
+              mutualSet.has(String(row.id))
+            )
+          )
           if (results.length >= limit) break
         }
       }

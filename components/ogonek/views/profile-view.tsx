@@ -71,7 +71,17 @@ import { scopedDayCommentTarget } from '@/lib/ogonek/comments'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { useUserPresenceStatus } from '@/lib/supabase/presence'
 import { registerFriendProfile } from '@/lib/ogonek/friends'
-import { canMessageUser, resolveWhoCanSeeOnline } from '@/lib/ogonek/privacy'
+import {
+  canMessageUser,
+  canSeeStreakForViewer,
+  isProfilePrivateForViewer,
+  resolveWhoCanSeeOnline,
+} from '@/lib/ogonek/privacy'
+import {
+  resolvePeerMessageRequestStatus,
+  useMessageRequests,
+} from '@/lib/ogonek/message-requests-client'
+import { MessageRequestModal } from '../messenger/message-request-modal'
 import { DayCard } from '../day-card'
 import { EditProfileModal } from '../edit-profile-modal'
 import { FriendsManager } from '../friends-manager'
@@ -154,6 +164,7 @@ export function ProfileView({
   const [targetFollowsMe, setTargetFollowsMe] = useState(false)
   const [mutualFriendsCount, setMutualFriendsCount] = useState(0)
   const [loadingForeign, setLoadingForeign] = useState(false)
+  const [messageRequestOpen, setMessageRequestOpen] = useState(false)
   const lastForeignTargetRef = useRef<string | null>(null)
   const {
     ensureMutualFriendshipChat,
@@ -163,6 +174,24 @@ export function ProfileView({
     loadCommentsForTargets,
   } = useOgonekStore()
   const isMutualWithForeign = Boolean(!isOwnProfile && foreignProfile?.id && ((storeState.friendIds ?? []).includes(foreignProfile.id) || (isFollowingUser && targetFollowsMe)))
+  const msgRequests = useMessageRequests(storeState.auth?.activeAccountId)
+  const isPrivateForViewer = Boolean(
+    !isOwnProfile &&
+      foreignProfile &&
+      isProfilePrivateForViewer({
+        viewerId: storeState.auth?.activeAccountId,
+        targetProfile: foreignProfile,
+        isMutualFriend: isMutualWithForeign,
+      })
+  )
+  const canSeeStreak =
+    isOwnProfile ||
+    !foreignProfile ||
+    canSeeStreakForViewer({
+      viewerId: storeState.auth?.activeAccountId,
+      targetProfile: foreignProfile,
+      isMutualFriend: isMutualWithForeign,
+    })
   const foreignStatus = useUserPresenceStatus(
     !isOwnProfile ? (foreignProfile?.id || targetUserId || null) : null,
     foreignProfile?.last_seen_at || null,
@@ -646,7 +675,7 @@ export function ProfileView({
       )
 
   const displayProfile: OgonekProfile = useMemo(() => {
-    const rawStreak = profileStreak
+    const rawStreak = canSeeStreak ? profileStreak : 0
 
     if (isOwnProfile) {
       return {
@@ -660,9 +689,9 @@ export function ProfileView({
     return {
       displayName: foreignProfile?.display_name || (foreignProfile?.username ? `@${foreignProfile.username}` : 'Пользователь'),
       username: foreignProfile?.username || '',
-      bio: foreignProfile?.bio || '',
-      city: foreignProfile?.city || '',
-      website: foreignProfile?.website || '',
+      bio: isPrivateForViewer ? '' : (foreignProfile?.bio || ''),
+      city: isPrivateForViewer ? '' : (foreignProfile?.city || ''),
+      website: isPrivateForViewer ? '' : (foreignProfile?.website || ''),
       joinedLabel: foreignProfile?.created_at ? new Date(foreignProfile.created_at).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }) : 'недавно',
       avatarImage: foreignProfile?.avatar_image || foreignProfile?.avatar_url || null,
       avatarColor: foreignProfile?.avatar_color || '#FF5C00',
@@ -673,20 +702,25 @@ export function ProfileView({
       monthlyGoal: '',
       monthlyGoalUpdatedAtISO: '',
       verified: foreignProfile?.verified === true,
-      difficultyLevel: foreignProfile?.level || foreignProfile?.settings?.level || foreignProfile?.difficulty_level || (isAuthorUser ? 5 : 1),
-      level: foreignProfile?.level || foreignProfile?.settings?.level || foreignProfile?.difficulty_level || (isAuthorUser ? 5 : 1),
+      difficultyLevel: isPrivateForViewer
+        ? 1
+        : (foreignProfile?.level || foreignProfile?.settings?.level || foreignProfile?.difficulty_level || (isAuthorUser ? 5 : 1)),
+      level: isPrivateForViewer
+        ? 1
+        : (foreignProfile?.level || foreignProfile?.settings?.level || foreignProfile?.difficulty_level || (isAuthorUser ? 5 : 1)),
       isAnonymous: Boolean(foreignProfile?.is_anonymous),
-      age: foreignProfile?.age ?? null,
+      age: isPrivateForViewer ? null : (foreignProfile?.age ?? null),
       streak_count: rawStreak,
       streak: rawStreak,
       subscription_tier: isAuthorUser ? 'ultra' : ((foreignProfile as any)?.subscription_tier || 'free'),
     }
-  }, [isOwnProfile, storeState.profile, profileStreak, foreignProfile, isAuthorUser])
+  }, [isOwnProfile, storeState.profile, profileStreak, foreignProfile, isAuthorUser, isPrivateForViewer, canSeeStreak])
 
   const effectiveDays: Day[] = useMemo(() => {
+    if (isPrivateForViewer) return []
     const rawDays = isOwnProfile ? (Array.isArray(storeState?.days) ? storeState.days : []) : foreignDays
     return [...rawDays].sort((a, b) => b.id - a.id)
-  }, [isOwnProfile, storeState?.days, foreignDays])
+  }, [isOwnProfile, storeState?.days, foreignDays, isPrivateForViewer])
 
   const bannerPreset = getBannerPreset(displayProfile.bannerPreset)
   const avatarSrc = usePhotoUrl(displayProfile.avatarImage || (isAuthorUser ? '/author-avatar.png' : null))
@@ -1069,7 +1103,13 @@ export function ProfileView({
               {displayProfile.displayName}
             </h1>
             <p className="text-[13px] text-[var(--muted)] font-normal mt-1">
-              {!isOwnProfile && !foreignProfile ? '...' : `${profileStreak} дн. в летописи`}
+              {!isOwnProfile && !foreignProfile
+                ? '...'
+                : canSeeStreak
+                ? `${profileStreak} дн. в летописи`
+                : displayProfile.username
+                ? `@${displayProfile.username}`
+                : 'Закрытый профиль'}
             </p>
           </div>
         </div>
@@ -1254,48 +1294,73 @@ export function ProfileView({
                 </button>
                 {(() => {
                   const targetChatId = foreignProfile?.id || targetUserId || ''
+                  const reqInfo = resolvePeerMessageRequestStatus(
+                    msgRequests,
+                    targetChatId,
+                    storeState.blockedUserIds
+                  )
                   const dmPerm = canMessageUser({
                     viewerId: storeState.auth?.activeAccountId,
                     targetProfile: foreignProfile,
                     isMutualFriend,
+                    messageRequestStatus: reqInfo.status,
+                    isBlocked: reqInfo.isBlocked,
                   })
+                  const openChatDirectly = (uid: string) => {
+                    startChatWithFriend(uid, {
+                      name: displayProfile.displayName,
+                      username: displayProfile.username,
+                      avatarUrl: avatarSrc || undefined,
+                      avatarColor: displayProfile.avatarColor,
+                      verified: displayProfile.verified,
+                    })
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(
+                        new CustomEvent('ogonek:navigate-view', {
+                          detail: { view: 'messages', chatId: uid },
+                        })
+                      )
+                    } else {
+                      onNavigate('messages')
+                    }
+                  }
                   return (
                     <button
                       type="button"
-                      aria-disabled={!dmPerm.allowed || !targetChatId}
-                      title={!dmPerm.allowed ? dmPerm.reason : 'Написать сообщение'}
+                      aria-disabled={!targetChatId || dmPerm.blocked}
+                      title={dmPerm.reason || 'Написать сообщение'}
                       onClick={() => {
-                        if (!dmPerm.allowed) {
-                          onNotify(dmPerm.reason || 'Пользователь ограничил получение личных сообщений')
+                        if (!targetChatId) return
+                        if (dmPerm.blocked) {
+                          onNotify('Пользователь недоступен')
                           return
                         }
-                        if (!targetChatId) return
-                        playClick(soundEnabled)
-                        startChatWithFriend(targetChatId, {
-                          name: displayProfile.displayName,
-                          username: displayProfile.username,
-                          avatarUrl: avatarSrc || undefined,
-                          avatarColor: displayProfile.avatarColor,
-                          verified: displayProfile.verified,
-                        })
-                        if (typeof window !== 'undefined') {
-                          window.dispatchEvent(
-                            new CustomEvent('ogonek:navigate-view', {
-                              detail: { view: 'messages', chatId: targetChatId },
-                            })
-                          )
-                        } else {
-                          onNavigate('messages')
+                        if (!dmPerm.allowed) {
+                          playClick(soundEnabled)
+                          setMessageRequestOpen(true)
+                          return
                         }
+                        playClick(soundEnabled)
+                        openChatDirectly(targetChatId)
                       }}
                       className={`px-3 text-xs whitespace-nowrap sm:px-4 sm:text-[14px] py-1.5 rounded-full font-bold transition-all min-h-[36px] inline-flex items-center gap-1.5 ${
-                        dmPerm.allowed
-                          ? 'bg-[#d76737] text-black hover:opacity-90 shadow-sm'
-                          : 'border border-[var(--line)] bg-[var(--bg-elev)] text-[var(--text-3)] opacity-60 cursor-not-allowed'
+                        dmPerm.blocked
+                          ? 'border border-[var(--line)] bg-[var(--bg-elev)] text-[var(--text-3)] opacity-60 cursor-not-allowed'
+                          : dmPerm.pending
+                          ? 'border border-white/[0.16] bg-white/[0.06] text-white/80 cursor-pointer'
+                          : 'bg-[#d76737] text-black hover:opacity-90 shadow-sm cursor-pointer'
                       }`}
                     >
                       <MessageCircle size={15} />
-                      <span>Написать</span>
+                      <span>
+                        {dmPerm.blocked
+                          ? 'Пользователь недоступен'
+                          : dmPerm.pending
+                          ? 'Запрос отправлен'
+                          : dmPerm.allowed
+                          ? 'Написать'
+                          : 'Запрос на переписку'}
+                      </span>
                     </button>
                   )
                 })()}
@@ -1414,9 +1479,13 @@ export function ProfileView({
           <span>
             🔥{' '}
             <strong className="font-bold text-[var(--text)]">
-              {!isOwnProfile && !foreignProfile ? '...' : profileStreak}
-            </strong>{' '}
-            дн. стрик
+              {!isOwnProfile && !foreignProfile
+                ? '...'
+                : canSeeStreak
+                ? profileStreak
+                : 'Скрыт'}
+            </strong>
+            {canSeeStreak ? ' дн. стрик' : ''}
           </span>
           {displayProfile.isAnonymous && (
             <>
@@ -1426,7 +1495,7 @@ export function ProfileView({
               </span>
             </>
           )}
-          {(isOwnProfile || foreignProfile?.privacy?.showDifficultyLevelPublicly !== false) && (
+          {!isPrivateForViewer && (isOwnProfile || foreignProfile?.privacy?.showDifficultyLevelPublicly !== false) && (
             <>
               <span>·</span>
               <DifficultyLevelBadge
@@ -1471,8 +1540,20 @@ export function ProfileView({
 
       {/* Tab Content */}
       <div className="px-4 sm:px-6">
+        {isPrivateForViewer && activeTab !== 'friends' && (
+          <div className="my-4 p-6 rounded-2xl border border-white/[0.12] bg-[#060608] text-center flex flex-col items-center gap-2.5">
+            <div className="w-11 h-11 rounded-full bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-[#d76737]">
+              <Lock size={20} />
+            </div>
+            <h3 className="text-[16px] font-bold text-white">Профиль закрыт</h3>
+            <p className="text-xs text-[#71767b] max-w-xs leading-relaxed">
+              Личные записи, благодарности и календарь доступны только друзьям. Добавь в друзья или отправь запрос на переписку.
+            </p>
+          </div>
+        )}
+
         {/* TAB 1: ЗАПИСИ */}
-        {activeTab === 'days' && (
+        {!isPrivateForViewer && activeTab === 'days' && (
           <div className="flex flex-col">
             {/* Сверху фильтры: Все дни / Только публичные */}
             <div className="flex items-center justify-between gap-2 pt-1 pb-3 border-b border-[var(--border)]">
@@ -1603,7 +1684,7 @@ export function ProfileView({
         )}
 
         {/* TAB 2: БЛАГОДАРНОСТИ */}
-        {activeTab === 'gratitudes' && (
+        {!isPrivateForViewer && activeTab === 'gratitudes' && (
           <div className="flex flex-col gap-2.5">
             {paginatedGratitudes.length === 0 ? (
               <div className="p-8 text-center rounded-2xl border border-[var(--line)] bg-[var(--surface-subtle,#16181c)] text-[var(--muted)] text-sm">
@@ -1645,7 +1726,7 @@ export function ProfileView({
         )}
 
         {/* TAB 3: КАЛЕНДАРЬ (2+ года сетка, быстрый переход, модалка 5+5) — Screen C */}
-        {activeTab === 'calendar' && (
+        {!isPrivateForViewer && activeTab === 'calendar' && (
           <div className="flex flex-col gap-4">
             <Card className="p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -1954,6 +2035,44 @@ export function ProfileView({
           onOpenProfile={(uid) => {
             setFollowModalOpen(false)
             onNavigate('profile', uid)
+          }}
+          onNotify={onNotify}
+          soundEnabled={soundEnabled}
+        />
+      )}
+
+      {/* Модальное окно запроса на переписку */}
+      {!isOwnProfile && foreignProfile && (
+        <MessageRequestModal
+          isOpen={messageRequestOpen}
+          targetUser={{
+            id: foreignProfile.id,
+            name: displayProfile.displayName,
+            username: displayProfile.username,
+            avatarUrl: avatarSrc,
+            avatarColor: displayProfile.avatarColor,
+            verified: displayProfile.verified,
+          }}
+          existingStatus={resolvePeerMessageRequestStatus(msgRequests, foreignProfile.id, storeState.blockedUserIds).status}
+          isBlocked={resolvePeerMessageRequestStatus(msgRequests, foreignProfile.id, storeState.blockedUserIds).isBlocked}
+          onClose={() => setMessageRequestOpen(false)}
+          onOpenDirectChat={(uid) => {
+            startChatWithFriend(uid, {
+              name: displayProfile.displayName,
+              username: displayProfile.username,
+              avatarUrl: avatarSrc || undefined,
+              avatarColor: displayProfile.avatarColor,
+              verified: displayProfile.verified,
+            })
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('ogonek:navigate-view', {
+                  detail: { view: 'messages', chatId: uid },
+                })
+              )
+            } else {
+              onNavigate('messages')
+            }
           }}
           onNotify={onNotify}
           soundEnabled={soundEnabled}

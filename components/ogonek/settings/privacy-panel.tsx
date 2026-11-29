@@ -105,6 +105,12 @@ const TOGGLES: {
   },
 ]
 
+const MESSAGE_AUDIENCE_OPTIONS: { id: InteractionAudience; label: string }[] = [
+  { id: 'everyone', label: 'Все' },
+  { id: 'friends', label: 'Только друзья' },
+  { id: 'nobody', label: 'Только по запросу' },
+]
+
 const AUDIENCE_3: { id: InteractionAudience; label: string }[] = [
   { id: 'everyone', label: 'Все' },
   { id: 'friends', label: 'Только друзья' },
@@ -178,9 +184,6 @@ export function PrivacyPanel({ onNotify }: Props) {
     }
   }
 
-  const currentSearchPolicy: InteractionAudience =
-    privacy.whoCanFind || (privacy.isHiddenFromSearch ? 'nobody' : 'everyone')
-
   const currentLeaderboardPolicy: InteractionAudience =
     privacy.showInLeaderboard || (privacy.hideFromLeaderboards ? 'nobody' : 'everyone')
 
@@ -200,31 +203,7 @@ export function PrivacyPanel({ onNotify }: Props) {
       {/* Персональная ссылка-приглашение в друзья */}
       <InviteLinkCard onNotify={onNotify} soundEnabled={soundEnabled} />
 
-      {/* 1. Поиск */}
-      <AudienceSegment
-        title="Кто может находить меня в поиске"
-        description="При выборе «Никто» профиль полностью скрывается из глобального поиска"
-        icon={Search}
-        value={currentSearchPolicy}
-        options={AUDIENCE_3}
-        onChange={(next) => {
-          playClick(soundEnabled)
-          updatePrivacy({
-            whoCanFind: next,
-            isHiddenFromSearch: next === 'nobody',
-            searchableByUsername: next !== 'nobody',
-          })
-          onNotify(
-            next === 'nobody'
-              ? 'Профиль скрыт из поиска'
-              : next === 'friends'
-              ? 'В поиске вас видят только друзья'
-              : 'Профиль открыт для поиска'
-          )
-        }}
-      />
-
-      {/* 2. Рейтинг */}
+      {/* 1. Рейтинг */}
       <AudienceSegment
         title="Участие в рейтинге"
         description="Управляй видимостью своего результата и стрика в таблице лидеров"
@@ -247,21 +226,32 @@ export function PrivacyPanel({ onNotify }: Props) {
         }}
       />
 
-      {/* 3. Личные сообщения */}
+      {/* 2. Личные сообщения и запросы на переписку */}
       <AudienceSegment
         title="Кто может писать мне сообщения"
-        description="При ограничении незнакомцы не смогут отправлять тебе личные сообщения"
+        description="Все — пишут сразу. Только друзья — от остальных придёт запрос на переписку. Только по запросу — друзьям и одобренным можно, новым понадобится запрос."
         icon={MessageSquare}
         value={currentMessagesPolicy}
-        options={AUDIENCE_3}
+        options={MESSAGE_AUDIENCE_OPTIONS}
         onChange={(next) => {
           playClick(soundEnabled)
           updatePrivacy({
             allowMessagesFrom: next,
             whoCanMessage: next,
             chatPolicy: next,
+            whoCanFind: 'everyone',
+            isHiddenFromSearch: false,
+            searchableByUsername: true,
           })
-          onNotify(`Личные сообщения: ${next === 'everyone' ? 'Все' : next === 'friends' ? 'Только друзья' : 'Никто'}`)
+          onNotify(
+            `Личные сообщения: ${
+              next === 'everyone'
+                ? 'Все'
+                : next === 'friends'
+                ? 'Только друзья'
+                : 'Только по запросу'
+            }`
+          )
         }}
       />
 

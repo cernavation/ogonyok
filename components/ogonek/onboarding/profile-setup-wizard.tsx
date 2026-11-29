@@ -85,7 +85,6 @@ const PRIVACY_PRESETS: Array<{
   title: string
   subtitle: string
   values: {
-    whoCanFind: InteractionAudience
     showInLeaderboard: InteractionAudience
     whoCanMessage: InteractionAudience
     allowGroupInvitesFrom: InteractionAudience
@@ -95,9 +94,8 @@ const PRIVACY_PRESETS: Array<{
   {
     id: 'private',
     title: 'Полностью приватный',
-    subtitle: 'Только для себя, скрыт в поиске и рейтинге',
+    subtitle: 'Скрывает записи и рейтинг, требует запрос на переписку. Друзья найдут тебя по нику.',
     values: {
-      whoCanFind: 'nobody',
       showInLeaderboard: 'nobody',
       whoCanMessage: 'nobody',
       allowGroupInvitesFrom: 'nobody',
@@ -107,9 +105,8 @@ const PRIVACY_PRESETS: Array<{
   {
     id: 'friends',
     title: 'Для близких (Друзья)',
-    subtitle: 'Открыт друзьям и закрытому кругу',
+    subtitle: 'Записи и рейтинг для друзей, от остальных — запрос на переписку. Виден в поиске по нику.',
     values: {
-      whoCanFind: 'friends',
       showInLeaderboard: 'friends',
       whoCanMessage: 'friends',
       allowGroupInvitesFrom: 'friends',
@@ -119,9 +116,8 @@ const PRIVACY_PRESETS: Array<{
   {
     id: 'public',
     title: 'Публичный',
-    subtitle: 'Открытый профиль и участие в рейтинге',
+    subtitle: 'Открытый профиль, участие в рейтинге и свободные сообщения от всех.',
     values: {
-      whoCanFind: 'everyone',
       showInLeaderboard: 'everyone',
       whoCanMessage: 'everyone',
       allowGroupInvitesFrom: 'everyone',
@@ -214,10 +210,7 @@ export function ProfileSetupWizard({
     Math.max(1, Math.min(5, Number(profile.difficultyLevel || profile.level || 3)))
   )
 
-  // Step 3 privacy settings
-  const [whoCanFind, setWhoCanFind] = useState<InteractionAudience>(
-    privacy.whoCanFind || 'everyone'
-  )
+  // Step 3 privacy settings (профиль всегда виден в поиске по нику — скрываются только записи, рейтинг и ЛС)
   const [showInLeaderboard, setShowInLeaderboard] = useState<InteractionAudience>(
     privacy.showInLeaderboard || 'everyone'
   )
@@ -249,7 +242,7 @@ export function ProfileSetupWizard({
     for (const preset of PRIVACY_PRESETS) {
       const v = preset.values
       if (
-        v.whoCanFind === whoCanFind &&
+        v.showInLeaderboard === showInLeaderboard &&
         v.showInLeaderboard === showInLeaderboard &&
         v.whoCanMessage === whoCanMessage &&
         v.allowGroupInvitesFrom === allowGroupInvitesFrom &&
@@ -260,7 +253,6 @@ export function ProfileSetupWizard({
     }
     return null
   }, [
-    whoCanFind,
     showInLeaderboard,
     whoCanMessage,
     allowGroupInvitesFrom,
@@ -284,7 +276,6 @@ export function ProfileSetupWizard({
     const preset = PRIVACY_PRESETS.find((p) => p.id === presetId)
     if (!preset) return
     playClick(soundEnabled)
-    setWhoCanFind(preset.values.whoCanFind)
     setShowInLeaderboard(preset.values.showInLeaderboard)
     setWhoCanMessage(preset.values.whoCanMessage)
     setAllowGroupInvitesFrom(preset.values.allowGroupInvitesFrom)
@@ -337,9 +328,9 @@ export function ProfileSetupWizard({
 
     const privacyPatch: Partial<PrivacySettings> = {
       profileVisibility: defaultDayVisibility === 'private' ? 'private' : 'public',
-      whoCanFind,
-      isHiddenFromSearch: whoCanFind === 'nobody',
-      searchableByUsername: whoCanFind !== 'nobody',
+      whoCanFind: 'everyone',
+      isHiddenFromSearch: false,
+      searchableByUsername: true,
       showInLeaderboard,
       hideFromLeaderboards: showInLeaderboard === 'nobody',
       whoCanMessage,
@@ -370,8 +361,8 @@ export function ProfileSetupWizard({
           level,
           difficulty_level: level,
           level_changes_used: 0,
-          who_can_find: whoCanFind,
-          is_hidden_from_search: whoCanFind === 'nobody',
+          who_can_find: 'everyone',
+          is_hidden_from_search: false,
           show_in_leaderboard: showInLeaderboard,
           in_leaderboard: showInLeaderboard !== 'nobody',
           who_can_message: whoCanMessage,
@@ -1031,18 +1022,8 @@ export function ProfileSetupWizard({
                         })}
                       </div>
 
-                      {/* 5 точных пунктов */}
+                      {/* 4 точных пункта */}
                       <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.1] px-4 py-1.5">
-                        <SegmentedPillRow
-                          label="Кто может находить меня в поиске"
-                          value={whoCanFind}
-                          onChange={setWhoCanFind}
-                          options={[
-                            { id: 'everyone', label: 'Все' },
-                            { id: 'friends', label: 'Только друзья' },
-                            { id: 'nobody', label: 'Никто' },
-                          ]}
-                        />
                         <SegmentedPillRow
                           label="Отображение в рейтинге"
                           value={showInLeaderboard}
@@ -1060,7 +1041,7 @@ export function ProfileSetupWizard({
                           options={[
                             { id: 'everyone', label: 'Все' },
                             { id: 'friends', label: 'Только друзья' },
-                            { id: 'nobody', label: 'Только по приглашению' },
+                            { id: 'nobody', label: 'Только по запросу' },
                           ]}
                         />
                         <SegmentedPillRow

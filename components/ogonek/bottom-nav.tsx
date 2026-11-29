@@ -6,6 +6,7 @@ import { totalUnread } from '@/lib/ogonek/messenger'
 import { playClick } from '@/lib/ogonek/sound'
 import type { ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { useMessageRequests } from '@/lib/ogonek/message-requests-client'
 import { UserAvatar } from './ui'
 
 const ITEMS = [
@@ -22,7 +23,11 @@ type Props = {
 
 export function BottomNav({ view, onNavigate, onCompose }: Props) {
   const { state, currentUser } = useOgonekStore()
-  const unread = Math.max(state.unreadChatCount ?? 0, totalUnread(state.chatThreads ?? {}))
+  const activeId_ = currentUser?.id || state.auth?.activeAccountId || null
+  const msgRequests = useMessageRequests(activeId_)
+  const unread =
+    Math.max(state.unreadChatCount ?? 0, totalUnread(state.chatThreads ?? {})) +
+    msgRequests.incoming.length
 
   // Determine active state: profile/vault/intentions/analytics/leaderboard/settings/premium map to closest or none
   const activeId: ViewId =

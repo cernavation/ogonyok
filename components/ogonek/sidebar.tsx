@@ -23,6 +23,7 @@ import { totalUnread } from '@/lib/ogonek/messenger'
 import { playClick } from '@/lib/ogonek/sound'
 import type { ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { useMessageRequests } from '@/lib/ogonek/message-requests-client'
 import { Tooltip } from './tooltip'
 import { UserAvatar } from './ui'
 
@@ -305,7 +306,10 @@ export function Sidebar({
   isCollapsed: propIsCollapsed,
 }: Props) {
   const { state, signOut, currentUser } = useOgonekStore()
-  const unread = Math.max(state.unreadChatCount ?? 0, totalUnread(state.chatThreads ?? {}))
+  const msgRequests = useMessageRequests(currentUser?.id || state.auth?.activeAccountId)
+  const unread =
+    Math.max(state.unreadChatCount ?? 0, totalUnread(state.chatThreads ?? {})) +
+    msgRequests.incoming.length
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 

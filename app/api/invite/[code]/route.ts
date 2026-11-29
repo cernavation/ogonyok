@@ -60,7 +60,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
           .eq('following_id', viewerId)
           .maybeSingle(),
         supabase
-          .from('user_blocks')
+          .from('blocks')
           .select('id')
           .or(
             `and(blocker_id.eq.${viewerId},blocked_id.eq.${inviter.id}),and(blocker_id.eq.${inviter.id},blocked_id.eq.${viewerId})`

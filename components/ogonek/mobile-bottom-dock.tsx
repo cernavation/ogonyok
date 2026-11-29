@@ -25,6 +25,7 @@ import { getFeedUnreadSummary } from '@/lib/ogonek/social'
 import { playClick } from '@/lib/ogonek/sound'
 import type { ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { useMessageRequests } from '@/lib/ogonek/message-requests-client'
 import { ExpandableTabs, type ExpandableTabsItem } from '@/components/ui/be-ui-expandable-tabs'
 
 type FeedTab = 'Мои гордости' | 'Друзья' | 'Подписки'
@@ -106,10 +107,12 @@ export function MobileBottomDock({
   const [friendsUnread, setFriendsUnread] = useState(0)
 
   const currentUserId = currentUser?.id || state.auth?.activeAccountId || null
-  const unreadChats = Math.max(
-    state.unreadChatCount ?? 0,
-    totalUnread(state.chatThreads ?? {})
-  )
+  const msgRequests = useMessageRequests(currentUserId)
+  const unreadChats =
+    Math.max(
+      state.unreadChatCount ?? 0,
+      totalUnread(state.chatThreads ?? {})
+    ) + msgRequests.incoming.length
   const activeChatId = state.chatActiveFriendId ?? null
 
   // Collapse island whenever dock becomes hidden

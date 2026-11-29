@@ -1,25 +1,46 @@
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase/server'
-import { canFindProfileInSearch } from '@/lib/ogonek/privacy'
+import {
+  canFindProfileInSearch,
+  canSeeStreakForViewer,
+  isProfilePrivateForViewer,
+  resolveAllowMessagesFrom,
+} from '@/lib/ogonek/privacy'
 import { normalizeSearchQuery, type SocialUser, type FriendshipStatus } from '@/lib/ogonek/social'
 import { FALLBACK_SEED_PROFILES } from '@/lib/supabase/api'
 
-async function loadMutualFriendIds(supabase: any, viewerId: string | null): Promise<Set<string>> {
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+async function loadMutualAndBlockSets(
+  supabase: any,
+  viewerId: string | null
+): Promise<{ mutualSet: Set<string>; blockedSet: Set<string> }> {
   const mutualSet = new Set<string>()
-  if (!supabase || !viewerId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(viewerId)) {
-    return mutualSet
+  const blockedSet = new Set<string>()
+  if (!supabase || !viewerId || !UUID_REGEX.test(viewerId)) {
+    return { mutualSet, blockedSet }
   }
   try {
-    const [{ data: outRows }, { data: inRows }] = await Promise.all([
-      supabase.from('follows').select('following_id').eq('follower_id', viewerId),
-      supabase.from('follows').select('follower_id').eq('following_id', viewerId),
-    ])
+    const [{ data: outRows }, { data: inRows }, { data: myBlocks }, { data: blockedMe }] =
+      await Promise.all([
+        supabase.from('follows').select('following_id').eq('follower_id', viewerId),
+        supabase.from('follows').select('follower_id').eq('following_id', viewerId),
+        supabase.from('blocks').select('blocked_id').eq('blocker_id', viewerId),
+        supabase.from('blocks').select('blocker_id').eq('blocked_id', viewerId),
+      ])
+
     const outSet = new Set<string>((outRows || []).map((r: any) => String(r.following_id)))
     for (const r of inRows || []) {
       if (outSet.has(String((r as any).follower_id))) mutualSet.add(String((r as any).follower_id))
     }
+    for (const b of myBlocks || []) {
+      if ((b as any).blocked_id) blockedSet.add(String((b as any).blocked_id))
+    }
+    for (const b of blockedMe || []) {
+      if ((b as any).blocker_id) blockedSet.add(String((b as any).blocker_id))
+    }
   } catch {}
-  return mutualSet
+  return { mutualSet, blockedSet }
 }
 
 export async function GET(request: Request) {
@@ -32,68 +53,12 @@ export async function GET(request: Request) {
   const { clean, spaceless, words } = normalizeSearchQuery(rawQuery)
   const supabase = getServerSupabase()
 
-  // 1. Попытка вызвать RPC search_profiles_v2 (с дофильтрацией скрытых профилей)
-  if (supabase) {
-    try {
-      const { data, error } = await supabase.rpc('search_profiles_v2', {
-        search_query: rawQuery,
-        page_limit: limit,
-        page_offset: offset,
-        viewer_id: viewerId || undefined,
-      })
-
-      if (!error && Array.isArray(data)) {
-        const ids = data.map((r: any) => r.id).filter(Boolean)
-        const privacyById = new Map<string, any>()
-        const [privacyRowsRes, mutualSet] = await Promise.all([
-          ids.length > 0
-            ? supabase
-                .from('profiles')
-                .select('id, is_anonymous, is_hidden_from_search, who_can_find, privacy')
-                .in('id', ids)
-            : Promise.resolve({ data: [] as any[] }),
-          loadMutualFriendIds(supabase, viewerId),
-        ])
-        for (const row of privacyRowsRes.data || []) {
-          privacyById.set(row.id, row)
-        }
-
-        const visibleRows = data.filter((r: any) => {
-          const pRow = privacyById.get(r.id) || r
-          return canFindProfileInSearch({
-            viewerId,
-            targetProfile: pRow,
-            isMutualFriend: mutualSet.has(String(r.id)) || r.friendship_status === 'accepted',
-          })
-        })
-
-        const users: SocialUser[] = visibleRows.map((r: any) => ({
-          id: r.id,
-          username: r.username,
-          displayName: r.display_name || `@${r.username}`,
-          avatarUrl: r.avatar_url,
-          bio: r.bio || '',
-          city: r.city || '',
-          streak: Number(r.streak || 0),
-          verified: Boolean(r.verified),
-          isFounder: Boolean(r.is_founder),
-          difficultyLevel: Number(r.difficulty_level || 1),
-          friendshipStatus: (r.friendship_status as FriendshipStatus) || 'none',
-          isRequester: Boolean(r.is_requester),
-          isFollowing: Boolean(r.is_following),
-        }))
-
-        return NextResponse.json({ users, total: users.length })
-      }
-    } catch {}
-  }
-
-  // 2. Fallback SQL-запрос через profiles
+  // 1. Поиск в SQL `profiles` напрямую (гарантирует видимость ВСЕХ не-заблокированных пользователей без устаревших RPC фильтров)
   if (supabase) {
     try {
       let queryBuilder = supabase.from('profiles').select('*')
 
-      if (viewerId) {
+      if (viewerId && UUID_REGEX.test(viewerId)) {
         queryBuilder = queryBuilder.neq('id', viewerId)
       }
 
@@ -107,18 +72,28 @@ export async function GET(request: Request) {
         }
       }
 
-      const { data: profiles, error } = await queryBuilder
-        .order('streak_count', { ascending: false })
-        .range(offset, offset + limit - 1)
+      const [{ data: profiles, error }, { blockedSet }] = await Promise.all([
+        queryBuilder.order('updated_at', { ascending: false }).range(offset, offset + limit - 1),
+        loadMutualAndBlockSets(supabase, viewerId),
+      ])
 
       if (!error && Array.isArray(profiles)) {
-        // Подгружаем реальные подписки из `follows` и заявки из `friendships`
-        const targetIds = profiles.map((p) => p.id)
+        const filteredByQuery = profiles.filter((p) => {
+          if (viewerId && !UUID_REGEX.test(viewerId) && p.username?.toLowerCase() === viewerId.toLowerCase()) {
+            return false
+          }
+          return canFindProfileInSearch({
+            viewerId,
+            targetProfile: p,
+            isBlocked: blockedSet.has(String(p.id)),
+          })
+        })
+
         let friendshipsMap: Record<string, { status: string; isRequester: boolean }> = {}
         const myFollowingSet = new Set<string>()
         const myFollowersSet = new Set<string>()
 
-        if (viewerId && targetIds.length > 0) {
+        if (viewerId && UUID_REGEX.test(viewerId) && filteredByQuery.length > 0) {
           try {
             const [followingRes, followersRes, fRes] = await Promise.all([
               supabase.from('follows').select('following_id').eq('follower_id', viewerId),
@@ -148,16 +123,7 @@ export async function GET(request: Request) {
           } catch {}
         }
 
-        const visibleProfiles = profiles.filter((p) => {
-          const isMutual = myFollowingSet.has(p.id) && myFollowersSet.has(p.id)
-          return canFindProfileInSearch({
-            viewerId,
-            targetProfile: p,
-            isMutualFriend: isMutual,
-          })
-        })
-
-        const users: SocialUser[] = visibleProfiles.map((p) => {
+        const users: SocialUser[] = filteredByQuery.map((p) => {
           const isFollowing = myFollowingSet.has(p.id)
           const isFollower = myFollowersSet.has(p.id)
           const isMutual = isFollowing && isFollower
@@ -174,21 +140,35 @@ export async function GET(request: Request) {
             }
           }
 
+          const isPrivate = isProfilePrivateForViewer({
+            viewerId,
+            targetProfile: p,
+            isMutualFriend: isMutual,
+          })
+          const showStreak = canSeeStreakForViewer({
+            viewerId,
+            targetProfile: p,
+            isMutualFriend: isMutual,
+          })
+
           return {
             id: p.id,
             username: p.username,
             displayName: p.display_name || `@${p.username}`,
             avatarUrl: p.avatar_image || p.avatar_url || null,
             avatarColor: p.avatar_color || '#d76737',
-            bio: p.bio || '',
-            city: p.city || '',
-            streak: Number(p.streak_count ?? p.streak ?? 0),
+            bio: isPrivate ? '' : p.bio || '',
+            city: isPrivate ? '' : p.city || '',
+            streak: showStreak ? Number(p.streak_count ?? p.streak ?? 0) : 0,
+            streakHidden: !showStreak,
+            isPrivate,
             verified: Boolean(p.verified),
             isFounder: Boolean(p.is_founder),
-            difficultyLevel: Number(p.level ?? p.difficulty_level ?? 1),
+            difficultyLevel: isPrivate ? undefined : Number(p.level ?? p.difficulty_level ?? 1),
             friendshipStatus,
             isRequester: fInfo?.isRequester ?? false,
             isFollowing,
+            allowMessagesFrom: resolveAllowMessagesFrom(p),
           }
         })
 
@@ -197,7 +177,7 @@ export async function GET(request: Request) {
     } catch {}
   }
 
-  // 3. Fallback через FALLBACK_SEED_PROFILES (для оффлайн/тестовой среды)
+  // 2. Fallback через FALLBACK_SEED_PROFILES (для оффлайн/тестовой среды)
   const matched = FALLBACK_SEED_PROFILES.filter((seed) => {
     if (viewerId && seed.id === viewerId) return false
     if (!clean) return true
@@ -216,6 +196,7 @@ export async function GET(request: Request) {
     username: s.username,
     displayName: s.display_name,
     avatarUrl: s.avatar_url,
+    avatarColor: s.avatar_color || '#d76737',
     bio: s.bio || '',
     city: s.city || '',
     streak: s.streak_count ?? 0,
@@ -223,6 +204,7 @@ export async function GET(request: Request) {
     isFounder: false,
     difficultyLevel: s.level ?? 1,
     friendshipStatus: 'none',
+    allowMessagesFrom: resolveAllowMessagesFrom(s),
   }))
 
   return NextResponse.json({ users, total: users.length })

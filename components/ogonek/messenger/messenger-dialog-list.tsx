@@ -47,6 +47,7 @@ import { VerifiedBadge } from '../ui'
 import { ChatContextMenu, type ContextMenuItem } from './chat-context-menu'
 import { getCachedProfileSync, getProfile } from '@/lib/supabase/api'
 import { getInitials } from '@/lib/ogonek/initials'
+import { useMessageRequests } from '@/lib/ogonek/message-requests-client'
 
 type Props = {
   activeThreadId: string | null
@@ -100,6 +101,7 @@ export function MessengerDialogList({
 
   const [searchQuery, setSearchQuery] = useState('')
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
+  const [requestsInboxOpen, setRequestsInboxOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState<{
     x: number
     y: number
@@ -110,6 +112,16 @@ export function MessengerDialogList({
 
   const allThreadIds = useMemo(() => Object.keys(threads || {}), [threads])
   const currentUserId = state.auth?.activeAccountId || currentUser?.id || null
+  const msgRequests = useMessageRequests(currentUserId)
+  const incomingRequests = msgRequests.incoming
+
+  useEffect(() => {
+    if (activeThreadId?.startsWith('req:') && incomingRequests.length > 0) {
+      setRequestsInboxOpen(true)
+    } else if (incomingRequests.length === 0 && requestsInboxOpen) {
+      setRequestsInboxOpen(false)
+    }
+  }, [activeThreadId, incomingRequests.length, requestsInboxOpen])
 
   // Единожды за сеанс (или при смене списка чатов) подтягиваем свежие данные профилей из `public.profiles`
   // (чтобы смена фото, avatar_color или verified другим пользователем сразу обновлялась без устаревшего peerMeta)
@@ -392,7 +404,102 @@ export function MessengerDialogList({
         </div>
       </div>
 
-      {/* 3. Список диалогов: строки по 84px с аватарами 56px */}
+      {/* Плашка входящих запросов на переписку */}
+      {!requestsInboxOpen && incomingRequests.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            playClick(soundEnabled)
+            setRequestsInboxOpen(true)
+          }}
+          className="w-full px-3.5 sm:px-4 py-3 border-b border-[var(--border)] bg-[#0c0c10] hover:bg-white/[0.04] flex items-center justify-between gap-3 transition-colors text-left cursor-pointer shrink-0"
+          data-testid="message-requests-banner"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-[#d76737]/15 border border-[#d76737]/35 flex items-center justify-center text-[#d76737] shrink-0">
+              <MessageSquare size={18} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[14px] font-bold text-white truncate">
+                Запросы на переписку
+              </p>
+              <p className="text-[12px] text-white/55 truncate">
+                Новые входящие запросы ожидают решения
+              </p>
+            </div>
+          </div>
+
+          <span className="min-w-[24px] h-[24px] px-2 rounded-full bg-[#d76737] text-black text-[12px] font-extrabold flex items-center justify-center shrink-0 shadow-sm">
+            {incomingRequests.length > 99 ? '99+' : incomingRequests.length}
+          </span>
+        </button>
+      )}
+
+      {requestsInboxOpen ? (
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#060608]">
+          <div className="px-3.5 py-2.5 border-b border-white/[0.1] flex items-center justify-between gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                playClick(soundEnabled)
+                setRequestsInboxOpen(false)
+              }}
+              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white/80 hover:text-white cursor-pointer"
+            >
+              <ArrowLeft size={16} />
+              <span>К чатам</span>
+            </button>
+            <span className="text-[12px] font-bold text-[#d76737]">
+              Запросы ({incomingRequests.length})
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-white/[0.08]">
+            {incomingRequests.map((req) => {
+              const reqThreadId = `req:${req.id}`
+              const isSelected = activeThreadId === reqThreadId
+              return (
+                <button
+                  key={req.id}
+                  type="button"
+                  onClick={() => {
+                    playClick(soundEnabled)
+                    onSelectThread(reqThreadId)
+                  }}
+                  className={`w-full px-4 py-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                    isSelected ? 'bg-white/[0.07]' : 'hover:bg-white/[0.04]'
+                  }`}
+                  data-request-id={req.id}
+                >
+                  <ChatAvatar
+                    friendId={req.senderId}
+                    fallbackAvatar={req.peer.avatarUrl}
+                    fallbackName={req.peer.name}
+                    size={48}
+                    ringColor="#060608"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="text-[14px] font-bold text-white truncate flex items-center gap-1">
+                        <span className="truncate">{req.peer.name}</span>
+                        {req.peer.verified && <VerifiedBadge size="xs" />}
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#d76737] shrink-0">
+                        Запрос
+                      </span>
+                    </div>
+                    <p className="text-[12px] text-white/50 truncate">@{req.peer.username}</p>
+                    <p className="text-[13px] text-white/75 truncate mt-0.5">
+                      {req.introText || 'Хочет начать переписку'}
+                    </p>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ) : (
+      /* 3. Список диалогов: строки по 84px с аватарами 56px */
       <div className="flex-1 overflow-y-auto no-scrollbar divide-y divide-[var(--border)]/60" role="list">
         {filteredThreads.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center p-8 text-center text-[var(--text-2)]">
@@ -567,6 +674,7 @@ export function MessengerDialogList({
           })
         )}
       </div>
+      )}
 
       {contextMenu && (
         <ChatContextMenu

@@ -49,6 +49,11 @@ import {
 } from '@/lib/ogonek/messenger'
 import { isFounderUser, PRIDAY_QUICK_ACTIONS } from '@/lib/ogonek/priday-system-chat'
 import { canMessageUser } from '@/lib/ogonek/privacy'
+import {
+  resolvePeerMessageRequestStatus,
+  useMessageRequests,
+} from '@/lib/ogonek/message-requests-client'
+import { MessageRequestModal } from './message-request-modal'
 import { resolveEmojiChar } from '@/lib/ogonek/reactions'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import type {
@@ -210,6 +215,7 @@ export function MessengerChatPane({
   const [broadcastConfirmOpen, setBroadcastConfirmOpen] = useState(false)
   const [broadcastSending, setBroadcastSending] = useState(false)
   const [isCompactMobile, setIsCompactMobile] = useState(false)
+  const [requestModalOpen, setRequestModalOpen] = useState(false)
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return
@@ -311,17 +317,55 @@ export function MessengerChatPane({
     }
   }, [targetPeerId, isGroup, isSaved, isPriday])
 
+  const msgRequests = useMessageRequests(currentUserId)
+  const peerReqInfo = resolvePeerMessageRequestStatus(msgRequests, targetPeerId, state.blockedUserIds)
+
   const dmPermission = useMemo(() => {
-    if (isGroup || isSaved || isPriday || !targetPeerId || !activePeerProfile) {
-      return { allowed: true as const, policy: 'everyone' as const }
+    if (isGroup || isSaved || isPriday || !targetPeerId) {
+      return {
+        allowed: true as const,
+        canRequest: false as const,
+        mode: 'direct' as const,
+        policy: 'everyone' as const,
+      }
+    }
+    if (peerReqInfo.isBlocked) {
+      return {
+        allowed: false as const,
+        canRequest: false as const,
+        blocked: true as const,
+        mode: 'blocked' as const,
+        policy: 'everyone' as const,
+        reason: 'Пользователь недоступен',
+      }
+    }
+    if (!activePeerProfile) {
+      return {
+        allowed: true as const,
+        canRequest: false as const,
+        mode: 'direct' as const,
+        policy: 'everyone' as const,
+      }
     }
     const isMutualFriend = (state.friendIds ?? []).includes(targetPeerId)
     return canMessageUser({
       viewerId: currentUserId,
       targetProfile: activePeerProfile,
       isMutualFriend,
+      messageRequestStatus: peerReqInfo.status,
+      isBlocked: peerReqInfo.isBlocked,
     })
-  }, [isGroup, isSaved, isPriday, targetPeerId, activePeerProfile, state.friendIds, currentUserId])
+  }, [
+    isGroup,
+    isSaved,
+    isPriday,
+    targetPeerId,
+    activePeerProfile,
+    state.friendIds,
+    currentUserId,
+    peerReqInfo.status,
+    peerReqInfo.isBlocked,
+  ])
 
   // Активировать поле ввода сообщения при открытии чата
   useEffect(() => {
@@ -1653,9 +1697,23 @@ export function MessengerChatPane({
 
           {/* Строка ввода или блокировка по приватности */}
           {!dmPermission.allowed ? (
-            <div className="w-full py-3 px-4 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)] text-center text-xs text-[var(--text-2)] font-medium flex items-center justify-center gap-2 select-none shadow-sm">
-              <span>🔒</span>
-              <span>{dmPermission.reason}</span>
+            <div className="w-full py-2.5 px-4 rounded-2xl bg-[#060608] border border-white/[0.12] text-xs text-white/80 font-medium flex items-center justify-between gap-3 select-none shadow-sm">
+              <span className="truncate">
+                {dmPermission.blocked
+                  ? 'Пользователь недоступен'
+                  : dmPermission.pending
+                  ? 'Запрос отправлен · ждём ответа'
+                  : dmPermission.reason || 'У пользователя ограничены входящие сообщения — отправь запрос на переписку.'}
+              </span>
+              {!dmPermission.blocked && !dmPermission.pending && targetPeerId && (
+                <button
+                  type="button"
+                  onClick={() => setRequestModalOpen(true)}
+                  className="shrink-0 h-8 px-3.5 rounded-full bg-[#d76737] hover:bg-[#e17445] text-black font-bold text-xs cursor-pointer transition-colors"
+                >
+                  Запрос на переписку
+                </button>
+              )}
             </div>
           ) : isGroup && thread?.groupMeta?.adminsOnly && !isMeAdmin ? (
             <div className="w-full py-3 px-4 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)] text-center text-xs text-[var(--text-2)] font-medium flex items-center justify-center gap-2 select-none shadow-sm">
@@ -2291,6 +2349,36 @@ export function MessengerChatPane({
           onClose={() => setScheduledModalOpen(false)}
           soundEnabled={soundEnabled}
           onNotify={onNotify}
+        />
+      )}
+
+      {/* Модальное окно запроса на переписку */}
+      {!isGroup && !isSaved && !isPriday && targetPeerId && (
+        <MessageRequestModal
+          isOpen={requestModalOpen}
+          targetUser={{
+            id: targetPeerId,
+            name: title,
+            username: activePeerProfile?.username || friend?.username || thread?.peerMeta?.username || '',
+            avatarUrl:
+              activePeerProfile?.avatar_image ||
+              activePeerProfile?.avatar_url ||
+              friend?.avatarUrl ||
+              thread?.peerMeta?.avatarUrl ||
+              null,
+            avatarColor:
+              activePeerProfile?.avatar_color ||
+              friend?.avatarColor ||
+              thread?.peerMeta?.avatarColor ||
+              '#d76737',
+            verified: Boolean(activePeerProfile?.verified ?? friend?.verified ?? thread?.peerMeta?.verified),
+          }}
+          existingStatus={peerReqInfo.status}
+          isBlocked={peerReqInfo.isBlocked}
+          onClose={() => setRequestModalOpen(false)}
+          onOpenDirectChat={() => setRequestModalOpen(false)}
+          onNotify={onNotify}
+          soundEnabled={soundEnabled}
         />
       )}
     </div>

@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
   try {
     // Проверяем блокировки в обе стороны
     const { data: blockRow } = await supabase
-      .from('user_blocks')
+      .from('blocks')
       .select('id')
       .or(
         `and(blocker_id.eq.${viewerId},blocked_id.eq.${inviter.id}),and(blocker_id.eq.${inviter.id},blocked_id.eq.${viewerId})`

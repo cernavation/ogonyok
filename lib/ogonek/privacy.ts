@@ -131,16 +131,8 @@ export function sanitizePrivacySettings(value: unknown): PrivacySettings {
   const bool = (raw: unknown, fallback: boolean): boolean =>
     typeof raw === 'boolean' ? raw : fallback
 
-  const isHiddenFromSearch =
-    typeof v.isHiddenFromSearch === 'boolean'
-      ? v.isHiddenFromSearch
-      : v.whoCanFind === 'nobody' || v.searchableByUsername === false
-
-  const whoCanFind: InteractionAudience = isHiddenFromSearch
-    ? 'nobody'
-    : v.whoCanFind === 'friends'
-    ? 'friends'
-    : 'everyone'
+  // Этап 2: глобальный поиск всегда открыт (скрытие профилей из поиска отключено)
+  const whoCanFind: InteractionAudience = 'everyone'
 
   const rawMessagesAudience =
     v.allowMessagesFrom === 'everyone' || v.allowMessagesFrom === 'friends' || v.allowMessagesFrom === 'nobody'
@@ -186,14 +178,14 @@ export function sanitizePrivacySettings(value: unknown): PrivacySettings {
     whoCanFind,
     whoCanMessage,
     whoCanSeeOnline,
-    isHiddenFromSearch: whoCanFind === 'nobody',
+    isHiddenFromSearch: false,
     allowMessagesFrom,
     allowGroupInvitesFrom,
     showInLeaderboard,
     showStreakPublicly: bool(v.showStreakPublicly, DEFAULT_PRIVACY.showStreakPublicly),
     showBadgesPublicly: bool(v.showBadgesPublicly, DEFAULT_PRIVACY.showBadgesPublicly),
     showDifficultyLevelPublicly: bool(v.showDifficultyLevelPublicly, DEFAULT_PRIVACY.showDifficultyLevelPublicly ?? true),
-    searchableByUsername: whoCanFind !== 'nobody',
+    searchableByUsername: true,
     hideFromLeaderboards,
     defaultDayVisibility,
     defaultGroupId:
@@ -259,40 +251,73 @@ export type PrivacyProfileLike = {
   allow_group_invites_from?: string | null
   show_in_leaderboard?: string | null
   in_leaderboard?: boolean | null
+  default_visibility?: string | null
+  default_day_visibility?: string | null
   privacy?: Record<string, any> | null
 }
 
-/** Возвращает политику видимости в поиске ('everyone' | 'friends' | 'nobody') */
-export function resolveWhoCanFind(profile: PrivacyProfileLike | null | undefined): InteractionAudience {
-  if (!profile) return 'everyone'
-  if (profile.is_anonymous === true || profile.privacy?.is_anonymous === true) return 'nobody'
-  if (profile.is_hidden_from_search === true || profile.privacy?.isHiddenFromSearch === true) return 'nobody'
-  const candidate = profile.who_can_find ?? profile.privacy?.whoCanFind
-  if (candidate === 'nobody' || candidate === 'friends' || candidate === 'everyone') {
-    return candidate
-  }
-  if (profile.privacy?.searchableByUsername === false) return 'nobody'
+/** Глобальный поиск открыт для всех (скрытия профиля из поиска больше нет) */
+export function resolveWhoCanFind(_profile: PrivacyProfileLike | null | undefined): InteractionAudience {
   return 'everyone'
 }
 
-/** Скрыт ли профиль из раздела «Поиск» и рекомендаций («Скрытая личность») */
-export function isProfileHiddenFromSearch(profile: PrivacyProfileLike | null | undefined): boolean {
-  return resolveWhoCanFind(profile) === 'nobody'
+/** Скрытие из глобального поиска отключено: видимость регулируется только ЧС (`public.blocks`) */
+export function isProfileHiddenFromSearch(_profile: PrivacyProfileLike | null | undefined): boolean {
+  return false
 }
 
-/** Может ли viewerId найти targetProfile через поиск */
+/** Каждый зарегистрированный пользователь виден в глобальном поиске, если нет взаимной блокировки */
 export function canFindProfileInSearch(input: {
+  viewerId?: string | null
+  targetProfile: PrivacyProfileLike | null | undefined
+  isMutualFriend?: boolean
+  isBlocked?: boolean
+}): boolean {
+  const { viewerId, targetProfile, isBlocked = false } = input
+  if (!targetProfile || isBlocked) return false
+  if (viewerId && targetProfile.id && viewerId === targetProfile.id) return true
+  return true
+}
+
+/** Скрывает ли профиль личные записи/подробности от не-друзей (закрытый/приватный аккаунт) */
+export function isProfilePrivateForViewer(input: {
   viewerId?: string | null
   targetProfile: PrivacyProfileLike | null | undefined
   isMutualFriend: boolean
 }): boolean {
   const { viewerId, targetProfile, isMutualFriend } = input
   if (!targetProfile) return false
+  if (viewerId && targetProfile.id && viewerId === targetProfile.id) return false
+  if (isMutualFriend) return false
+
+  const defVis =
+    targetProfile.default_visibility ??
+    targetProfile.default_day_visibility ??
+    targetProfile.privacy?.defaultDayVisibility
+  return (
+    targetProfile.is_anonymous === true ||
+    targetProfile.privacy?.is_anonymous === true ||
+    targetProfile.privacy?.profileVisibility === 'private' ||
+    defVis === 'private'
+  )
+}
+
+/** Видит ли viewerId стрик профиля targetProfile */
+export function canSeeStreakForViewer(input: {
+  viewerId?: string | null
+  targetProfile: PrivacyProfileLike | null | undefined
+  isMutualFriend: boolean
+}): boolean {
+  const { viewerId, targetProfile, isMutualFriend } = input
+  if (!targetProfile) return true
   if (viewerId && targetProfile.id && viewerId === targetProfile.id) return true
-  const policy = resolveWhoCanFind(targetProfile)
-  if (policy === 'nobody') return false
-  if (policy === 'friends') return isMutualFriend
-  return true
+  if (isMutualFriend) {
+    return targetProfile.privacy?.showStreakPublicly !== false
+  }
+  if (isProfilePrivateForViewer({ viewerId, targetProfile, isMutualFriend })) {
+    return false
+  }
+  return targetProfile.privacy?.showStreakPublicly !== false
 }
 
 /** Возвращает политику участия в рейтинге ('everyone' | 'friends' | 'nobody') */
@@ -375,35 +400,75 @@ export function resolveAllowGroupInvitesFrom(profile: PrivacyProfileLike | null 
   return 'friends'
 }
 
-/** Проверяет, может ли viewerId написать личное сообщение targetProfile */
+export type MessageRequestStatus = 'none' | 'pending' | 'accepted' | 'rejected'
+
+export type MessagePermissionResult = {
+  allowed: boolean
+  canRequest: boolean
+  blocked?: boolean
+  pending?: boolean
+  mode: 'direct' | 'request_required' | 'pending_outgoing' | 'blocked'
+  policy: InteractionAudience
+  reason?: string
+}
+
+/** Проверяет, может ли viewerId написать личное сообщение targetProfile или отправить запрос на переписку */
 export function canMessageUser(input: {
   viewerId?: string | null
   targetProfile: PrivacyProfileLike | null | undefined
   isMutualFriend: boolean
-}): { allowed: boolean; policy: InteractionAudience; reason?: string } {
-  const { viewerId, targetProfile, isMutualFriend } = input
+  messageRequestStatus?: MessageRequestStatus | null
+  isBlocked?: boolean
+}): MessagePermissionResult {
+  const {
+    viewerId,
+    targetProfile,
+    isMutualFriend,
+    messageRequestStatus = 'none',
+    isBlocked = false,
+  } = input
+  const policy = resolveAllowMessagesFrom(targetProfile)
+
+  if (isBlocked) {
+    return {
+      allowed: false,
+      canRequest: false,
+      blocked: true,
+      mode: 'blocked',
+      policy,
+      reason: 'Пользователь недоступен',
+    }
+  }
   if (!targetProfile) {
-    return { allowed: true, policy: 'everyone' }
+    return { allowed: true, canRequest: false, mode: 'direct', policy: 'everyone' }
   }
   if (viewerId && targetProfile.id && viewerId === targetProfile.id) {
-    return { allowed: true, policy: 'everyone' }
+    return { allowed: true, canRequest: false, mode: 'direct', policy: 'everyone' }
   }
-  const policy = resolveAllowMessagesFrom(targetProfile)
-  if (policy === 'nobody') {
+  if (isMutualFriend || messageRequestStatus === 'accepted' || policy === 'everyone') {
+    return { allowed: true, canRequest: false, mode: 'direct', policy }
+  }
+  if (messageRequestStatus === 'pending') {
     return {
       allowed: false,
+      canRequest: false,
+      pending: true,
+      mode: 'pending_outgoing',
       policy,
-      reason: 'Пользователь запретил входящие личные сообщения в настройках приватности',
+      reason: 'Запрос отправлен · ждём ответа',
     }
   }
-  if (policy === 'friends' && !isMutualFriend) {
-    return {
-      allowed: false,
-      policy,
-      reason: 'Этому пользователю могут писать только друзья (нужна взаимная подписка)',
-    }
+
+  return {
+    allowed: false,
+    canRequest: true,
+    mode: 'request_required',
+    policy,
+    reason:
+      policy === 'nobody'
+        ? 'Отправь запрос на переписку — после одобрения вы сможете общаться свободно.'
+        : 'У пользователя ограничены входящие сообщения — отправь запрос на переписку.',
   }
-  return { allowed: true, policy }
 }
 
 /** Проверяет, можно ли добавить targetProfile в групповой чат */

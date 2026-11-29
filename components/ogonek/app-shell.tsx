@@ -38,6 +38,10 @@ import { CallErrorBoundary } from './messenger/call-error-boundary'
 import { FriendsModal } from './friends/friends-modal'
 import { FriendsModalErrorBoundary } from './friends/friends-modal-error-boundary'
 import { PendingInviteWatcherModal } from './friends/pending-invite-modal'
+import {
+  refreshMessageRequests,
+  subscribeToMessageRequests,
+} from '@/lib/ogonek/message-requests-client'
 import { ChatAvatar } from './messenger/chat-avatar'
 import { playIncomingRingtone, playEndCallSound, stopCallSounds } from '@/lib/ogonek/call-sound'
 import { CALL_RING_TIMEOUT_MS } from '@/lib/ogonek/webrtc'
@@ -1635,15 +1639,20 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     }
   }, [state.days.length, state.profile.tour_completed])
 
-  // Realtime-синхронизация таблицы `follows` для текущего пользователя
+  // Realtime-синхронизация таблицы `follows` и `message_requests` для текущего пользователя
   useEffect(() => {
     const uid = state.auth?.activeAccountId
     if (!uid || uid.startsWith('anon-') || uid.startsWith('acct-guest')) return
+    void refreshMessageRequests(uid)
     const unsubscribe = subscribeToFollows(uid, () => {
       void syncSocialGraphFromCloud(uid)
     })
+    const unsubscribeRequests = subscribeToMessageRequests(uid, () => {
+      void refreshMessageRequests(uid)
+    })
     return () => {
       unsubscribe()
+      unsubscribeRequests()
     }
   }, [state.auth?.activeAccountId, syncSocialGraphFromCloud])
 
