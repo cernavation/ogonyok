@@ -8,13 +8,22 @@ import { resolveBrowserSession } from '@/lib/ogonek/client-session'
 import { syncSupabaseAuthNow } from '@/lib/ogonek/use-ogonek-store'
 
 export default function RegisterPage() {
+  const getSafeRedirect = (defaultUrl = '/app') => {
+    if (typeof window === 'undefined') return defaultUrl
+    const raw = new URLSearchParams(window.location.search).get('redirect') || ''
+    if ((raw.startsWith('/app') || raw.startsWith('/invite/')) && !raw.startsWith('//')) {
+      return raw
+    }
+    return defaultUrl
+  }
+
   React.useEffect(() => {
     let active = true
     ;(async () => {
       const synced = await syncSupabaseAuthNow()
       const session = synced ? { authenticated: true } : await resolveBrowserSession()
       if (active && session.authenticated) {
-        window.location.replace('/app')
+        window.location.replace(getSafeRedirect())
       }
     })()
     return () => {
@@ -23,7 +32,7 @@ export default function RegisterPage() {
   }, [])
 
   const handleAuthenticated = (_accountId: string, meta?: { isNewUser?: boolean }) => {
-    window.location.href = meta?.isNewUser ? '/app?wizard=1' : '/app'
+    window.location.href = getSafeRedirect(meta?.isNewUser ? '/app?wizard=1' : '/app')
   }
 
   return (

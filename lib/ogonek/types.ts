@@ -258,6 +258,8 @@ export type OgonekProfile = {
   monthlyGoal: string
   monthlyGoalUpdatedAtISO: string
   verified: boolean
+  /** Уникальный токен-код приглашения в друзья (12 символов [a-z0-9]) */
+  inviteCode?: string | null
   /** Дата последней смены @username (ограничение — раз в 7 дней) */
   usernameChangedAtISO?: string | null
   /** Уровень сложности дневника: 1..5 гордостей и благодарностей в день (Правило 1 ТЗ) */

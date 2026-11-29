@@ -23,6 +23,7 @@ import {
   usePresenceSnapshot,
 } from '@/lib/supabase/presence'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
 import type { ViewId } from '@/lib/ogonek/types'
 import { FriendDetailModal } from './friend-detail-modal'
 import { UserAvatar, VerifiedBadge } from './ui'
@@ -55,7 +56,7 @@ function profileToFriend(p: ProfileRecord): FriendProfile {
 }
 
 export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, soundEnabled = true }: Props) {
-  const { state, setActiveChatFriend } = useOgonekStore()
+  const { state, setActiveChatFriend, setProfileInviteCode } = useOgonekStore()
   const [openFriendId, setOpenFriendId] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [cloudFriends, setCloudFriends] = useState<FriendProfile[] | null>(null)
@@ -161,14 +162,17 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
     setOpenFriendId(id)
   }
 
-  const handleCopyInvite = () => {
+  const handleCopyInvite = async () => {
     playClick(soundEnabled)
-    const url = typeof window !== 'undefined' ? `${window.location.origin}/?ref=${state.profile.username}` : 'https://winlog.life'
-    navigator.clipboard?.writeText(url)
-    setCopied(true)
-    playSuccess(soundEnabled)
-    onNotify('Ссылка-приглашение скопирована в буфер обмена!')
-    setTimeout(() => setCopied(false), 2500)
+    const res = await ensureAndCopyMyInviteLink(state.profile.inviteCode, setProfileInviteCode)
+    if (res.ok) {
+      setCopied(true)
+      playSuccess(soundEnabled)
+      onNotify('Ссылка-приглашение скопирована!')
+      setTimeout(() => setCopied(false), 2500)
+    } else if (res.error) {
+      onNotify(res.error)
+    }
   }
 
   return (

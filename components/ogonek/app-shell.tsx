@@ -37,6 +37,7 @@ import { FullscreenMessenger } from './messenger/fullscreen-messenger'
 import { CallErrorBoundary } from './messenger/call-error-boundary'
 import { FriendsModal } from './friends/friends-modal'
 import { FriendsModalErrorBoundary } from './friends/friends-modal-error-boundary'
+import { PendingInviteWatcherModal } from './friends/pending-invite-modal'
 import { ChatAvatar } from './messenger/chat-avatar'
 import { playIncomingRingtone, playEndCallSound, stopCallSounds } from '@/lib/ogonek/call-sound'
 import { CALL_RING_TIMEOUT_MS } from '@/lib/ogonek/webrtc'
@@ -190,6 +191,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     updatePrivacy,
     resetProfile,
     toggleFollow,
+    ensureMutualFriendshipChat,
     importState,
     resetToDefaults,
     getNextDayDate,
@@ -1315,15 +1317,24 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           const chatId = params.get('chat') || params.get('thread')
           if (chatId) {
             setActiveChatFriend(chatId)
+            ensureMutualFriendshipChat(chatId)
           }
         }
+      }
+
+      if (params.get('toast') === 'friends_added') {
+        notify('Вы теперь друзья!')
+        void syncSocialGraphFromCloud()
+        params.delete('toast')
+        const cleanSearch = params.toString() ? `?${params.toString()}` : ''
+        window.history.replaceState(null, '', `${window.location.pathname}${cleanSearch}`)
       }
     }
 
     readViewFromUrl()
     window.addEventListener('popstate', readViewFromUrl)
     return () => window.removeEventListener('popstate', readViewFromUrl)
-  }, [setActiveChatFriend])
+  }, [setActiveChatFriend, ensureMutualFriendshipChat, notify, syncSocialGraphFromCloud])
 
   // Single source of truth for streak (PRODUCT_SPEC.md Rule 3: стрик = закрытые дни)
   const streakCount = useMemo(() => {
@@ -2411,6 +2422,25 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
             />
           </FriendsModalErrorBoundary>
         )}
+
+        <PendingInviteWatcherModal
+          activeUserId={currentUser?.id || state.auth?.activeAccountId || null}
+          signedIn={Boolean(state.auth?.signedIn)}
+          wizardOpen={wizardOpen}
+          soundEnabled={state.soundEnabled}
+          onNotify={notify}
+          onAccepted={(friend) => {
+            void syncSocialGraphFromCloud()
+            ensureMutualFriendshipChat(friend.id, {
+              name: friend.name,
+              username: friend.username,
+              avatarUrl: friend.avatar || undefined,
+            })
+            setActiveChatFriend(friend.id)
+            navigate('messages')
+            notify('Вы теперь друзья!')
+          }}
+        />
 
         <AnimatePresence>
           {locked && <AppLockScreen onUnlocked={handleUnlocked} reason={lockReason} />}

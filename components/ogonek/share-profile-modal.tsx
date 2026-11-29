@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { downloadBlob } from '@/lib/ogonek/card-export'
+import { fetchMyInviteCode, isValidInviteCodeClient } from '@/lib/ogonek/invite-client'
 import {
   PROFILE_CARD_THEMES,
   buildProfileShareUrl,
@@ -52,8 +53,29 @@ export function ShareProfileModal({
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | null>(null)
   const [flash, setFlash] = useState<FlashKey>(null)
   const [busy, setBusy] = useState<FlashKey>(null)
+  const [fetchedInviteCode, setFetchedInviteCode] = useState<string | null>(null)
 
-  const shareUrl = useMemo(() => buildProfileShareUrl(profile.username), [profile.username])
+  const resolvedInviteCode = isValidInviteCodeClient(profile.inviteCode)
+    ? profile.inviteCode
+    : fetchedInviteCode
+
+  useEffect(() => {
+    if (isValidInviteCodeClient(profile.inviteCode) || fetchedInviteCode) return
+    let cancelled = false
+    fetchMyInviteCode().then((res) => {
+      if (!cancelled && res.ok && res.inviteCode) {
+        setFetchedInviteCode(res.inviteCode)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [profile.inviteCode, fetchedInviteCode])
+
+  const shareUrl = useMemo(
+    () => buildProfileShareUrl(profile.username, resolvedInviteCode),
+    [profile.username, resolvedInviteCode]
+  )
 
   // Превращаем аватар в data URL, чтобы он корректно встраивался в SVG/PNG
   useEffect(() => {

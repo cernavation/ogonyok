@@ -575,6 +575,7 @@ async function hydrateStateFromSupabaseSession(
           ? dbProfile.in_leaderboard
           : cachedState.profile.inLeaderboard,
       verified: dbProfile?.verified === true,
+      inviteCode: dbProfile?.invite_code ?? cachedState.profile.inviteCode ?? null,
       streak:
         !isCerna && cachedState.days.length === 0
           ? 0
@@ -3540,6 +3541,20 @@ export function useOgonekStore() {
   const resetProfile = useCallback(() => {
     updateStore((prev) => ({ ...prev, profile: sanitizeProfile(DEFAULT_STORE_STATE.profile) }))
   }, [updateStore])
+
+  /** Локально обновляет invite_code профиля в сторе (синхронизация с серверным /api/invite/code) */
+  const setProfileInviteCode = useCallback(
+    (inviteCode: string | null) => {
+      updateStore((prev) => ({
+        ...prev,
+        profile: sanitizeProfile({
+          ...prev.profile,
+          inviteCode: inviteCode ?? null,
+        }),
+      }))
+    },
+    [updateStore]
+  )
 
   /**
    * ДРУЗЬЯ:
@@ -8335,6 +8350,7 @@ export function useOgonekStore() {
       let dbWebsite: string | null = null
       let dbPhone: string | null = null
       let dbVerified: boolean | null = null
+      let dbInviteCode: string | null = null
       let dbBio: string | null = null
       let dbAge: number | null = null
       let dbIsAnon: boolean | null = null
@@ -8418,6 +8434,9 @@ export function useOgonekStore() {
             if (dbProfile.website) dbWebsite = dbProfile.website
             if (dbProfile.phone ?? dbProfile.privacy?.phone) dbPhone = dbProfile.phone || dbProfile.privacy?.phone
             if (typeof dbProfile.verified === 'boolean') dbVerified = dbProfile.verified
+            if (typeof dbProfile.invite_code === 'string' && dbProfile.invite_code.trim()) {
+              dbInviteCode = dbProfile.invite_code.trim().toLowerCase()
+            }
             if (dbProfile.bio) dbBio = dbProfile.bio
             if (typeof dbProfile.age === 'number') dbAge = dbProfile.age
             if (typeof dbProfile.is_anonymous === 'boolean') dbIsAnon = dbProfile.is_anonymous
@@ -8529,6 +8548,7 @@ export function useOgonekStore() {
             bannerImage: account.snapshot.bannerImage,
             coverUrl: account.snapshot.bannerImage,
             verified: dbVerified === true,
+            inviteCode: dbInviteCode ?? (existing && !isSwitchingAccount ? baseProfile.inviteCode : null),
             level: effectiveLevel,
             difficultyLevel: effectiveLevel,
             levelChangesUsed: dbLevelChangesUsed !== null ? dbLevelChangesUsed : (existing && !isSwitchingAccount ? (baseProfile.levelChangesUsed ?? 0) : 0),
@@ -8845,6 +8865,7 @@ export function useOgonekStore() {
             age: typeof dbProfile.age === 'number' ? dbProfile.age : prev.profile.age,
             usernameChangedAtISO: dbProfile.username_changed_at ?? dbProfile.settings?.username_changed_at ?? prev.profile.usernameChangedAtISO ?? null,
             verified: dbProfile.verified === true,
+            inviteCode: dbProfile.invite_code ?? prev.profile.inviteCode ?? null,
             level: effectiveLevel,
             difficultyLevel: effectiveLevel,
             levelChangesUsed: Number(dbProfile.level_changes_used ?? dbProfile.settings?.level_changes_used ?? prev.profile.levelChangesUsed ?? 0) || 0,
@@ -9315,6 +9336,7 @@ export function useOgonekStore() {
     removeVerifiedAchievement,
     updateProfile,
     resetProfile,
+    setProfileInviteCode,
     toggleFollow,
     toggleExploreFollow,
     ensureMutualFriendshipChat,

@@ -5,6 +5,7 @@ import { ArrowLeft, Check, Copy, Crown, Flame, Heart, Lock, Medal, Plus, ShieldA
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import type { ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
 import { Button, Card, Badge, UserAvatar, VerifiedBadge } from '../ui'
 import { DifficultyLevelBadge } from '../profile/difficulty-level-badge'
 
@@ -36,7 +37,7 @@ interface LeaderboardUser {
 }
 
 export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: Props) {
-  const { state, toggleExploreFollow } = useOgonekStore()
+  const { state, toggleExploreFollow, setProfileInviteCode } = useOgonekStore()
   const [tab, setTab] = useState<TabType>('all')
   const [period, setPeriod] = useState<TimeFilter>('all_time')
   const [serverUsers, setServerUsers] = useState<LeaderboardUser[]>([])
@@ -76,13 +77,17 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
   const inLeaderboard = showInLeaderboard !== 'nobody'
   const currentUserId = state.auth?.activeAccountId || null
 
-  const handleCopyInvite = () => {
-    playSuccess(soundEnabled)
-    const url = typeof window !== 'undefined' ? `${window.location.origin}/?ref=${state.profile.username}` : 'https://winlog.life'
-    navigator.clipboard?.writeText(url)
-    setCopied(true)
-    onNotify?.('Ссылка-приглашение скопирована в буфер обмена!')
-    setTimeout(() => setCopied(false), 2500)
+  const handleCopyInvite = async () => {
+    playClick(soundEnabled)
+    const res = await ensureAndCopyMyInviteLink(state.profile.inviteCode, setProfileInviteCode)
+    if (res.ok) {
+      playSuccess(soundEnabled)
+      setCopied(true)
+      onNotify?.('Ссылка-приглашение скопирована!')
+      setTimeout(() => setCopied(false), 2500)
+    } else if (res.error) {
+      onNotify?.(res.error)
+    }
   }
 
   // Загрузка реальных пользователей из Supabase API

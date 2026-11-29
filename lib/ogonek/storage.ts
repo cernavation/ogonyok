@@ -477,6 +477,7 @@ export const DEFAULT_PROFILE: OgonekProfile = {
   monthlyGoal: '',
   monthlyGoalUpdatedAtISO: '',
   verified: false,
+  inviteCode: null,
   usernameChangedAtISO: null,
   level: 1,
   levelChangesUsed: 0,
@@ -511,6 +512,12 @@ export function sanitizeProfile(value: unknown): OgonekProfile {
   const cleanUsername = str(p.username, '', 40).replace(/^@/, '')
   const defaultTier = cleanUsername.toLowerCase() === 'cernavation' ? 'ultra' : 'free'
 
+  const rawInviteCode = (p as any)?.inviteCode ?? (p as any)?.invite_code
+  const cleanInviteCode =
+    typeof rawInviteCode === 'string' && /^[a-z0-9]{8,32}$/i.test(rawInviteCode.trim())
+      ? rawInviteCode.trim().toLowerCase()
+      : null
+
   return {
     displayName: str(p.displayName, '', 80),
     username: cleanUsername,
@@ -531,6 +538,7 @@ export function sanitizeProfile(value: unknown): OgonekProfile {
     monthlyGoalUpdatedAtISO:
       typeof p.monthlyGoalUpdatedAtISO === 'string' ? p.monthlyGoalUpdatedAtISO.slice(0, 40) : '',
     verified: p.verified === true,
+    inviteCode: cleanInviteCode,
     usernameChangedAtISO: typeof p.usernameChangedAtISO === 'string' ? p.usernameChangedAtISO : null,
     level: typeof p.level === 'number' && p.level >= 1 && p.level <= 5 ? p.level : 1,
     difficultyLevel: typeof p.difficultyLevel === 'number' && p.difficultyLevel >= 1 && p.difficultyLevel <= 5

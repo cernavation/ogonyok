@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useBodyScrollLock } from '@/lib/ogonek/use-body-scroll-lock'
-import { buildInviteUrl } from '@/lib/ogonek/profile-share'
+import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import {
   getProfile,
@@ -79,7 +79,7 @@ export function CommunityUserModal({
 }: Props) {
   useBodyScrollLock(true)
 
-  const { state, toggleExploreFollow } = useOgonekStore()
+  const { state, toggleExploreFollow, setProfileInviteCode } = useOgonekStore()
 
   const [profile, setProfile] = useState<ProfileRecord | null>(null)
   const [loading, setLoading] = useState(true)
@@ -148,12 +148,12 @@ export function CommunityUserModal({
   const handleInvite = async () => {
     if (!profile) return
     playClick(soundEnabled)
-    try {
-      await navigator.clipboard.writeText(buildInviteUrl(profile.username))
+    const res = await ensureAndCopyMyInviteLink(state.profile.inviteCode, setProfileInviteCode)
+    if (res.ok) {
       playSuccess(soundEnabled)
-      onNotify(`Ссылка-приглашение для @${profile.username} скопирована`)
-    } catch {
-      onNotify('Не удалось скопировать приглашение')
+      onNotify('Ссылка-приглашение в друзья скопирована!')
+    } else if (res.error) {
+      onNotify(res.error)
     }
   }
 

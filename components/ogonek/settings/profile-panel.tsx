@@ -15,6 +15,7 @@ import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import type { OgonekProfile } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { ProfileImageCropperModal } from '../profile/profile-image-cropper-modal'
+import { InviteLinkCard } from '../friends/invite-link-card'
 import { DifficultyLevelPanel } from './difficulty-level-panel'
 import { UserAvatar } from '../ui'
 
@@ -491,6 +492,9 @@ export function ProfilePanel({
           </div>
         </div>
       </form>
+
+      {/* Персональная ссылка-приглашение в друзья */}
+      <InviteLinkCard onNotify={onNotify} soundEnabled={soundEnabled} />
 
       {/* Выбор уровня сложности (темпа дней 1–5) */}
       <DifficultyLevelPanel

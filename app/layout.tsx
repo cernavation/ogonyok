@@ -16,20 +16,20 @@ import { Preloader } from '@/components/ui/preloader'
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://winlog.life'),
-  title: 'Winlog — Твой личный дневник силы',
-  description: 'Без фальши и токсичной продуктивности. Стрик, который никогда не сгорает.',
+  title: 'Winlog — Твой личный дневник побед',
+  description: '1–5 гордостей и благодарностей каждый день. Стрик, который не сгорает.',
   manifest: '/manifest.json?v=winlog2',
   openGraph: {
-    title: 'Winlog — Твой личный дневник силы',
-    description: 'Без фальши и токсичной продуктивности. Стрик, который никогда не сгорает.',
+    title: 'Winlog · Твой личный дневник побед.',
+    description: '1–5 гордостей и благодарностей каждый день. Стрик, который не сгорает.',
     url: 'https://winlog.life',
     siteName: 'Winlog',
     images: [
       {
-        url: '/og-image.png',
+        url: '/og?v=winlog3',
         width: 1200,
         height: 630,
-        alt: 'Winlog — Твой личный дневник силы',
+        alt: 'Winlog · Твой личный дневник побед.',
       },
     ],
     locale: 'ru_RU',
@@ -37,9 +37,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Winlog — Твой личный дневник силы',
-    description: 'Без фальши и токсичной продуктивности. Стрик, который никогда не сгорает.',
-    images: ['/og-image.png'],
+    title: 'Winlog · Твой личный дневник побед.',
+    description: '1–5 гордостей и благодарностей каждый день. Стрик, который не сгорает.',
+    images: ['/og?v=winlog3'],
   },
   appleWebApp: {
     capable: true,

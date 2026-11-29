@@ -46,6 +46,7 @@ export interface ProfileRecord {
   city?: string | null
   website?: string | null
   phone?: string | null
+  invite_code?: string | null
   username_changed_at?: string | null
   level?: number
   difficulty_level?: number
@@ -121,6 +122,7 @@ export function mapProfileRecord(row: any): ProfileRecord {
     city: row.city || '',
     website: row.website || '',
     phone: row.phone ?? row.privacy?.phone ?? null,
+    invite_code: row.invite_code ?? null,
     username_changed_at: row.username_changed_at ?? row.settings?.username_changed_at ?? null,
     level_changes_used: Number(row.level_changes_used ?? row.settings?.level_changes_used ?? 0) || 0,
     telegram_chat_id: row.telegram_chat_id ?? row.privacy?.telegram_chat_id ?? null,

@@ -5,6 +5,7 @@ import { AnimatePresence } from 'framer-motion'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FEED_TABS } from '@/lib/ogonek/data'
 import { computeFocusFlame } from '@/lib/ogonek/morning-focus'
+import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
 import { playClick } from '@/lib/ogonek/sound'
 import { getInitials } from '@/lib/ogonek/initials'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
@@ -103,6 +104,7 @@ export function HomeView({
     markAllNotificationsRead,
     markNotificationRead,
     markFeedTabViewed,
+    setProfileInviteCode,
   } = useOgonekStore()
   const displayName = currentUser?.displayName || state.profile.displayName || 'Пользователь'
   const username = currentUsername || currentUser?.username || state.profile.username || 'user'
@@ -425,16 +427,16 @@ export function HomeView({
     }
   }, [filter, currentUserId, feedReloadNonce])
 
-  const handleCopyInvite = () => {
+  const handleCopyInvite = async () => {
     playClick(soundEnabled)
-    const refUser = username || 'cernavation'
-    const url = typeof window !== 'undefined' ? `${window.location.origin}/?ref=${refUser}` : 'https://winlog.life'
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(url)
+    const res = await ensureAndCopyMyInviteLink(state.profile.inviteCode, setProfileInviteCode)
+    if (res.ok) {
+      setCopied(true)
+      onNotify('Ссылка-приглашение скопирована!')
+      setTimeout(() => setCopied(false), 2500)
+    } else if (res.error) {
+      onNotify(res.error)
     }
-    setCopied(true)
-    onNotify('Ссылка-приглашение скопирована в буфер обмена!')
-    setTimeout(() => setCopied(false), 2500)
   }
 
   const todayKey = useMemo(() => {

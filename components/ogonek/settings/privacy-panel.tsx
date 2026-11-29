@@ -17,6 +17,7 @@ import {
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { getBlockedProfiles, type BlockedProfile } from '@/lib/supabase/api'
+import { InviteLinkCard } from '../friends/invite-link-card'
 import type { InteractionAudience, PrivacySettings, VisibilityLevel } from '@/lib/ogonek/types'
 
 type Props = {
@@ -196,6 +197,9 @@ export function PrivacyPanel({ onNotify }: Props) {
 
   return (
     <div className="p-4 sm:p-5 flex flex-col gap-4">
+      {/* Персональная ссылка-приглашение в друзья */}
+      <InviteLinkCard onNotify={onNotify} soundEnabled={soundEnabled} />
+
       {/* 1. Поиск */}
       <AudienceSegment
         title="Кто может находить меня в поиске"

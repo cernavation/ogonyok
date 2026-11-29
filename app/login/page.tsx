@@ -11,7 +11,7 @@ export default function LoginPage() {
   const getSafeRedirect = (defaultUrl = '/app') => {
     if (typeof window === 'undefined') return defaultUrl
     const raw = new URLSearchParams(window.location.search).get('redirect') || ''
-    if (raw.startsWith('/app') && !raw.startsWith('//')) {
+    if ((raw.startsWith('/app') || raw.startsWith('/invite/')) && !raw.startsWith('//')) {
       return raw
     }
     return defaultUrl
