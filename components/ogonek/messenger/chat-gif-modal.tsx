@@ -255,9 +255,11 @@ export function ChatGifModal({ onSelectGif, onClose, soundEnabled = true }: Prop
             inputMode="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск GIF (Дэвид Гоггинс, бег, победа, зал)..."
+            placeholder="Поиск GIF (мемы, бег, победа, огонь)..."
             aria-label="Поиск GIF-анимаций"
-            className="w-full h-10 rounded-full border border-white/[0.08] bg-[#0a0a0d] pl-10 pr-9 text-xs text-white placeholder:text-white/40 outline-none focus:border-[#d76737]"
+            className={`w-full h-10 rounded-full border border-white/[0.08] bg-[#0a0a0d] pl-10 ${
+              query ? 'pr-9' : 'pr-4'
+            } text-xs text-white placeholder:text-white/40 outline-none focus:border-[#d76737]`}
             autoFocus
           />
           {query && (
