@@ -1,85 +1,99 @@
 'use client'
 
-import { Clock, Hash, Search, Sparkles, TrendingUp, User as UserIcon, X } from 'lucide-react'
+import { Clock, Hash, Search, Sparkles, User as UserIcon, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { playClick } from '@/lib/ogonek/sound'
 import {
-  formatCommunityCount,
-  getCommunityUser,
-  searchExplore,
-  type ExploreCategory,
-  type ExploreCategoryId,
-} from '@/lib/ogonek/explore-content'
-import { searchProfiles, type ProfileRecord } from '@/lib/supabase/api'
-import { canSeeStreakForViewer, isProfilePrivateForViewer } from '@/lib/ogonek/privacy'
-import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
-import { getInitials } from '@/lib/ogonek/initials'
-import { CommunityAvatar } from './community-avatar'
+  SMART_TOPICS,
+  resolveSearchExpansion,
+  type SmartTopicId,
+} from '@/lib/ogonek/smart-search'
+import type { ExplorePersonItem, ExploreTopicSummary } from '@/lib/server/explore-search'
+import { UserAvatar } from '../ui'
+
+export type QuickScenario = {
+  id: 'top9' | 'milestones' | 'photo' | 'sport' | 'business'
+  label: string
+}
+
+export const QUICK_SEARCH_SCENARIOS: readonly QuickScenario[] = [
+  { id: 'top9', label: '🔥 Топ 9–10★' },
+  { id: 'milestones', label: '🏆 Вехи и сотые дни' },
+  { id: 'photo', label: '📸 С фото' },
+  { id: 'sport', label: '💪 Про спорт' },
+  { id: 'business', label: '🚀 Про бизнес' },
+]
 
 type Props = {
   value: string
   onChange: (value: string) => void
-  /** Зафиксировать запрос (Enter / выбор подсказки) — идёт в недавние */
   onCommit: (value: string) => void
-  onPickTag: (tag: string) => void
-  onPickUser: (id: string) => void
-  onPickCategory: (id: ExploreCategoryId) => void
-  onPickPost: (id: string) => void
+  onPickTopic: (topicId: SmartTopicId) => void
+  onPickUser: (id: string, isMe?: boolean) => void
+  onPickScenario: (id: QuickScenario['id']) => void
+  topics?: ExploreTopicSummary[]
+  suggestedUsers?: ExplorePersonItem[]
   recentSearches: string[]
   onRemoveRecent: (query: string) => void
   onClearRecent: () => void
+  activeScenarios?: Partial<Record<QuickScenario['id'], boolean>>
   soundEnabled?: boolean
 }
 
-/**
- * ЖИВОЙ ПОИСК ПО ВСЕЙ СОЦСЕТИ.
- * Одна строка ищет людей, теги, категории и фото-достижения сообщества.
- * Подсказки появляются прямо под полем, недавние запросы — когда поле пустое.
- */
 export function ExploreSearchBar({
   value,
   onChange,
   onCommit,
-  onPickTag,
+  onPickTopic,
   onPickUser,
-  onPickCategory,
-  onPickPost,
+  onPickScenario,
+  topics = [],
+  suggestedUsers = [],
   recentSearches,
   onRemoveRecent,
   onClearRecent,
+  activeScenarios = {},
   soundEnabled = true,
 }: Props) {
   const [focused, setFocused] = useState(false)
-  const [liveUsers, setLiveUsers] = useState<ProfileRecord[]>([])
   const wrapRef = useRef<HTMLDivElement>(null)
-  const { state } = useOgonekStore()
-  const viewerKey = state.auth?.activeAccountId || state.profile?.username || undefined
 
-  const results = useMemo(() => searchExplore(value, 6), [value])
   const hasQuery = value.trim().length > 0
+  const trimmedRecent = recentSearches.slice(0, 5)
 
-  useEffect(() => {
-    const clean = value.trim().replace(/^@/, '')
-    if (!clean) {
-      setLiveUsers([])
-      return
-    }
-    let cancelled = false
-    const timer = setTimeout(async () => {
-      try {
-        const list = await searchProfiles(clean, viewerKey)
-        if (!cancelled) setLiveUsers(list.slice(0, 4))
-      } catch {
-        if (!cancelled) setLiveUsers([])
+  const expansion = useMemo(() => resolveSearchExpansion(value), [value])
+
+  const matchingTopics = useMemo(() => {
+    if (!hasQuery) return []
+    const norm = expansion.normalizedQuery
+    const byId = new Map(topics.map((t) => [t.id, t]))
+    const matchedIds = new Set<SmartTopicId>(expansion.matchedTopics.map((t) => t.id))
+    for (const topic of SMART_TOPICS) {
+      if (
+        topic.label.toLowerCase().replace(/ё/g, 'е').includes(norm) ||
+        topic.tag.toLowerCase().replace(/ё/g, 'е').includes(norm)
+      ) {
+        matchedIds.add(topic.id)
       }
-    }, 200)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
     }
-  }, [value, viewerKey])
+    return Array.from(matchedIds)
+      .map((id) => {
+        const meta = SMART_TOPICS.find((t) => t.id === id)!
+        return byId.get(id) ?? { ...meta, count: 0 }
+      })
+      .slice(0, 4)
+  }, [hasQuery, expansion, topics])
 
-  const showPanel = focused && (hasQuery ? (results.total > 0 || liveUsers.length > 0) : recentSearches.length > 0)
+  const topUsers = useMemo(() => {
+    if (!hasQuery) return []
+    return suggestedUsers.slice(0, 4)
+  }, [hasQuery, suggestedUsers])
+
+  const showDropdown =
+    focused &&
+    (hasQuery
+      ? matchingTopics.length > 0 || topUsers.length > 0
+      : trimmedRecent.length > 0)
 
   useEffect(() => {
     if (!focused) return
@@ -103,248 +117,240 @@ export function ExploreSearchBar({
     if (clean) onCommit(clean)
   }
 
-  const pickCategory = (cat: ExploreCategory) =>
-    pick(() => {
-      commit(cat.label)
-      onPickCategory(cat.id)
-    })
-
   return (
-    <div className={`xh-search ${focused ? 'is-focused' : ''}`} ref={wrapRef}>
-      <div className="xh-search__field">
-        <Search size={18} className="xh-search__icon" aria-hidden="true" />
-        <input
-          type="search"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              commit(value)
-              setFocused(false)
-            }
-            if (e.key === 'Escape') setFocused(false)
-          }}
-          placeholder="Ищи людей, #Спорт, #Бизнес, достижения…"
-          aria-label="Живой поиск по сообществу"
-        />
-        {hasQuery && (
-          <button
-            type="button"
-            className="xh-search__clear"
-            onClick={() => {
-              playClick(soundEnabled)
-              onChange('')
+    <div className="flex flex-col gap-3 min-w-0" ref={wrapRef}>
+      {/* Строка поиска в стиле Apple Spotlight × X Pure Black */}
+      <div className="relative z-20">
+        <div
+          className={`flex items-center gap-2.5 rounded-full px-4 h-12 bg-[#0a0a0d] border transition-colors ${
+            focused ? 'border-[#d76737] bg-[#0d0d12]' : 'border-white/[0.08] hover:border-white/[0.16]'
+          }`}
+        >
+          <Search size={18} className="text-white/45 shrink-0" aria-hidden="true" />
+          <input
+            type="text"
+            inputMode="search"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onFocus={() => setFocused(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commit(value)
+                setFocused(false)
+              }
+              if (e.key === 'Escape') setFocused(false)
             }}
-            aria-label="Очистить поиск"
+            placeholder="Поиск по темам, записям, #Спорт или @нику..."
+            aria-label="Умный глобальный поиск по Winlog"
+            className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[14px] text-white placeholder:text-white/40"
+          />
+          {hasQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                playClick(soundEnabled)
+                onChange('')
+              }}
+              aria-label="Очистить поиск"
+              className="w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.12] text-white/65 hover:text-white shrink-0 cursor-pointer transition-colors"
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+
+        {/* Выпадающая панель подсказок или недавних поисков */}
+        {showDropdown && (
+          <div
+            role="listbox"
+            aria-label="Подсказки поиска"
+            className="absolute left-0 right-0 top-[calc(100%+8px)] max-h-[380px] overflow-y-auto rounded-2xl bg-[#0a0a0d] border border-white/[0.1] p-2 shadow-2xl"
           >
-            <X size={16} />
-          </button>
-        )}
-      </div>
+            {hasQuery ? (
+              <div className="flex flex-col gap-1">
+                {matchingTopics.length > 0 && (
+                  <div className="py-1">
+                    <div className="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white/45 flex items-center gap-1.5">
+                      <Sparkles size={12} className="text-[#d76737]" />
+                      <span>Темы и синонимы</span>
+                    </div>
+                    {matchingTopics.map((topic) => (
+                      <button
+                        key={topic.id}
+                        type="button"
+                        onClick={() =>
+                          pick(() => {
+                            commit(topic.tag)
+                            onPickTopic(topic.id)
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.06] flex items-center gap-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="w-8 h-8 rounded-lg bg-white/[0.05] flex items-center justify-center text-base shrink-0">
+                          {topic.emoji}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-bold text-white truncate">
+                            {topic.tag}
+                          </span>
+                          <span className="block text-[11px] text-white/50 truncate">
+                            {topic.count} доступных записей · {topic.description}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-      {showPanel && (
-        <div className="xh-search__panel" role="listbox" aria-label="Подсказки поиска">
-          {hasQuery ? (
-            <>
-              {results.categories.length > 0 && (
-                <div className="xh-suggest__group">
-                  <span className="xh-suggest__title">
-                    <Sparkles size={12} /> Категории
-                  </span>
-                  {results.categories.slice(0, 2).map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      className="xh-suggest"
-                      onClick={() => pickCategory(cat)}
-                    >
-                      <span className="xh-suggest__emoji">{cat.emoji}</span>
-                      <span className="xh-suggest__main">
-                        <b>
-                          {cat.label} <em>{cat.tag}</em>
-                        </b>
-                        <small>{formatCommunityCount(cat.memberCount)} участников</small>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {results.tags.length > 0 && (
-                <div className="xh-suggest__group">
-                  <span className="xh-suggest__title">
-                    <Hash size={12} /> Теги
-                  </span>
-                  {results.tags.slice(0, 5).map((tag) => (
-                    <button
-                      key={tag.tag}
-                      type="button"
-                      className="xh-suggest"
-                      onClick={() =>
-                        pick(() => {
-                          commit(tag.tag)
-                          onPickTag(tag.tag)
-                        })
-                      }
-                    >
-                      <span className="xh-suggest__emoji">
-                        <Hash size={15} />
-                      </span>
-                      <span className="xh-suggest__main">
-                        <b>{tag.tag}</b>
-                        <small>{formatCommunityCount(tag.count)} публикаций</small>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {liveUsers.length > 0 && (
-                <div className="xh-suggest__group">
-                  <span className="xh-suggest__title">
-                    <UserIcon size={12} /> Люди
-                  </span>
-                  {liveUsers.map((user) => {
-                    const initials = getInitials(user.display_name, user.username)
-                    const avatarUrl = user.avatar_image || user.avatar_url
-                    const viewerId = state.auth?.activeAccountId || null
-                    const isMutualFriend = (state.friendIds ?? []).includes(user.id)
-                    const isPrivate = isProfilePrivateForViewer({
-                      viewerId,
-                      targetProfile: user,
-                      isMutualFriend,
-                    })
-                    const showStreak = canSeeStreakForViewer({
-                      viewerId,
-                      targetProfile: user,
-                      isMutualFriend,
-                    })
-                    const streakVal = user.streak ?? user.streak_count ?? 0
-                    return (
+                {topUsers.length > 0 && (
+                  <div className="py-1 border-t border-white/[0.06]">
+                    <div className="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white/45 flex items-center gap-1.5">
+                      <UserIcon size={12} />
+                      <span>Участники</span>
+                    </div>
+                    {topUsers.map((user) => (
                       <button
                         key={user.id}
                         type="button"
-                        className="xh-suggest"
                         onClick={() =>
                           pick(() => {
-                            commit(user.display_name || user.username)
-                            onPickUser(user.id)
+                            commit(user.displayName || user.username)
+                            onPickUser(user.id, user.isMe)
                           })
                         }
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.06] flex items-center gap-3 text-left transition-colors cursor-pointer"
                       >
-                        <div className="w-[34px] h-[34px] rounded-full overflow-hidden shrink-0 flex items-center justify-center font-bold text-white text-xs bg-[var(--accent)]">
-                          {avatarUrl ? (
-                            <img src={avatarUrl} alt={user.display_name || user.username} className="w-full h-full object-cover" />
-                          ) : (
-                            <span>{initials}</span>
-                          )}
-                        </div>
-                        <span className="xh-suggest__main">
-                          <b>
-                            {user.display_name || `@${user.username}`}
-                          </b>
-                          <small>
+                        <UserAvatar
+                          avatarUrl={user.avatarUrl}
+                          avatarColor={user.avatarColor || '#d76737'}
+                          displayName={user.displayName}
+                          username={user.username}
+                          size={32}
+                          bordered={false}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-bold text-white truncate">
+                            {user.displayName}
+                          </span>
+                          <span className="block text-[11px] text-white/50 truncate">
                             @{user.username}
-                            {!isPrivate && showStreak && streakVal > 0 ? ` · 🔥 ${streakVal}` : ''}
-                          </small>
+                            {!user.streakHidden && user.streak > 0 ? ` · 🔥 ${user.streak}` : ''}
+                          </span>
                         </span>
                       </button>
-                    )
-                  })}
-                </div>
-              )}
-
-              {results.posts.length > 0 && (
-                <div className="xh-suggest__group">
-                  <span className="xh-suggest__title">
-                    <TrendingUp size={12} /> Достижения
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div>
+                <div className="px-3 py-1.5 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-white/45">
+                  <span className="flex items-center gap-1.5">
+                    <Clock size={12} />
+                    <span>Недавние поиски</span>
                   </span>
-                  {results.posts.slice(0, 3).map((post) => {
-                    const author = getCommunityUser(post.authorId)
-                    return (
-                      <button
-                        key={post.id}
-                        type="button"
-                        className="xh-suggest"
-                        onClick={() =>
-                          pick(() => {
-                            commit(post.kicker)
-                            onPickPost(post.id)
-                          })
-                        }
-                      >
-                        <span
-                          className="xh-suggest__thumb"
-                          style={{ background: `linear-gradient(150deg, ${post.from}, ${post.to})` }}
-                        >
-                          {post.emoji}
-                        </span>
-                        <span className="xh-suggest__main">
-                          <b>{post.kicker.toLowerCase()}</b>
-                          <small>
-                            {author?.name ?? 'Сообщество'} · {post.city}
-                          </small>
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="xh-suggest__group">
-              <span className="xh-suggest__title">
-                <Clock size={12} /> Недавние запросы
-                {recentSearches.length > 0 && (
                   <button
                     type="button"
-                    className="xh-suggest__clear"
                     onClick={() => {
                       playClick(soundEnabled)
                       onClearRecent()
                     }}
+                    className="text-[#d76737] hover:underline normal-case tracking-normal font-semibold cursor-pointer"
                   >
                     Очистить
                   </button>
-                )}
-              </span>
-              {recentSearches.length === 0 ? (
-                <p className="xh-suggest__empty">
-                  Начни вводить имя человека, тег или город — поиск живой.
-                </p>
-              ) : (
-                recentSearches.map((q) => (
-                  <div key={q} className="xh-suggest xh-suggest--recent">
+                </div>
+                {trimmedRecent.map((item) => (
+                  <div key={item} className="flex items-center gap-1 px-1">
                     <button
                       type="button"
-                      className="xh-suggest__recent-main"
                       onClick={() =>
                         pick(() => {
-                          onChange(q)
-                          onCommit(q)
+                          onChange(item)
+                          onCommit(item)
                         })
                       }
+                      className="flex-1 min-w-0 px-2.5 py-2 rounded-xl hover:bg-white/[0.06] flex items-center gap-2.5 text-left text-[13px] text-white cursor-pointer"
                     >
-                      <Clock size={14} />
-                      <span>{q}</span>
+                      <Clock size={13} className="text-white/40 shrink-0" />
+                      <span className="truncate">{item}</span>
                     </button>
                     <button
                       type="button"
-                      className="xh-suggest__recent-remove"
                       onClick={() => {
                         playClick(soundEnabled)
-                        onRemoveRecent(q)
+                        onRemoveRecent(item)
                       }}
-                      aria-label={`Убрать запрос «${q}»`}
+                      aria-label={`Удалить «${item}»`}
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-white/40 hover:text-white hover:bg-white/[0.08] cursor-pointer"
                     >
                       <X size={13} />
                     </button>
                   </div>
-                ))
-              )}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Быстрые чипы-сценарии */}
+      <div
+        className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible pb-0.5 min-w-0"
+        aria-label="Быстрые сценарии поиска"
+      >
+        {QUICK_SEARCH_SCENARIOS.map((sc) => {
+          const isActive = Boolean(activeScenarios[sc.id])
+          return (
+            <button
+              key={sc.id}
+              type="button"
+              onClick={() => {
+                playClick(soundEnabled)
+                onPickScenario(sc.id)
+              }}
+              className={`px-3 py-1.5 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                isActive
+                  ? 'bg-[#d76737] text-black border-[#d76737] font-bold'
+                  : 'bg-[#0a0a0d] text-white/80 border-white/[0.08] hover:border-white/20 hover:text-white'
+              }`}
+            >
+              {sc.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Недавние поиски (компактно видны и при пустой строке, если есть история) */}
+      {!hasQuery && trimmedRecent.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11px]">
+          <span className="text-white/40 flex items-center gap-1 shrink-0">
+            <Hash size={11} /> Недавние:
+          </span>
+          {trimmedRecent.map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => {
+                playClick(soundEnabled)
+                onChange(item)
+                onCommit(item)
+              }}
+              className="px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-white/75 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {item}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              playClick(soundEnabled)
+              onClearRecent()
+            }}
+            className="text-white/45 hover:text-[#d76737] px-1.5 py-1 shrink-0 cursor-pointer"
+          >
+            Очистить
+          </button>
         </div>
       )}
     </div>
