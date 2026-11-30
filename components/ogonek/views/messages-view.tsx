@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { FRIEND_PROFILES, getFriend } from '@/lib/ogonek/friends'
 import { usePresenceSnapshot } from '@/lib/supabase/presence'
 import { isGroupThread, isPridayChat, sortThreadIds, totalUnread } from '@/lib/ogonek/messenger'
+import { buildChatUrl } from '@/lib/ogonek/routes'
 import { playClick } from '@/lib/ogonek/sound'
 import type { ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore, type CurrentUser } from '@/lib/ogonek/use-ogonek-store'
@@ -89,7 +90,7 @@ export function MessagesView({
     playClick(soundEnabled)
     setActiveChatFriend(friendId)
     if (typeof window !== 'undefined') {
-      window.history.pushState({ chatId: friendId }, '', `/chats/${friendId}`)
+      window.history.pushState({ chatId: friendId }, '', buildChatUrl(friendId))
     }
   }
 
@@ -98,7 +99,7 @@ export function MessagesView({
     playClick(soundEnabled)
     startChatWithFriend(friendId)
     if (typeof window !== 'undefined') {
-      window.history.pushState({ chatId: friendId }, '', `/chats/${friendId}`)
+      window.history.pushState({ chatId: friendId }, '', buildChatUrl(friendId))
     }
   }
 

@@ -27,6 +27,7 @@
 import { computeChecksum } from './sync-code.ts'
 import { calculateStreak } from './diary-engine.ts'
 import { MY_CHAT_ID } from './messenger.ts'
+import { sanitizeAmbientEmojis, sanitizeStoryCanvasData } from './stories.ts'
 import { getGratitudeRating, getGratitudeText } from './types.ts'
 import type {
   AchievementCategoryId,
@@ -219,6 +220,7 @@ export type AchievementRow = RowWithClientId & {
 }
 
 export type StoryRow = RowWithClientId & {
+  id?: string
   friend_id: string | null
   emoji: string
   kicker: string
@@ -228,12 +230,17 @@ export type StoryRow = RowWithClientId & {
   to_color: string
   accent: string
   background_id: string | null
+  background?: string | null
+  ambient_emojis?: unknown
+  canvas_data?: unknown
   photo: string | null
   slides: unknown
   source_day_id: number | null
   source_pride_index: number | null
   visibility: string
+  expires_at?: string | null
   created_at?: string | null
+  updated_at?: string | null
 }
 
 export type FriendshipRow = RowWithClientId & {
@@ -957,12 +964,17 @@ function storyRowFrom(story: MyStory): StoryRow {
     to_color: story.to,
     accent: story.accent,
     background_id: story.backgroundId ?? null,
+    background: story.background ?? story.backgroundId ?? null,
+    ambient_emojis: sanitizeAmbientEmojis(story.ambientEmojis),
+    canvas_data: sanitizeStoryCanvasData(story.canvasData),
     photo: story.photo ?? null,
     slides: [],
     source_day_id: story.sourceDayId ?? null,
     source_pride_index: story.sourcePrideIndex ?? null,
     visibility: asVisibility(story.visibility),
+    expires_at: story.expiresAtISO ?? story.expires_at ?? null,
     created_at: story.createdAtISO,
+    updated_at: story.updatedAtISO ?? story.createdAtISO,
   }
 }
 
@@ -1354,19 +1366,27 @@ function assembleAchievement(row: AchievementRow): VerifiedAchievement {
 }
 
 function assembleStory(row: StoryRow): MyStory {
+  const canvasData = sanitizeStoryCanvasData(row.canvas_data)
   return {
     id: row.client_id,
+    dbId: typeof row.id === 'string' ? row.id : null,
     createdAtISO: row.created_at ?? row.client_updated_at ?? new Date().toISOString(),
+    updatedAtISO: row.updated_at ?? null,
+    expires_at: row.expires_at ?? undefined,
+    expiresAtISO: row.expires_at ?? undefined,
     emoji: row.emoji || '✨',
     kicker: row.kicker || 'СТОРИС',
     headline: row.headline ?? '',
     detail: row.detail ?? '',
-    from: row.from_color || '#2a1206',
-    to: row.to_color || '#7a2f0c',
-    accent: row.accent || '#ffa600',
+    from: row.from_color || '#261109',
+    to: row.to_color || '#08080a',
+    accent: row.accent || '#d76737',
     sourceDayId: row.source_day_id ?? null,
     sourcePrideIndex: row.source_pride_index ?? null,
     backgroundId: row.background_id ?? undefined,
+    background: row.background ?? row.background_id ?? null,
+    ambientEmojis: sanitizeAmbientEmojis(row.ambient_emojis),
+    canvasData,
     photo: row.photo ?? null,
     visibility: asVisibility(row.visibility),
   }
@@ -1777,7 +1797,18 @@ export async function pushSnapshot(
     const rows = plan.upserts[table]
     if (!rows || rows.length === 0) continue
     const payload = rows.map((row) => withUser(row, table, userId, timestamp))
-    const res = await client.upsert(table, payload, ON_CONFLICT[table])
+    let res = await client.upsert(table, payload, ON_CONFLICT[table])
+    if (!res.ok && table === 'stories') {
+      const legacyPayload = payload.map((item: any) => {
+        const copy = { ...item }
+        delete copy.canvas_data
+        delete copy.background
+        delete copy.ambient_emojis
+        delete copy.updated_at
+        return copy
+      })
+      res = await client.upsert(table, legacyPayload, ON_CONFLICT[table])
+    }
     if (!res.ok) {
       return { ok: false, pushed, deleted, error: res.error ?? `Не удалось записать ${table}`, meta: nextMeta }
     }

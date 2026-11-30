@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { AnimatePresence } from 'framer-motion'
 import { useEffect, useMemo, useState } from 'react'
-import { buildInviteUrl } from '@/lib/ogonek/profile-share'
+import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import {
   type FriendProfile,
@@ -120,6 +120,7 @@ export function FriendsManager({ onNotify, soundEnabled = true }: Props) {
     cancelFriendRequest,
     dismissSuggestion,
     restoreSuggestions,
+    setProfileInviteCode,
   } = useOgonekStore()
 
   const [tab, setTab] = useState<FriendsTabId>('friends')
@@ -250,12 +251,12 @@ export function FriendsManager({ onNotify, soundEnabled = true }: Props) {
 
   const handleInvite = async () => {
     playClick(soundEnabled)
-    try {
-      await navigator.clipboard.writeText(buildInviteUrl(profile.username))
+    const res = await ensureAndCopyMyInviteLink(profile.inviteCode, setProfileInviteCode)
+    if (res.ok) {
       playSuccess(soundEnabled)
       onNotify('Ссылка-приглашение скопирована — отправь её другу')
-    } catch {
-      onNotify('Не удалось скопировать приглашение')
+    } else if (res.error) {
+      onNotify(res.error)
     }
   }
 

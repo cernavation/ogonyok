@@ -1,10 +1,11 @@
-import { redirect } from 'next/navigation'
+import type { Metadata } from 'next'
+import { AppRoutePage } from '@/components/ogonek/app-route-page'
 
-export const metadata = {
-  title: 'Премиум — Winlog',
+export const metadata: Metadata = {
+  title: 'Премиум · Winlog',
   description: 'Подписка и тарифы Winlog',
 }
 
-export default function PremiumRedirectPage() {
-  redirect('/?modal=premium')
+export default function PremiumPage() {
+  return <AppRoutePage initialRoute={{ view: 'premium' }} />
 }

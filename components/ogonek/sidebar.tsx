@@ -18,12 +18,12 @@ import {
   Zap,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { CURRENT_DAY } from '@/lib/ogonek/data'
 import { getInitials } from '@/lib/ogonek/initials'
 import { totalUnread } from '@/lib/ogonek/messenger'
 import { playClick } from '@/lib/ogonek/sound'
 import type { ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { useMessageRequests } from '@/lib/ogonek/message-requests-client'
 import { Tooltip } from './tooltip'
 import { UserAvatar } from './ui'
 
@@ -301,12 +301,16 @@ export function Sidebar({
   onCompose,
   onOpenProfile,
   onNotify,
-  streak = CURRENT_DAY,
+  streak = 0,
   className,
   isCollapsed: propIsCollapsed,
 }: Props) {
   const { state, signOut, currentUser } = useOgonekStore()
-  const unread = Math.max(state.unreadChatCount ?? 0, totalUnread(state.chatThreads ?? {}))
+  const msgRequests = useMessageRequests(currentUser?.id || state.auth?.activeAccountId)
+  const incomingCount = Array.isArray(msgRequests?.incoming) ? msgRequests.incoming.length : 0
+  const unread =
+    Math.max(state.unreadChatCount ?? 0, totalUnread(state.chatThreads ?? {})) +
+    incomingCount
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
@@ -333,13 +337,7 @@ export function Sidebar({
   const displayName = currentUser?.displayName || state.profile.displayName || 'Пользователь'
   const username = currentUser?.username || state.profile.username || 'user'
   const initials = getInitials(displayName, username)
-  const isAuthor =
-    !username ||
-    username.toLowerCase() === 'cernavation' ||
-    username.toLowerCase() === 'alex_cerna' ||
-    displayName.toLowerCase().includes('cerna') ||
-    displayName.toLowerCase().includes('церна') ||
-    displayName.toLowerCase().includes('черняк')
+  const isAuthor = username.toLowerCase() === 'cernavation'
   const avatarImage =
     currentUser?.avatarImage ||
     state.profile.avatarImage ||
@@ -381,40 +379,41 @@ export function Sidebar({
     const unreadBadgeLabel = unread > 9 ? '9+' : String(unread)
 
     return (
-      <Tooltip key={id} content={label} side="right">
-        <button
-          type="button"
-          data-tour={tourAttr}
-          className={`nav-item group relative flex items-center justify-start w-full h-11 p-0 pr-3 gap-1.5 hover:bg-white/[0.08] active:scale-[0.98] transition-colors duration-150 rounded-full overflow-hidden cursor-pointer ${
-            isActive ? 'active text-[var(--text)] fill-[var(--text)] font-bold' : 'text-[var(--muted)] hover:text-[var(--text)] font-medium'
-          }`}
-          onClick={handleClick}
-          aria-label={label}
-          aria-current={isActive ? 'page' : undefined}
-        >
-          <div className="w-11 h-11 flex items-center justify-center shrink-0 relative">
-            <div className="relative flex items-center justify-center w-6 h-6">
-              <NavIcon id={id} isActive={isActive} size={23} />
-              {id === 'messages' && unread > 0 && (
-                <span
-                  data-testid="sidebar-chats-unread-badge"
-                  className="absolute -top-1 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#d76737] text-black text-[11px] font-bold flex items-center justify-center leading-none shadow-sm pointer-events-none z-10 ring-2 ring-black"
-                  aria-label={`${unread} непрочитанных`}
-                >
-                  {unreadBadgeLabel}
-                </span>
-              )}
-            </div>
+      <button
+        key={id}
+        type="button"
+        data-nav-id={id}
+        data-tour={tourAttr}
+        className={`nav-item group relative flex items-center justify-start w-full h-11 p-0 pr-3 gap-1.5 hover:bg-white/[0.08] active:scale-[0.98] transition-colors duration-150 rounded-full overflow-hidden cursor-pointer ${
+          isActive ? 'active text-[var(--text)] fill-[var(--text)] font-bold' : 'text-[var(--muted)] hover:text-[var(--text)] font-medium'
+        }`}
+        onClick={handleClick}
+        aria-label={label}
+        title={label}
+        aria-current={isActive ? 'page' : undefined}
+      >
+        <div className="w-11 h-11 flex items-center justify-center shrink-0 relative">
+          <div className="relative flex items-center justify-center w-6 h-6">
+            <NavIcon id={id} isActive={isActive} size={23} />
+            {id === 'messages' && unread > 0 && (
+              <span
+                data-testid="sidebar-chats-unread-badge"
+                className="absolute -top-1 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#d76737] text-black text-[11px] font-bold flex items-center justify-center leading-none shadow-sm pointer-events-none z-10 ring-2 ring-black"
+                aria-label={`${unread} непрочитанных`}
+              >
+                {unreadBadgeLabel}
+              </span>
+            )}
           </div>
-          <span
-            className={`${labelVisibilityClass} text-[16px] leading-tight ${
-              isActive ? 'font-bold text-[var(--text)]' : 'font-medium text-[var(--muted)] group-hover:text-[var(--text)]'
-            }`}
-          >
-            {label}
-          </span>
-        </button>
-      </Tooltip>
+        </div>
+        <span
+          className={`${labelVisibilityClass} text-[16px] leading-tight ${
+            isActive ? 'font-bold text-[var(--text)]' : 'font-medium text-[var(--muted)] group-hover:text-[var(--text)]'
+          }`}
+        >
+          {label}
+        </span>
+      </button>
     )
   }
 
@@ -466,6 +465,7 @@ export function Sidebar({
           <Tooltip content="Записать день" side={isCollapsed ? 'right' : 'top'} hotkey="N">
             <button
               type="button"
+              data-tour="compose-trigger"
               className="x-compose-btn bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black active:scale-[0.98] rounded-full w-11 xl:w-full h-11 xl:h-12 p-0 xl:px-5 flex items-center justify-center my-2 overflow-hidden cursor-pointer shrink-0 transition-colors"
               onClick={() => {
                 playClick(state.soundEnabled)

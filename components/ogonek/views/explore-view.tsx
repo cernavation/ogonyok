@@ -16,6 +16,17 @@ import {
   normalizeExploreQuery,
   type ExploreTag,
 } from '@/lib/ogonek/explore-content'
+import {
+  canMessageUser,
+  canSeeStreakForViewer,
+  isProfilePrivateForViewer,
+  resolveAllowMessagesFrom,
+} from '@/lib/ogonek/privacy'
+import {
+  useMessageRequests,
+  resolvePeerMessageRequestStatus,
+} from '@/lib/ogonek/message-requests-client'
+import { MessageRequestModal, type MessageRequestTargetUser } from '../messenger/message-request-modal'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import {
   searchProfiles,
@@ -63,6 +74,7 @@ export function ExploreView({
     state,
     toggleExploreFollow,
     syncSocialGraphFromCloud,
+    startChatWithFriend,
     addExploreSearch,
     removeExploreSearch,
     clearExploreSearches,
@@ -72,6 +84,14 @@ export function ExploreView({
   const [activeTag, setActiveTag] = useState<string | null>(null)
   const [dbProfiles, setDbProfiles] = useState<ProfileRecord[]>([])
   const [loading, setLoading] = useState(false)
+  const [requestTarget, setRequestTarget] = useState<{
+    user: MessageRequestTargetUser
+    status: 'none' | 'pending' | 'accepted' | 'rejected'
+    isBlocked: boolean
+  } | null>(null)
+
+  const currentUid = state.auth?.activeAccountId ?? null
+  const msgRequests = useMessageRequests(currentUid)
 
   const recentSearches = state.exploreRecentSearches ?? []
   const followingIds = useMemo(
@@ -92,13 +112,72 @@ export function ExploreView({
     onNotify(nowFollowing ? `Вы читаете @${targetUser.username} ✓` : `Отписка от @${targetUser.username}`)
   }
 
+  const openMessageOrRequest = (targetUser: {
+    id: string
+    name: string
+    username: string
+    avatarUrl?: string
+    avatarColor?: string
+    verified?: boolean
+    profileRecord?: ProfileRecord
+  }) => {
+    playClick(soundEnabled)
+    const isMutual = friendIdsSet.has(targetUser.id)
+    const reqInfo = resolvePeerMessageRequestStatus(msgRequests, targetUser.id, state.blockedUserIds)
+    const perm = canMessageUser({
+      viewerId: currentUid,
+      targetProfile: targetUser.profileRecord || { id: targetUser.id },
+      isMutualFriend: isMutual,
+      messageRequestStatus: reqInfo.status,
+      isBlocked: reqInfo.isBlocked,
+    })
+
+    if (perm.allowed) {
+      startChatWithFriend(targetUser.id, {
+        name: targetUser.name,
+        username: targetUser.username,
+        avatarUrl: targetUser.avatarUrl || undefined,
+        avatarColor: targetUser.avatarColor,
+        verified: targetUser.verified,
+      })
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('ogonek:navigate-view', {
+            detail: { view: 'messages', chatId: targetUser.id },
+          })
+        )
+      } else {
+        onNavigate('messages')
+      }
+      return
+    }
+
+    if (perm.blocked) {
+      onNotify('Пользователь недоступен')
+      return
+    }
+
+    setRequestTarget({
+      user: {
+        id: targetUser.id,
+        name: targetUser.name,
+        username: targetUser.username,
+        avatarUrl: targetUser.avatarUrl || null,
+        avatarColor: targetUser.avatarColor || '#d76737',
+        verified: targetUser.verified,
+      },
+      status: reqInfo.status,
+      isBlocked: reqInfo.isBlocked,
+    })
+  }
+
   // Извлечение РЕАЛЬНЫХ тегов из опубликованных дней
   const realTags: ExploreTag[] = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const day of days) {
-      if (Array.isArray(day.tags)) {
+    for (const day of (Array.isArray(days) ? days : [])) {
+      if (Array.isArray(day?.tags)) {
         for (const raw of day.tags) {
-          const clean = (raw || '').trim()
+          const clean = typeof raw === 'string' ? raw.trim() : ''
           if (clean) {
             const formatted = clean.startsWith('#') ? clean : `#${clean}`
             counts.set(formatted, (counts.get(formatted) ?? 0) + 1)
@@ -119,9 +198,10 @@ export function ExploreView({
     const run = async () => {
       setLoading(true)
       try {
+        const viewerKey = state.auth?.activeAccountId || state.profile.username
         const list = clean
-          ? await searchProfiles(clean, state.profile.username)
-          : await getRecentProfiles(24, state.profile.username)
+          ? await searchProfiles(clean, viewerKey)
+          : await getRecentProfiles(24, viewerKey)
         if (!cancelled) {
           setDbProfiles(list)
         }
@@ -137,7 +217,7 @@ export function ExploreView({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [query, state.profile.username])
+  }, [query, state.profile.username, state.auth?.activeAccountId])
 
   const hasQuery = query.trim().length > 0
 
@@ -150,17 +230,21 @@ export function ExploreView({
 
   // Записи дневника, подходящие под поиск или выбранный тег
   const ownResults = useMemo(() => {
+    const safeDays = Array.isArray(days) ? days : []
     const q = normalizeExploreQuery(query)
     if (q) {
-      return days
+      return safeDays
         .filter((day) => {
-          if (normalizeExploreQuery(day.title).includes(q)) return true
-          if (day.tags?.some((t) => normalizeExploreQuery(t).includes(q))) return true
-          if (day.prides?.some((p) => normalizeExploreQuery(p.text).includes(q))) return true
+          if (!day) return false
+          if (day.title && normalizeExploreQuery(day.title).includes(q)) return true
+          if (Array.isArray(day.tags) && day.tags.some((t) => typeof t === 'string' && normalizeExploreQuery(t).includes(q))) return true
+          if (Array.isArray(day.prides) && day.prides.some((p) => p?.text && normalizeExploreQuery(p.text).includes(q))) return true
           if (
-            day.gratitudes?.some((g) =>
-              normalizeExploreQuery(typeof g === 'string' ? g : g.text).includes(q)
-            )
+            Array.isArray(day.gratitudes) &&
+            day.gratitudes.some((g) => {
+              const gText = typeof g === 'string' ? g : g?.text
+              return Boolean(gText && normalizeExploreQuery(gText).includes(q))
+            })
           ) {
             return true
           }
@@ -171,34 +255,62 @@ export function ExploreView({
 
     if (activeTag) {
       const target = normalizeExploreQuery(activeTag)
-      return days.filter((d) =>
-        d.tags?.some((t) => normalizeExploreQuery(t) === target)
+      return safeDays.filter((d) =>
+        Array.isArray(d?.tags) && d.tags.some((t) => typeof t === 'string' && normalizeExploreQuery(t) === target)
       )
     }
 
     return []
   }, [days, query, activeTag])
 
-  // Реальные пользователи из базы Supabase (скрытые пользователи не попадают в поиск и рекомендации)
+  // Реальные пользователи из базы Supabase: открытый глобальный поиск (скрыты только заблокированные в ЧС)
+  const friendIdsSet = useMemo(() => new Set(Array.isArray(state.friendIds) ? state.friendIds : []), [state.friendIds])
+  const blockedIdsSet = useMemo(
+    () =>
+      new Set([
+        ...(Array.isArray(state.blockedUserIds) ? state.blockedUserIds : []),
+        ...(Array.isArray(msgRequests?.blockedPeerIds) ? msgRequests.blockedPeerIds : []),
+      ]),
+    [state.blockedUserIds, msgRequests?.blockedPeerIds]
+  )
   const communityUsers = useMemo(() => {
-    return dbProfiles
-      .filter((p) => !p.is_hidden_from_search && !p.is_anonymous && p.who_can_find !== 'nobody')
-      .map((p) => ({
-      id: p.id,
-      name: p.display_name || `@${p.username}`,
-      username: p.username,
-      initials: getInitials(p.display_name, p.username),
-      avatarUrl: p.avatar_image || p.avatar_url || '',
-      avatarColor: p.avatar_color || '#FF5C00',
-      city: p.city || '',
-      streak: p.streak_count ?? p.streak ?? 0,
-      verified: Boolean(p.verified),
-      bio: p.bio || '',
-      followers: 0,
-      tags: [],
-      isMe: p.username === state.profile.username,
-    }))
-  }, [dbProfiles, state.profile.username])
+    const safeProfiles = Array.isArray(dbProfiles) ? dbProfiles : []
+    return safeProfiles
+      .filter((p) => p && p.id && !blockedIdsSet.has(String(p.id)))
+      .map((p) => {
+        const uname = p.username || 'user'
+        const isMutual = friendIdsSet.has(String(p.id))
+        const isPrivate = isProfilePrivateForViewer({
+          viewerId: currentUid,
+          targetProfile: p,
+          isMutualFriend: isMutual,
+        })
+        const showStreak = canSeeStreakForViewer({
+          viewerId: currentUid,
+          targetProfile: p,
+          isMutualFriend: isMutual,
+        })
+        return {
+          id: p.id,
+          name: p.display_name || `@${uname}`,
+          username: uname,
+          initials: getInitials(p.display_name, uname),
+          avatarUrl: p.avatar_image || p.avatar_url || '',
+          avatarColor: p.avatar_color || '#d76737',
+          city: isPrivate ? '' : p.city || '',
+          streak: showStreak ? (p.streak_count ?? p.streak ?? 0) : 0,
+          streakHidden: !showStreak,
+          isPrivate,
+          verified: Boolean(p.verified),
+          bio: isPrivate ? '' : p.bio || '',
+          allowMessagesFrom: resolveAllowMessagesFrom(p),
+          profileRecord: p,
+          followers: 0,
+          tags: [],
+          isMe: Boolean(state.profile?.username) && uname === state.profile.username,
+        }
+      })
+  }, [dbProfiles, state.profile?.username, currentUid, friendIdsSet, blockedIdsSet])
 
   const clearQuery = () => {
     setQuery('')
@@ -425,19 +537,45 @@ export function ExploreView({
                           </div>
                         </button>
 
-                        {!user.isMe && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleFollow(user)}
-                            className={`min-h-[34px] px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1 flex-none select-none ${
-                              isFollowing
-                                ? 'border border-[#536471] text-white hover:border-red-500 hover:text-red-500 hover:bg-red-500/10'
-                                : 'bg-white text-black hover:bg-white/90'
-                            }`}
-                          >
-                            {isFollowing ? 'Читаю' : 'Читать'}
-                          </button>
-                        )}
+                        {!user.isMe && (() => {
+                          const isMutual = friendIdsSet.has(user.id)
+                          const reqInfo = resolvePeerMessageRequestStatus(msgRequests, user.id, state.blockedUserIds)
+                          const dmPerm = canMessageUser({
+                            viewerId: currentUid,
+                            targetProfile: user.profileRecord || { id: user.id, allow_messages_from: user.allowMessagesFrom },
+                            isMutualFriend: isMutual,
+                            messageRequestStatus: reqInfo.status,
+                            isBlocked: reqInfo.isBlocked,
+                          })
+                          return (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openMessageOrRequest(user)}
+                                className={`min-h-[34px] px-3 rounded-full text-xs font-bold transition-all cursor-pointer select-none ${
+                                  dmPerm.allowed
+                                    ? 'bg-[#d76737] text-black hover:opacity-90'
+                                    : dmPerm.pending
+                                    ? 'border border-white/[0.14] bg-white/[0.04] text-white/65'
+                                    : 'border border-[#d76737]/45 text-[#f28b5e] hover:bg-[#d76737]/15'
+                                }`}
+                              >
+                                {dmPerm.allowed ? 'Написать' : dmPerm.pending ? 'Запрос отправлен' : 'Запрос'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleFollow(user)}
+                                className={`min-h-[34px] px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1 flex-none select-none cursor-pointer ${
+                                  isFollowing
+                                    ? 'border border-[#536471] text-white hover:border-red-500 hover:text-red-500 hover:bg-red-500/10'
+                                    : 'bg-white text-black hover:bg-white/90'
+                                }`}
+                              >
+                                {isFollowing ? 'Читаю' : 'Читать'}
+                              </button>
+                            </div>
+                          )
+                        })()}
                       </li>
                     )
                   })}
@@ -503,7 +641,7 @@ export function ExploreView({
                 </div>
                 {communityUsers.length > 0 && (
                   <span className="text-xs font-bold text-[var(--text-2)] px-2.5 py-1 rounded-full bg-[var(--bg-elev)] border border-[var(--border)]">
-                    {communityUsers.length} друзей
+                    {communityUsers.length} участников
                   </span>
                 )}
               </div>
@@ -554,9 +692,9 @@ export function ExploreView({
                               )}
                             </p>
                             <p className="text-xs text-[var(--text-2)] truncate mt-0.5">
-                              @{user.username} {user.city ? `· ${user.city}` : ''} {user.streak > 0 ? `· 🔥 ${user.streak}` : ''}
+                              @{user.username} {!user.isPrivate && user.city ? `· ${user.city}` : ''} {!user.isPrivate && !user.streakHidden && user.streak > 0 ? `· 🔥 ${user.streak}` : ''}
                             </p>
-                            {user.bio && (
+                            {!user.isPrivate && user.bio && (
                               <p className="text-xs text-[var(--text)] line-clamp-1 mt-1 text-zinc-400">
                                 {user.bio}
                               </p>
@@ -564,19 +702,45 @@ export function ExploreView({
                           </div>
                         </button>
 
-                        {!user.isMe && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleFollow(user)}
-                            className={`min-h-[36px] px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1 flex-none select-none ${
-                              isFollowing
-                                ? 'border border-[#536471] text-white hover:border-red-500 hover:text-red-500 hover:bg-red-500/10'
-                                : 'bg-white text-black hover:bg-white/90 active:scale-95'
-                            }`}
-                          >
-                            {isFollowing ? 'Читаю' : 'Читать'}
-                          </button>
-                        )}
+                        {!user.isMe && (() => {
+                          const isMutual = friendIdsSet.has(user.id)
+                          const reqInfo = resolvePeerMessageRequestStatus(msgRequests, user.id, state.blockedUserIds)
+                          const dmPerm = canMessageUser({
+                            viewerId: currentUid,
+                            targetProfile: user.profileRecord || { id: user.id, allow_messages_from: user.allowMessagesFrom },
+                            isMutualFriend: isMutual,
+                            messageRequestStatus: reqInfo.status,
+                            isBlocked: reqInfo.isBlocked,
+                          })
+                          return (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openMessageOrRequest(user)}
+                                className={`min-h-[36px] px-3 rounded-full text-xs font-bold transition-all cursor-pointer select-none ${
+                                  dmPerm.allowed
+                                    ? 'bg-[#d76737] text-black hover:opacity-90'
+                                    : dmPerm.pending
+                                    ? 'border border-white/[0.14] bg-white/[0.04] text-white/65'
+                                    : 'border border-[#d76737]/45 text-[#f28b5e] hover:bg-[#d76737]/15'
+                                }`}
+                              >
+                                {dmPerm.allowed ? 'Написать' : dmPerm.pending ? 'Запрос отправлен' : 'Запрос'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleFollow(user)}
+                                className={`min-h-[36px] px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1 flex-none select-none cursor-pointer ${
+                                  isFollowing
+                                    ? 'border border-[#536471] text-white hover:border-red-500 hover:text-red-500 hover:bg-red-500/10'
+                                    : 'bg-white text-black hover:bg-white/90 active:scale-95'
+                                }`}
+                              >
+                                {isFollowing ? 'Читаю' : 'Читать'}
+                              </button>
+                            </div>
+                          )
+                        })()}
                       </li>
                     )
                   })}
@@ -586,6 +750,26 @@ export function ExploreView({
           </div>
         )}
       </div>
+
+      <MessageRequestModal
+        isOpen={Boolean(requestTarget)}
+        targetUser={requestTarget?.user ?? null}
+        existingStatus={requestTarget?.status}
+        isBlocked={requestTarget?.isBlocked}
+        onClose={() => setRequestTarget(null)}
+        onOpenDirectChat={(uid) => {
+          startChatWithFriend(uid)
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('ogonek:navigate-view', { detail: { view: 'messages', chatId: uid } })
+            )
+          } else {
+            onNavigate('messages')
+          }
+        }}
+        onNotify={onNotify}
+        soundEnabled={soundEnabled}
+      />
     </div>
   )
 }

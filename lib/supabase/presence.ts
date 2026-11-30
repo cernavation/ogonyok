@@ -326,9 +326,13 @@ function stopTrackingInternal() {
  * Монтируется один раз в AppShell: подключает текущего пользователя
  * к Supabase Realtime Presence и обновляет profiles.last_seen_at.
  */
-export function usePresenceTracker(userId?: string | null) {
+export function usePresenceTracker(
+  userId?: string | null,
+  options?: { enabled?: boolean; whoCanSeeOnline?: 'everyone' | 'friends' | 'nobody' }
+) {
+  const isDisabled = options?.enabled === false || options?.whoCanSeeOnline === 'nobody'
   useEffect(() => {
-    const validUser = userId && UUID_REGEX.test(userId) ? userId : null
+    const validUser = !isDisabled && userId && UUID_REGEX.test(userId) ? userId : null
     if (!validUser) {
       stopTrackingInternal()
       return
@@ -346,7 +350,7 @@ export function usePresenceTracker(userId?: string | null) {
         stopTrackingInternal()
       }
     }
-  }, [userId])
+  }, [userId, isDisabled])
 }
 
 export function usePresenceSnapshot(): PresenceSnapshot {
@@ -365,13 +369,23 @@ export function useIsUserOnline(userId?: string | null): boolean {
 
 export function useUserPresenceStatus(
   userId?: string | null,
-  dbLastSeenAt?: string | null
+  dbLastSeenAt?: string | null,
+  options?: { hidden?: boolean; whoCanSeeOnline?: 'everyone' | 'friends' | 'nobody'; isMutualFriend?: boolean; viewerId?: string | null }
 ): ResolvedUserStatus {
   const snap = usePresenceSnapshot()
   const [, setMinuteTick] = useState(0)
 
-  const isOnline = Boolean(userId && snap.onlineIds.has(userId))
-  const effectiveLastSeen = userId
+  const policy = options?.whoCanSeeOnline
+  const blockedByPrivacy =
+    Boolean(options?.hidden) ||
+    (options?.viewerId && userId && options.viewerId === userId
+      ? false
+      : policy === 'nobody' || (policy === 'friends' && options?.isMutualFriend === false))
+
+  const isOnline = !blockedByPrivacy && Boolean(userId && snap.onlineIds.has(userId))
+  const effectiveLastSeen = blockedByPrivacy
+    ? null
+    : userId
     ? getEffectiveLastSeenSync(userId, dbLastSeenAt)
     : dbLastSeenAt ?? null
 
@@ -380,6 +394,16 @@ export function useUserPresenceStatus(
     const timer = window.setInterval(() => setMinuteTick((t) => t + 1), 30_000)
     return () => window.clearInterval(timer)
   }, [isOnline, effectiveLastSeen])
+
+  if (blockedByPrivacy) {
+    return {
+      isOnline: false,
+      presence: 'offline',
+      label: 'был(а) недавно',
+      shortLabel: 'недавно',
+      color: '#71767b',
+    }
+  }
 
   return formatLastSeenStatus(effectiveLastSeen, isOnline)
 }

@@ -1,6 +1,7 @@
 'use client'
 
 import { attachmentKindLabel } from '@/lib/ogonek/messenger'
+import { buildFeedUrl } from '@/lib/ogonek/routes'
 import type { ChatAttachment } from '@/lib/ogonek/types'
 import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
 
@@ -30,22 +31,19 @@ export function ChatAttachmentCard({ attachment, compact = false, onClick }: Pro
   const handleJumpToDay = (e: React.MouseEvent) => {
     e.stopPropagation()
     if (typeof window === 'undefined' || attachment.dayId == null) return
-    const tab = attachment.targetTab || 'friends'
-    const params = new URLSearchParams({
+    const tab = attachment.targetTab === 'following' ? 'following' : 'friends'
+    const targetUrl = buildFeedUrl({
       tab,
-      highlightDay: String(attachment.dayId),
+      groupId: attachment.groupId || null,
+      highlightDay: attachment.dayId,
+      authorId: attachment.authorId || null,
     })
-    if (attachment.authorId) {
-      params.set('authorId', attachment.authorId)
-    }
-    if (attachment.groupId) {
-      params.set('groupId', attachment.groupId)
-    }
-    const targetUrl = `/app?${params.toString()}`
     window.dispatchEvent(
       new CustomEvent('ogonek:navigate-view', {
         detail: {
           view: 'home',
+          feedTab: tab,
+          groupId: attachment.groupId || null,
           url: targetUrl,
         },
       })

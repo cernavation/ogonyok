@@ -388,7 +388,7 @@ type DemoFocusTemplate = {
 
 const DEMO_FOCUS_TEMPLATES: DemoFocusTemplate[] = [
   {
-    focus: ['Закрыть переговоры с партнёром', 'Пробежка 8 км', 'Разобрать бэклог Memernity'],
+    focus: ['Закрыть переговоры с партнёром', 'Пробежка 8 км', 'Разобрать задачи проекта'],
     steps: ['done', 'done', 'missed'],
   },
   {

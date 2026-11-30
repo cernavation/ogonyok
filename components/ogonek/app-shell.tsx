@@ -17,7 +17,7 @@ import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import type { ComposerPayload, Day, OgonekStoreState, ViewId } from '@/lib/ogonek/types'
 import dynamic from 'next/dynamic'
 import { AppearanceProvider } from './appearance-provider'
-import { BottomNav } from './bottom-nav'
+import { MobileBottomDock } from './mobile-bottom-dock'
 import { MobileTopBar } from './mobile-top-bar'
 import { RightRail } from './right-rail'
 import { AppLockScreen } from './security'
@@ -40,16 +40,33 @@ import { PremiumView } from './views/premium-view'
 import { LandingPage } from './landing/landing-page'
 import { ChatWindow } from './messenger/chat-window'
 import { FullscreenMessenger } from './messenger/fullscreen-messenger'
+import { MessengerErrorBoundary } from './messenger/messenger-error-boundary'
 import { CallErrorBoundary } from './messenger/call-error-boundary'
 import { FriendsModal } from './friends/friends-modal'
 import { FriendsModalErrorBoundary } from './friends/friends-modal-error-boundary'
+import { PendingInviteWatcherModal } from './friends/pending-invite-modal'
+import {
+  refreshMessageRequests,
+  subscribeToMessageRequests,
+} from '@/lib/ogonek/message-requests-client'
 import { ChatAvatar } from './messenger/chat-avatar'
+import { getFriend } from '@/lib/ogonek/friends'
+import {
+  buildAppPath,
+  buildChatUrl,
+  buildFeedUrl,
+  buildProfilePath,
+  parseAppRoute,
+  type FeedTabSlug,
+  type InitialAppRoute,
+} from '@/lib/ogonek/routes'
 import { playIncomingRingtone, playEndCallSound, stopCallSounds } from '@/lib/ogonek/call-sound'
 import { CALL_RING_TIMEOUT_MS } from '@/lib/ogonek/webrtc'
 import { getSupabase } from '@/lib/supabase/client'
 import { usePresenceTracker } from '@/lib/supabase/presence'
 import {
   extractDbGroupUuid,
+  getCachedProfileSync,
   getProfile,
   getUnreadDirectMessageCountFromDb,
   markGroupMessagesAsReadDb,
@@ -83,6 +100,10 @@ const HotkeysModal = dynamic(() => import('./hotkeys-modal').then((m) => m.Hotke
 const Lightbox = dynamic(() => import('./lightbox').then((m) => m.Lightbox), { ssr: false })
 const ProfileModal = dynamic(() => import('./profile-modal').then((m) => m.ProfileModal), { ssr: false })
 const OnboardingModal = dynamic(() => import('./onboarding-modal').then((m) => m.OnboardingModal), { ssr: false })
+const ProfileSetupWizard = dynamic(
+  () => import('./onboarding/profile-setup-wizard').then((m) => m.ProfileSetupWizard),
+  { ssr: false }
+)
 const OnboardingTour = dynamic(() => import('./tour/onboarding-tour').then((m) => m.OnboardingTour), { ssr: false })
 const PremiumModal = dynamic(() => import('./premium-modal').then((m) => m.PremiumModal), { ssr: false })
 const UpgradeModal = dynamic(() => import('./upgrade-modal').then((m) => m.UpgradeModal), { ssr: false })
@@ -91,9 +112,17 @@ const MilestoneModal = dynamic(
   { ssr: false }
 )
 
-export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}) {
-  const [view, setView] = useState<ViewId>(initialView)
-  const [viewProfileUserId, setViewProfileUserId] = useState<string | null>(null)
+export function AppShell({
+  initialView = 'home',
+  initialRoute,
+}: {
+  initialView?: ViewId
+  initialRoute?: InitialAppRoute
+} = {}) {
+  const [view, setView] = useState<ViewId>(initialRoute?.view || initialView)
+  const [viewProfileUserId, setViewProfileUserId] = useState<string | null>(
+    initialRoute?.targetUserId ?? null
+  )
   const [composer, setComposer] = useState(false)
   const [composerAction, setComposerAction] = useState<'photo' | 'date' | null>(null)
   const [editingDay, setEditingDay] = useState<Day | null>(null)
@@ -103,6 +132,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
   const [friendsModalOpen, setFriendsModalOpen] = useState(false)
   const [friendsModalTab, setFriendsModalTab] = useState<'friends' | 'groups'>('friends')
   const [onboardingOpen, setOnboardingOpen] = useState(false)
+  const [wizardOpen, setWizardOpen] = useState(false)
   const [tourOpen, setTourOpen] = useState(false)
   const [premiumModalOpen, setPremiumModalOpen] = useState(false)
   const [upgradeModal, setUpgradeModal] = useState<{
@@ -128,6 +158,25 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
   const [locked, setLocked] = useState(false)
   const [lockReason, setLockReason] = useState<'open' | 'idle' | 'manual'>('open')
   const [authModal, setAuthModal] = useState<'signin' | 'register' | null>(null)
+  const [storyViewerOpen, setStoryViewerOpen] = useState(false)
+  const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(
+    initialRoute?.chatId ?? null
+  )
+
+  useEffect(() => {
+    const onStoryViewer = (e: Event) => {
+      const open = Boolean((e as CustomEvent<{ open?: boolean }>).detail?.open)
+      setStoryViewerOpen(open)
+    }
+    window.addEventListener('ogonek:story-viewer-change', onStoryViewer)
+    return () => window.removeEventListener('ogonek:story-viewer-change', onStoryViewer)
+  }, [])
+
+  useEffect(() => {
+    if (view !== 'messages') {
+      setActiveChatThreadId(null)
+    }
+  }, [view])
 
   // Аудио и видео звонки: глобальный стейт
   const [incomingCall, setIncomingCall] = useState<{
@@ -161,6 +210,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     clearComposerDraft,
     toggleEvidencePin,
     addEvidenceItem,
+    updateEvidenceItem,
     deleteEvidenceItem,
     setSoundEnabled,
     setSoundVolume,
@@ -170,8 +220,10 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     setFeedDensity,
     resetAppearance,
     updateProfile,
+    updatePrivacy,
     resetProfile,
     toggleFollow,
+    ensureMutualFriendshipChat,
     importState,
     resetToDefaults,
     getNextDayDate,
@@ -205,12 +257,28 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     removeDeletedChatMessage,
   } = useOgonekStore()
 
+  const [isInitialLoadingDays, setIsInitialLoadingDays] = useState(() => state.days.length === 0)
+  const [isCloudOnboardingChecked, setIsCloudOnboardingChecked] = useState(() => {
+    const uid = state.auth?.activeAccountId
+    return !uid || uid.startsWith('anon-') || uid.startsWith('acct-guest')
+  })
+
+  const hasPendingWizardFlag = useCallback((uid?: string | null) => {
+    if (typeof window === 'undefined') return false
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('wizard') === '1') return true
+    const justReg = sessionStorage.getItem('winlog:just-registered')
+    return Boolean(justReg && (!uid || justReg === uid))
+  }, [])
+
   const viewRef = useRef(view)
   viewRef.current = view
 
   // Подключаем честный Supabase Realtime Presence и периодическое обновление last_seen_at
   const presenceUserId = state.auth?.activeAccountId || currentUser?.id || null
-  usePresenceTracker(presenceUserId)
+  usePresenceTracker(presenceUserId, {
+    whoCanSeeOnline: state.privacy?.whoCanSeeOnline,
+  })
   const activeChatFriendRef = useRef(state.chatActiveFriendId)
   activeChatFriendRef.current = state.chatActiveFriendId
   const soundVolumeRef = useRef(state.soundVolume)
@@ -232,6 +300,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       hotkeysModal ||
       lightbox ||
       onboardingOpen ||
+      wizardOpen ||
       tourOpen ||
       incomingCall ||
       premiumModalOpen ||
@@ -340,15 +409,15 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       if (toast.type === 'friend_request') {
         openFriendsModal('friends')
       } else if (toast.type === 'friend_day') {
-        const targetTab = toast.targetTab || 'friends'
+        const targetTab = toast.targetTab === 'following' ? 'following' : 'friends'
         setView('home')
         if (typeof window !== 'undefined' && toast.dayId != null) {
-          const params = new URLSearchParams({
+          const feedUrl = buildFeedUrl({
             tab: targetTab,
-            highlightDay: String(toast.dayId),
+            highlightDay: toast.dayId,
+            authorId: toast.actorId || null,
           })
-          if (toast.actorId) params.set('authorId', toast.actorId)
-          window.history.pushState(null, '', `/app?${params.toString()}`)
+          window.history.pushState(null, '', feedUrl)
           setTimeout(() => {
             window.dispatchEvent(
               new CustomEvent('ogonek:focus-feed-day', {
@@ -356,9 +425,16 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
               })
             )
           }, 60)
+        } else if (typeof window !== 'undefined') {
+          window.history.pushState(null, '', buildFeedUrl({ tab: targetTab }))
         }
       } else if (toast.peerId) {
         setView('messages')
+        setActiveChatThreadId(toast.peerId)
+        setActiveChatFriend(toast.peerId)
+        if (typeof window !== 'undefined') {
+          window.history.pushState(null, '', buildChatUrl(toast.peerId))
+        }
         updateStore((prev: OgonekStoreState) => ({
           ...prev,
           chatActiveFriendId: toast.peerId || null,
@@ -366,9 +442,12 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
         }))
       } else {
         setView('home')
+        if (typeof window !== 'undefined') {
+          window.history.pushState(null, '', buildFeedUrl({ tab: 'mine' }))
+        }
       }
     },
-    [dismissDesktopToast, openFriendsModal, updateStore]
+    [dismissDesktopToast, openFriendsModal, updateStore, setActiveChatFriend]
   )
 
   // Динамический заголовок вкладки: document.title «(3) Winlog»
@@ -618,10 +697,12 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       window.addEventListener('ogonek:sync-chat-threads', onSyncThreadsEvent)
     }
 
-    const channelName = `global_notif_${myId}_${Math.random().toString(36).slice(2, 7)}`
-    const channel = supabase
-      .channel(channelName)
-      .on(
+    const channelName = `global_notif_${myId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+    let channel: ReturnType<typeof supabase.channel> | null = null
+    try {
+      channel = supabase
+        .channel(channelName)
+        .on(
         'postgres_changes',
         {
           event: 'INSERT',
@@ -745,7 +826,10 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           }
         }
       )
-      .subscribe()
+        .subscribe()
+    } catch {
+      channel = null
+    }
 
     return () => {
       unsubscribeDm()
@@ -755,7 +839,11 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       if (typeof window !== 'undefined') {
         window.removeEventListener('ogonek:sync-chat-threads', onSyncThreadsEvent)
       }
-      supabase.removeChannel(channel)
+      if (channel) {
+        try {
+          void supabase.removeChannel(channel)
+        } catch {}
+      }
     }
   }, [
     currentUser?.id,
@@ -848,109 +936,143 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     void provisionDemoAccountSecrets()
   }, [provisionDemoAccountSecrets])
 
-  // Прямой Realtime Broadcast канал входящих звонков: user_calls_${currentUser.id}
+  // Прямой Realtime Broadcast канал входящих звонков: user_calls_${currentUser.id} + postgres_changes с уникальным суффиксом
   useEffect(() => {
     const supabase = getSupabase()
     const myId = currentUser?.id || state.auth?.activeAccountId
     if (!supabase || !myId) return
 
-    // 1. Подключаемся к персональному каналу звонков пользователя
-    const channelName = `user_calls_${myId}`
-    const channel = supabase.channel(channelName)
+    const broadcastName = `user_calls_${myId}`
+    let broadcastChannel: ReturnType<typeof supabase.channel> | null = null
+    let sessionsChannel: ReturnType<typeof supabase.channel> | null = null
 
-    channel
-      .on('broadcast', { event: 'incoming_call' }, (event) => {
-        const payload = event?.payload
-        if (payload && payload.callerId !== myId) {
-          // CONTRACT Шаг 10: Блок пользователя — не дозванивается
-          if (state.blockedUserIds?.includes(payload.callerId)) {
-            if (payload.sessionId) {
-              const roomChannel = supabase.channel(`call_room_${payload.sessionId}`)
-              roomChannel.subscribe((st) => {
-                if (st === 'SUBSCRIBED') {
-                  roomChannel.send({
-                    type: 'broadcast',
-                    event: 'call_ended',
-                    payload: { sessionId: payload.sessionId, reason: 'busy' },
+    try {
+      if (typeof supabase.getChannels === 'function') {
+        const stale = supabase.getChannels().find((c) => c.topic === `realtime:${broadcastName}`)
+        if (stale) {
+          try {
+            void supabase.removeChannel(stale)
+          } catch {}
+        }
+      }
+
+      broadcastChannel = supabase.channel(broadcastName)
+      broadcastChannel
+        .on('broadcast', { event: 'incoming_call' }, (event) => {
+          const payload = event?.payload
+          if (payload && payload.callerId !== myId) {
+            // CONTRACT Шаг 10: Блок пользователя — не дозванивается
+            if (state.blockedUserIds?.includes(payload.callerId)) {
+              if (payload.sessionId) {
+                try {
+                  const roomChannel = supabase.channel(`call_room_${payload.sessionId}`)
+                  roomChannel.subscribe((st) => {
+                    if (st === 'SUBSCRIBED') {
+                      roomChannel.send({
+                        type: 'broadcast',
+                        event: 'call_ended',
+                        payload: { sessionId: payload.sessionId, reason: 'busy' },
+                      })
+                    }
                   })
+                } catch {}
+              }
+              return
+            }
+
+            setIncomingCall({
+              sessionId: payload.sessionId,
+              callerId: payload.callerId,
+              callerName: payload.callerName || 'Друг',
+              callerAvatar: payload.callerAvatar || null,
+              isVideo: Boolean(payload.isVideo),
+            })
+            if (state.soundEnabled) {
+              playIncomingRingtone()
+            }
+          }
+        })
+        .on('broadcast', { event: 'call_ended' }, () => {
+          stopCallSounds()
+          setIncomingCall(null)
+        })
+        .subscribe()
+    } catch {
+      broadcastChannel = null
+    }
+
+    try {
+      const sessionsName = `call_sessions_${myId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+      sessionsChannel = supabase
+        .channel(sessionsName)
+        // 2. Двойная страховка через postgres_changes в call_sessions
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'call_sessions',
+            filter: `receiver_id=eq.${myId}`,
+          },
+          async (payload) => {
+            const session = payload.new as CallSessionRecord
+            if (session && session.status === 'ringing') {
+              const profile = await getProfile(session.caller_id)
+              setIncomingCall((curr) => {
+                if (curr && curr.sessionId === session.id) return curr
+                if (state.soundEnabled) {
+                  playIncomingRingtone()
+                }
+                return {
+                  sessionId: session.id,
+                  callerId: session.caller_id,
+                  callerName: profile?.display_name || profile?.username || 'Друг',
+                  callerAvatar: profile?.avatar_url || null,
+                  isVideo: Boolean(session.is_video),
                 }
               })
             }
-            return
           }
-
-          setIncomingCall({
-            sessionId: payload.sessionId,
-            callerId: payload.callerId,
-            callerName: payload.callerName || 'Друг',
-            callerAvatar: payload.callerAvatar || null,
-            isVideo: Boolean(payload.isVideo),
-          })
-          if (state.soundEnabled) {
-            playIncomingRingtone()
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'call_sessions',
+            filter: `receiver_id=eq.${myId}`,
+          },
+          (payload) => {
+            const session = payload.new as CallSessionRecord
+            if (session && (session.status === 'rejected' || session.status === 'ended')) {
+              setIncomingCall((curr) => {
+                if (curr && curr.sessionId === session.id) {
+                  stopCallSounds()
+                  playEndCallSound()
+                  return null
+                }
+                return curr
+              })
+            }
           }
-        }
-      })
-      .on('broadcast', { event: 'call_ended' }, () => {
-        stopCallSounds()
-        setIncomingCall(null)
-      })
-      // 2. Двойная страховка через postgres_changes в call_sessions
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'call_sessions',
-          filter: `receiver_id=eq.${myId}`,
-        },
-        async (payload) => {
-          const session = payload.new as CallSessionRecord
-          if (session && session.status === 'ringing') {
-            const profile = await getProfile(session.caller_id)
-            setIncomingCall((curr) => {
-              if (curr && curr.sessionId === session.id) return curr
-              if (state.soundEnabled) {
-                playIncomingRingtone()
-              }
-              return {
-                sessionId: session.id,
-                callerId: session.caller_id,
-                callerName: profile?.display_name || profile?.username || 'Друг',
-                callerAvatar: profile?.avatar_url || null,
-                isVideo: Boolean(session.is_video),
-              }
-            })
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'call_sessions',
-          filter: `receiver_id=eq.${myId}`,
-        },
-        (payload) => {
-          const session = payload.new as CallSessionRecord
-          if (session && (session.status === 'rejected' || session.status === 'ended')) {
-            setIncomingCall((curr) => {
-              if (curr && curr.sessionId === session.id) {
-                stopCallSounds()
-                playEndCallSound()
-                return null
-              }
-              return curr
-            })
-          }
-        }
-      )
-      .subscribe()
+        )
+        .subscribe()
+    } catch {
+      sessionsChannel = null
+    }
 
     return () => {
       stopCallSounds()
-      supabase.removeChannel(channel)
+      if (broadcastChannel) {
+        try {
+          void supabase.removeChannel(broadcastChannel)
+        } catch {}
+      }
+      if (sessionsChannel) {
+        try {
+          void supabase.removeChannel(sessionsChannel)
+        } catch {}
+      }
     }
   }, [currentUser?.id, state.auth?.activeAccountId, state.soundEnabled])
 
@@ -1163,26 +1285,73 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     notify('Журнал разблокирован')
   }, [notify])
 
+  const chatThreadsRef = useRef(state.chatThreads)
+  chatThreadsRef.current = state.chatThreads
+
+  const resolveUsernameSync = useCallback(
+    (targetId?: string | null): string | null => {
+      if (!targetId) return null
+      const clean = targetId.trim().replace(/^@+/, '')
+      if (!clean) return null
+      const cached = getCachedProfileSync(clean)
+      if (cached?.username) return cached.username
+      const friend = getFriend(clean)
+      if (friend?.username) return friend.username
+      const threadMeta = chatThreadsRef.current?.[clean]?.peerMeta
+      if (threadMeta?.username) return threadMeta.username
+      return null
+    },
+    []
+  )
+
   const navigate = useCallback(
-    (next: ViewId, targetUserId?: string | null) => {
-      playClick(state.soundEnabled)
-      // CONTRACT Шаг 12: «Премиум» открывается модальным окном (pop-up), а не страницей
-      if (next === 'premium') {
-        setPremiumModalOpen(true)
-        return
+    (
+      next: ViewId,
+      targetUserId?: string | null,
+      opts?: {
+        chatId?: string | null
+        username?: string | null
+        feedTab?: FeedTabSlug | null
+        groupId?: string | null
+        url?: string
       }
+    ) => {
+      playClick(state.soundEnabled)
       setView(next)
       setViewProfileUserId(next === 'profile' ? targetUserId || null : null)
-      if (typeof window !== 'undefined') {
-        let url = next === 'home' ? '/app' : `/app?view=${next}`
-        if (next === 'profile' && targetUserId) {
-          url += `&userId=${encodeURIComponent(targetUserId)}`
+      if (next === 'messages') {
+        if (opts?.chatId !== undefined) {
+          setActiveChatThreadId(opts.chatId)
+          if (opts.chatId) {
+            setActiveChatFriend(opts.chatId)
+          } else {
+            setActiveChatFriend(null)
+          }
+        } else {
+          setActiveChatThreadId(null)
+          setActiveChatFriend(null)
         }
-        window.history.pushState(null, '', url)
+      }
+      if (typeof window !== 'undefined') {
+        const resolvedUsername =
+          opts?.username ?? (next === 'profile' ? resolveUsernameSync(targetUserId) : null)
+        const targetUrl =
+          opts?.url ||
+          buildAppPath(next, {
+            targetUserId,
+            username: resolvedUsername,
+            chatId: opts?.chatId,
+            feedTab: opts?.feedTab,
+            groupId: opts?.groupId,
+          })
+        const currentFull = `${window.location.pathname}${window.location.search}`
+        if (targetUrl && targetUrl !== currentFull) {
+          window.history.pushState(null, '', targetUrl)
+        }
       }
       window.scrollTo(0, 0)
     },
-    [state.soundEnabled]
+    [state.soundEnabled, setActiveChatFriend, resolveUsernameSync]
   )
 
   useEffect(() => {
@@ -1190,97 +1359,101 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       const detail = e?.detail || {}
       const targetView = detail.view as ViewId | undefined
       if (!targetView) return
-      if (detail.chatId) {
-        setActiveChatFriend(detail.chatId)
-      }
-      navigate(targetView, detail.userId ?? null)
-      if (detail.url && typeof window !== 'undefined') {
-        window.history.replaceState(null, '', detail.url)
-      }
+      navigate(targetView, detail.userId ?? null, {
+        chatId: detail.chatId,
+        username: detail.username,
+        feedTab: detail.feedTab,
+        groupId: detail.groupId,
+        url: detail.url,
+      })
     }
     window.addEventListener('ogonek:navigate-view', handler)
     return () => window.removeEventListener('ogonek:navigate-view', handler)
-  }, [navigate, setActiveChatFriend])
+  }, [navigate])
 
-  // Инициализация view из URL (query param ?view=...) и поддержка кнопки «Назад»
+  const hasSyncedInitialRouteRef = useRef(false)
+
+  // Инициализация маршрута из чистых URL (/feed, /messages/winlog, /u/username...)
+  // и поддержка старых URL (/app?view=..., /chats/...) + кнопок Назад/Вперёд
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const readViewFromUrl = () => {
-      const path = window.location.pathname
-      if (path.startsWith('/chats/')) {
-        const friendId = path.split('/chats/')[1]
-        if (friendId) {
-          setView('messages')
-          setActiveChatFriend(friendId)
-          return
-        }
-      } else if (path === '/chats') {
-        setView('messages')
-        return
-      }
+    const syncRouteFromLocation = (isPopState = false) => {
+      const parsed = parseAppRoute(window.location.pathname, window.location.search)
+      if (!parsed.isAppRoute) return
 
-      const params = new URLSearchParams(window.location.search)
-      if (params.get('modal') === 'premium') {
-        setPremiumModalOpen(true)
-        params.delete('modal')
-        const newSearch = params.toString() ? `?${params.toString()}` : ''
-        window.history.replaceState(null, '', `${window.location.pathname}${newSearch}`)
-      }
-
-      if (params.get('modal') === 'milestone') {
-        const mNum = parseInt(params.get('milestone') || params.get('number') || '100', 10)
-        setMilestoneModal({ isOpen: true, milestoneNumber: mNum })
-        params.delete('modal')
-        params.delete('milestone')
-        params.delete('number')
-        const newSearch = params.toString() ? `?${params.toString()}` : ''
-        window.history.replaceState(null, '', `${window.location.pathname}${newSearch}`)
-      }
-
-      const v = params.get('view') as ViewId | null
-      if (v === 'premium') {
-        setPremiumModalOpen(true)
+      if (parsed.storyId) {
         setView('home')
-        params.delete('view')
-        const newSearch = params.toString() ? `?${params.toString()}` : ''
-        window.history.replaceState(null, '', `${window.location.pathname}${newSearch}`)
+        setViewProfileUserId(null)
+        window.dispatchEvent(new CustomEvent('ogonek:open-story', { detail: { storyId: parsed.storyId } }))
+        if (parsed.isLegacy) {
+          window.history.replaceState(null, '', buildFeedUrl({ storyId: parsed.storyId }))
+        }
         return
       }
 
-      const u = params.get('userId') || params.get('user') || params.get('u')
-      const validViews: ViewId[] = [
-        'home',
-        'explore',
-        'messages',
-        'profile',
-        'vault',
-        'analytics',
-        'leaderboard',
-        'settings',
-        'intentions',
-        'landing',
-        'premium',
-      ]
-      if (v && validViews.includes(v)) {
-        setView(v)
-        if (v === 'profile') {
-          setViewProfileUserId(u || null)
-        } else {
-          setViewProfileUserId(null)
+      if (parsed.modal === 'premium') {
+        setPremiumModalOpen(true)
+      } else if (parsed.modal === 'milestone') {
+        setMilestoneModal({ isOpen: true, milestoneNumber: parsed.milestone || 100 })
+      }
+
+      setView(parsed.view)
+      setViewProfileUserId(parsed.view === 'profile' ? parsed.targetUserId || null : null)
+
+      if (parsed.view === 'messages') {
+        const nextChatId = parsed.chatId ?? null
+        setActiveChatThreadId(nextChatId)
+        setActiveChatFriend(nextChatId)
+        if (nextChatId) {
+          ensureMutualFriendshipChat(nextChatId)
         }
-        if (v === 'messages') {
-          const chatId = params.get('chat') || params.get('thread')
-          if (chatId) {
-            setActiveChatFriend(chatId)
-          }
+      }
+
+      if (parsed.view === 'home' && (isPopState || parsed.feedTab !== 'mine' || parsed.highlightDay != null || parsed.groupId)) {
+        window.dispatchEvent(
+          new CustomEvent('ogonek:focus-feed-day', {
+            detail: {
+              tab: parsed.feedTab || 'mine',
+              dayId: parsed.highlightDay ?? null,
+              userId: parsed.authorId ?? null,
+              groupId: parsed.groupId ?? null,
+            },
+          })
+        )
+      }
+
+      if (parsed.toast === 'friends_added') {
+        notify('Вы теперь друзья!')
+        void syncSocialGraphFromCloud()
+      }
+
+      if (parsed.isLegacy || parsed.toast || parsed.modal) {
+        const cleanUrl = buildAppPath(parsed.view, {
+          targetUserId: parsed.targetUserId,
+          username: parsed.view === 'profile' ? resolveUsernameSync(parsed.targetUserId) : null,
+          chatId: parsed.chatId,
+          feedTab: parsed.feedTab,
+          groupId: parsed.groupId,
+          highlightDay: parsed.highlightDay,
+          authorId: parsed.authorId,
+          storyId: parsed.storyId,
+          wizard: parsed.wizard,
+          tour: parsed.tour,
+        })
+        if (cleanUrl && cleanUrl !== `${window.location.pathname}${window.location.search}`) {
+          window.history.replaceState(null, '', cleanUrl)
         }
       }
     }
 
-    readViewFromUrl()
-    window.addEventListener('popstate', readViewFromUrl)
-    return () => window.removeEventListener('popstate', readViewFromUrl)
-  }, [setActiveChatFriend])
+    if (!hasSyncedInitialRouteRef.current) {
+      hasSyncedInitialRouteRef.current = true
+      syncRouteFromLocation(false)
+    }
+    const onPopState = () => syncRouteFromLocation(true)
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [setActiveChatFriend, ensureMutualFriendshipChat, notify, syncSocialGraphFromCloud, resolveUsernameSync])
 
   // Single source of truth for streak (PRODUCT_SPEC.md Rule 3: стрик = закрытые дни)
   const streakCount = useMemo(() => {
@@ -1398,6 +1571,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
   // Auto-launch interactive tour for new users or when explicitly requested via ?tour=1
   useEffect(() => {
     if (typeof window === 'undefined') return
+    if (wizardOpen || !isCloudOnboardingChecked || hasPendingWizardFlag(state.auth?.activeAccountId)) return
     const params = new URLSearchParams(window.location.search)
     if (params.get('tour') === '1') {
       setTourOpen(true)
@@ -1414,7 +1588,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       }, 500)
       return () => clearTimeout(timer)
     }
-  }, [state.auth.signedIn, state.profile.tour_completed])
+  }, [state.auth.signedIn, state.auth?.activeAccountId, state.profile.tour_completed, wizardOpen, isCloudOnboardingChecked, hasPendingWizardFlag])
 
   // Key 'p' to open profile modal (legacy — keep for hotkey compat)
   useEffect(() => {
@@ -1489,36 +1663,132 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     }
   }, [view])
 
-  const [isInitialLoadingDays, setIsInitialLoadingDays] = useState(() => state.days.length === 0)
-
   // Всегда загружаем актуальные дни, профиль и граф подписок/друзей напрямую из Supabase
   useEffect(() => {
     let active = true
-    loadDaysFromCloud().finally(() => {
-      if (active) setIsInitialLoadingDays(false)
+    Promise.allSettled([
+      loadDaysFromCloud().finally(() => {
+        if (active) setIsInitialLoadingDays(false)
+      }),
+      loadProfileFromCloud(),
+    ]).finally(() => {
+      if (active) setIsCloudOnboardingChecked(true)
     })
-    loadProfileFromCloud()
+    const safetyTimer = setTimeout(() => {
+      if (active) setIsCloudOnboardingChecked(true)
+    }, 3000)
     syncSocialGraphFromCloud()
     return () => {
       active = false
+      clearTimeout(safetyTimer)
     }
   }, [loadDaysFromCloud, loadProfileFromCloud, syncSocialGraphFromCloud])
 
-  // Realtime-синхронизация таблицы `follows` для текущего пользователя
+  // Показ 3-шагового мастера настройки профиля ДО входа в ленту (только новым пользователям)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (!state.auth.signedIn || !currentUser) return
+    const uid = state.auth.activeAccountId || currentUser.id || ''
+    if (!uid || uid.startsWith('anon-') || uid.startsWith('acct-guest')) return
+    if (!isCloudOnboardingChecked) return
+
+    const localDone = localStorage.getItem(`winlog:onboarding-completed:${uid}`) === 'true'
+    if (localDone) return
+
+    const cleanNick = (state.profile.username || '').trim().toLowerCase()
+    const isKnownExisting =
+      cleanNick === 'cernavation' ||
+      cleanNick === 'elonmusk' ||
+      cleanNick === 'ilonmusk'
+
+    if (isKnownExisting || state.profile.onboarding_completed === true || state.profile.tour_completed === true) {
+      return
+    }
+
+    const pendingFlag = hasPendingWizardFlag(uid)
+    if (pendingFlag) {
+      setWizardOpen(true)
+      return
+    }
+
+    const hasExistingContent =
+      state.days.length > 0 ||
+      Boolean((state.profile.bio || '').trim()) ||
+      Boolean((state.profile.avatarImage || '').trim()) ||
+      Boolean((state.profile.city || '').trim()) ||
+      Boolean((state.profile.country || '').trim())
+
+    if (!hasExistingContent && state.profile.onboarding_completed === false) {
+      setWizardOpen(true)
+    }
+  }, [
+    state.auth.signedIn,
+    state.auth.activeAccountId,
+    currentUser,
+    isCloudOnboardingChecked,
+    state.days.length,
+    state.profile.username,
+    state.profile.bio,
+    state.profile.avatarImage,
+    state.profile.city,
+    state.profile.country,
+    state.profile.tour_completed,
+    state.profile.onboarding_completed,
+    hasPendingWizardFlag,
+  ])
+
+  const handleWizardComplete = useCallback(() => {
+    setWizardOpen(false)
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href)
+        if (url.searchParams.has('wizard')) {
+          url.searchParams.delete('wizard')
+          window.history.replaceState({}, '', url.pathname + url.search)
+        }
+      } catch {}
+    }
+    if (state.days.length === 0 && !state.profile.tour_completed) {
+      setTimeout(() => {
+        setTourOpen(true)
+      }, 420)
+    }
+  }, [state.days.length, state.profile.tour_completed])
+
+  // Realtime-синхронизация таблицы `follows` и `message_requests` для текущего пользователя
   useEffect(() => {
     const uid = state.auth?.activeAccountId
     if (!uid || uid.startsWith('anon-') || uid.startsWith('acct-guest')) return
+    void refreshMessageRequests(uid)
     const unsubscribe = subscribeToFollows(uid, () => {
       void syncSocialGraphFromCloud(uid)
     })
+    const unsubscribeRequests = subscribeToMessageRequests(uid, () => {
+      void refreshMessageRequests(uid)
+    })
     return () => {
       unsubscribe()
+      unsubscribeRequests()
     }
   }, [state.auth?.activeAccountId, syncSocialGraphFromCloud])
 
   const handleSaveComposer = useCallback(
     async (payload: ComposerPayload, editingDayId?: number, dateISO?: string): Promise<{ ok: boolean; error?: string }> => {
       const isEditing = editingDayId != null
+      const ratedScores = Object.values(payload.ratings || {})
+        .map((r) => (typeof r?.score === 'number' && r.score > 0 ? r.score : r?.scale ?? 0))
+        .filter((s): s is number => typeof s === 'number' && !isNaN(s) && s > 0)
+      const computedRatingsAvg =
+        ratedScores.length > 0
+          ? Number((ratedScores.reduce((a, b) => a + b, 0) / ratedScores.length).toFixed(1))
+          : undefined
+      const resolvedDayScore =
+        typeof payload.score === 'number' && !isNaN(payload.score) && payload.score > 0
+          ? Number(payload.score.toFixed(1))
+          : typeof payload.aiScore === 'number' && !isNaN(payload.aiScore) && payload.aiScore > 0
+          ? Number(payload.aiScore.toFixed(1))
+          : computedRatingsAvg
+
       let dayToSave: Day
       if (isEditing) {
         const existing = state.days.find((d) => d.id === editingDayId)
@@ -1532,19 +1802,32 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           groupId: payload.groupId ?? existing.groupId,
           groupName: payload.groupName ?? existing.groupName,
           targetGroupIds: payload.targetGroupIds || existing.targetGroupIds,
-          score: payload.score ?? payload.aiScore ?? existing.score,
-          aiScore: payload.aiScore ?? payload.score ?? existing.aiScore,
+          score:
+            resolvedDayScore ??
+            (typeof existing.score === 'number' && existing.score > 0 ? existing.score : undefined),
+          aiScore:
+            resolvedDayScore ??
+            (typeof existing.aiScore === 'number' && existing.aiScore > 0 ? existing.aiScore : undefined),
           aiVerdict: payload.aiVerdict ?? existing.aiVerdict,
-          prides: payload.prides.map((text, idx) => ({
-            num: String(idx + 1).padStart(2, '0'),
-            text,
-            scale: payload.ratings?.[idx]?.scale ?? 8,
-            score: payload.ratings?.[idx]?.score ?? 8,
-            overcome: payload.ratings?.[idx]?.overcome ?? 1,
-            visibility: payload.prideVisibilities?.[idx] ?? payload.visibility ?? 'private',
-            groupId: payload.prideGroupIds?.[idx] ?? payload.groupId ?? null,
-            targetGroupIds: payload.targetGroupIds,
-          })),
+          prides: payload.prides.map((text, idx) => {
+            const rawRating = payload.ratings?.[idx]
+            const rawSc =
+              typeof rawRating?.score === 'number' && rawRating.score > 0
+                ? rawRating.score
+                : typeof rawRating?.scale === 'number' && rawRating.scale > 0
+                ? rawRating.scale
+                : 0
+            return {
+              num: String(idx + 1).padStart(2, '0'),
+              text,
+              scale: rawSc > 0 ? Math.max(1, Math.min(10, Math.round(rawSc))) : 0,
+              score: rawSc > 0 ? rawSc : undefined,
+              overcome: rawRating?.overcome ?? (rawSc > 0 ? 1 : 0),
+              visibility: payload.prideVisibilities?.[idx] ?? payload.visibility ?? 'private',
+              groupId: payload.prideGroupIds?.[idx] ?? payload.groupId ?? null,
+              targetGroupIds: payload.targetGroupIds,
+            }
+          }),
           gratitudes: payload.gratitudes.map((text, idx) => ({
             num: String(idx + 1).padStart(2, '0'),
             text,
@@ -1568,6 +1851,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           return { ok: false, error: guard.error }
         }
 
+        const ownerUid = state.auth.activeAccountId || (state.profile as any)?.id || ''
         dayToSave = {
           id: newId,
           title: payload.prides[0] || payload.gratitudes[0] || 'Запись дня',
@@ -1580,21 +1864,30 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           targetGroupIds: payload.targetGroupIds || [],
           photos: payload.photo ? [payload.photo] : [],
           media_url: payload.photo || null,
-          score: payload.score ?? payload.aiScore,
-          aiScore: payload.aiScore ?? payload.score,
+          score: resolvedDayScore,
+          aiScore: resolvedDayScore,
           aiVerdict: payload.aiVerdict,
-          user_id: state.auth.activeAccountId || (state.profile as any)?.id || '94e9eaf7-ec74-4366-9ce3-7de1e670f52b',
-          userId: state.auth.activeAccountId || (state.profile as any)?.id || '94e9eaf7-ec74-4366-9ce3-7de1e670f52b',
-          prides: payload.prides.map((text, idx) => ({
-            num: String(idx + 1).padStart(2, '0'),
-            text,
-            scale: payload.ratings?.[idx]?.scale ?? 8,
-            score: payload.ratings?.[idx]?.score ?? 8,
-            overcome: payload.ratings?.[idx]?.overcome ?? 1,
-            visibility: payload.prideVisibilities?.[idx] ?? payload.visibility ?? 'private',
-            groupId: payload.prideGroupIds?.[idx] ?? payload.groupId ?? null,
-            targetGroupIds: payload.targetGroupIds,
-          })),
+          user_id: ownerUid,
+          userId: ownerUid,
+          prides: payload.prides.map((text, idx) => {
+            const rawRating = payload.ratings?.[idx]
+            const rawSc =
+              typeof rawRating?.score === 'number' && rawRating.score > 0
+                ? rawRating.score
+                : typeof rawRating?.scale === 'number' && rawRating.scale > 0
+                ? rawRating.scale
+                : 0
+            return {
+              num: String(idx + 1).padStart(2, '0'),
+              text,
+              scale: rawSc > 0 ? Math.max(1, Math.min(10, Math.round(rawSc))) : 0,
+              score: rawSc > 0 ? rawSc : undefined,
+              overcome: rawRating?.overcome ?? (rawSc > 0 ? 1 : 0),
+              visibility: payload.prideVisibilities?.[idx] ?? payload.visibility ?? 'private',
+              groupId: payload.prideGroupIds?.[idx] ?? payload.groupId ?? null,
+              targetGroupIds: payload.targetGroupIds,
+            }
+          }),
           gratitudes: payload.gratitudes.map((text, idx) => ({
             num: String(idx + 1).padStart(2, '0'),
             text,
@@ -1768,6 +2061,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           onNavigate={navigate}
           onTogglePin={toggleEvidencePin}
           onAddEvidence={addEvidenceItem}
+          onUpdateEvidence={updateEvidenceItem}
           onDeleteEvidence={deleteEvidenceItem}
           onNotify={notify}
           soundEnabled={state.soundEnabled}
@@ -1786,6 +2080,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       analytics: (
         <AnalyticsView
           days={state.days}
+          streak={streakState.streak}
           onNavigate={navigate}
           onSelectDay={handleSelectDay}
           onNotify={notify}
@@ -1867,6 +2162,7 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       handlePinToVault,
       toggleEvidencePin,
       addEvidenceItem,
+      updateEvidenceItem,
       setSoundEnabled,
       setTheme,
       setAccent,
@@ -1888,10 +2184,63 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
     return (
       <LandingPage
         onAuthenticated={(accountId) => {
-          navigate('home')
+          const storyId =
+            typeof window !== 'undefined'
+              ? new URLSearchParams(window.location.search).get('story')
+              : null
+          navigate('home', null, { feedTab: 'mine' })
+          if (storyId && typeof window !== 'undefined') {
+            window.history.replaceState(null, '', buildFeedUrl({ storyId }))
+            window.dispatchEvent(new CustomEvent('ogonek:open-story', { detail: { storyId } }))
+          }
         }}
         onNotify={notify}
       />
+    )
+  }
+
+  const activeUid = currentUser?.id || state.auth?.activeAccountId || ''
+  const showInitialWizardGate =
+    hasPendingWizardFlag(activeUid) &&
+    !isCloudOnboardingChecked &&
+    typeof window !== 'undefined' &&
+    localStorage.getItem(`winlog:onboarding-completed:${activeUid}`) !== 'true'
+
+  if (showInitialWizardGate) {
+    return (
+      <div className="w-full min-h-screen bg-[#060608] flex items-center justify-center select-none">
+        <div className="w-8 h-8 rounded-full border-2 border-white/20 border-t-[#d76737] animate-spin" />
+      </div>
+    )
+  }
+
+  if (wizardOpen) {
+    return (
+      <TooltipProvider>
+        <SupabaseSyncBootstrap />
+        <AppearanceProvider
+          theme={state.theme}
+          accent={state.accent}
+          fontScale={state.fontScale}
+          feedDensity={state.feedDensity}
+          subscriptionTier={state.profile.subscription_tier}
+          subscriptionExpiresAt={
+            state.profile.subscription_expires_at || (state.profile as any)?.subscription_valid_until
+          }
+          username={state.profile.username}
+        />
+        <ProfileSetupWizard
+          userId={activeUid || undefined}
+          profile={state.profile}
+          privacy={state.privacy}
+          soundEnabled={state.soundEnabled}
+          onUpdateProfile={updateProfile}
+          onUpdatePrivacy={updatePrivacy}
+          onComplete={handleWizardComplete}
+          onNotify={notify}
+        />
+        <Toast message={toast} toastKey={toastSeq} onClose={() => setToast('')} />
+      </TooltipProvider>
     )
   }
 
@@ -1929,22 +2278,32 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
 
             {view === 'messages' ? (
               <div className="flex-1 min-w-0 h-[100dvh] overflow-hidden border-r border-[var(--line)]">
-                <FullscreenMessenger
-                  embedded={true}
-                  initialThreadId={state.chatActiveFriendId || undefined}
-                  currentUserId={currentUser?.id || state.auth?.activeAccountId || 'local-user'}
-                  onNavigate={navigate}
-                  onCompose={() => setComposer(true)}
-                  onOpenProfile={() => navigate('profile')}
-                  onOpenAuth={openAuth}
-                  onFocusIntentions={handleFocusIntentions}
-                />
+                <MessengerErrorBoundary onNavigateHome={() => navigate('home')}>
+                  <FullscreenMessenger
+                    embedded={true}
+                    initialThreadId={activeChatThreadId ?? undefined}
+                    currentUserId={currentUser?.id || state.auth?.activeAccountId || 'local-user'}
+                    onNavigate={navigate}
+                    onCompose={() => setComposer(true)}
+                    onOpenProfile={() => navigate('profile')}
+                    onOpenAuth={openAuth}
+                    onFocusIntentions={handleFocusIntentions}
+                    onActiveThreadChange={setActiveChatThreadId}
+                  />
+                </MessengerErrorBoundary>
               </div>
+            ) : view === 'premium' ? (
+              <section
+                className="flex-1 min-w-0 min-h-screen pb-[calc(53px+env(safe-area-inset-bottom)+70px)] md:pb-12"
+                aria-label="Тарифы Winlog"
+              >
+                {content[view]}
+              </section>
             ) : (
               <>
                 {/* Центральная колонка */}
                 <section
-                  className="w-full max-w-[600px] md:w-[600px] shrink-0 min-h-screen border-r border-[var(--line)] pb-[calc(53px+env(safe-area-inset-bottom)+70px)] md:pb-0"
+                  className="w-full max-w-[600px] md:w-[600px] shrink-0 min-h-screen border-r border-[var(--line)] overflow-x-clip pb-28 md:pb-8"
                   aria-label="Основное содержимое"
                 >
                   {view === 'home' && (
@@ -2010,13 +2369,25 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
 
           {view !== 'messages' && <ScrollPill onScrollBottom={handleScrollBottom} />}
 
-          {view !== 'messages' && (
-            <BottomNav
-              view={view}
-              onNavigate={navigate}
-              onCompose={() => setComposer(true)}
-            />
-          )}
+          <MobileBottomDock
+            view={view}
+            onNavigate={navigate}
+            onFocusIntentions={handleFocusIntentions}
+            onCompose={() => {
+              setEditingDay(null)
+              setComposerAction(null)
+              setComposer(true)
+            }}
+            onOpenFriends={openFriendsModal}
+            hidden={Boolean(
+              composer ||
+                storyViewerOpen ||
+                (view === 'messages' && Boolean(activeChatThreadId ?? state.chatActiveFriendId)) ||
+                locked ||
+                incomingCall ||
+                activeGlobalCall
+            )}
+          />
         </div>
 
         <AnimatePresence>
@@ -2185,6 +2556,25 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
             />
           </FriendsModalErrorBoundary>
         )}
+
+        <PendingInviteWatcherModal
+          activeUserId={currentUser?.id || state.auth?.activeAccountId || null}
+          signedIn={Boolean(state.auth?.signedIn)}
+          wizardOpen={wizardOpen}
+          soundEnabled={state.soundEnabled}
+          onNotify={notify}
+          onAccepted={(friend) => {
+            void syncSocialGraphFromCloud()
+            ensureMutualFriendshipChat(friend.id, {
+              name: friend.name,
+              username: friend.username,
+              avatarUrl: friend.avatar || undefined,
+            })
+            setActiveChatFriend(friend.id)
+            navigate('messages')
+            notify('Вы теперь друзья!')
+          }}
+        />
 
         <AnimatePresence>
           {locked && <AppLockScreen onUnlocked={handleUnlocked} reason={lockReason} />}

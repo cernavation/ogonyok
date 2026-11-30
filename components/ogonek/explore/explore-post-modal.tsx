@@ -76,8 +76,8 @@ export function ExplorePostModal({
   const handleShare = async () => {
     playClick(soundEnabled)
     try {
-      const origin = typeof window !== 'undefined' ? window.location.origin : ''
-      await navigator.clipboard.writeText(`${origin}/?achievement=${post.id}`)
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://winlog.life'
+      await navigator.clipboard.writeText(`${origin}/explore?achievement=${encodeURIComponent(post.id)}`)
       playSuccess(soundEnabled)
       onNotify('Ссылка на достижение скопирована')
     } catch {

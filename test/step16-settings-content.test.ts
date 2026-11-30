@@ -28,23 +28,26 @@ test('Step 16 — Содержимое настроек: 10 обязательн
 test('Step 16 — Настройки приватности и санитизация', () => {
   assert.strictEqual(DEFAULT_PRIVACY.whoCanFind, 'everyone')
   assert.strictEqual(DEFAULT_PRIVACY.whoCanMessage, 'everyone')
-  assert.strictEqual(DEFAULT_PRIVACY.whoCanCall, 'friends')
+  assert.strictEqual(DEFAULT_PRIVACY.showInLeaderboard, 'everyone')
   assert.strictEqual(DEFAULT_PRIVACY.whoCanSeeOnline, 'friends')
+  assert.strictEqual(DEFAULT_PRIVACY.allowGroupInvitesFrom, 'friends')
   assert.strictEqual(DEFAULT_PRIVACY.defaultDayVisibility, 'public')
 
   // Санитизация невалидных значений
   const sanitized = sanitizePrivacySettings({
     whoCanFind: 'invalid_value' as any,
     whoCanMessage: 'friends',
-    whoCanCall: 'nobody',
+    showInLeaderboard: 'nobody',
     whoCanSeeOnline: 'unknown' as any,
+    allowGroupInvitesFrom: 'friends',
     defaultDayVisibility: 'bad_vis' as any,
   })
 
   assert.strictEqual(sanitized.whoCanFind, 'everyone', 'Невалидный whoCanFind должен сбрасываться в everyone')
   assert.strictEqual(sanitized.whoCanMessage, 'friends', 'whoCanMessage=friends должен сохраняться')
-  assert.strictEqual(sanitized.whoCanCall, 'nobody', 'whoCanCall=nobody должен сохраняться')
+  assert.strictEqual(sanitized.showInLeaderboard, 'nobody', 'showInLeaderboard=nobody должен сохраняться')
   assert.strictEqual(sanitized.whoCanSeeOnline, 'friends', 'Невалидный whoCanSeeOnline должен сбрасываться в дефолт')
+  assert.strictEqual(sanitized.allowGroupInvitesFrom, 'friends', 'allowGroupInvitesFrom=friends должен сохраняться')
   assert.strictEqual(sanitized.defaultDayVisibility, 'public', 'Невалидный defaultDayVisibility должен сбрасываться в public')
 })
 

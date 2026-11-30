@@ -10,7 +10,9 @@ import {
   Clock,
   Copy,
   FileText,
+  Film,
   Flame,
+  HelpCircle,
   Home,
   Image as ImageIcon,
   Megaphone,
@@ -47,6 +49,11 @@ import {
 } from '@/lib/ogonek/messenger'
 import { isFounderUser, PRIDAY_QUICK_ACTIONS } from '@/lib/ogonek/priday-system-chat'
 import { canMessageUser } from '@/lib/ogonek/privacy'
+import {
+  resolvePeerMessageRequestStatus,
+  useMessageRequests,
+} from '@/lib/ogonek/message-requests-client'
+import { MessageRequestModal } from './message-request-modal'
 import { resolveEmojiChar } from '@/lib/ogonek/reactions'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import type {
@@ -184,6 +191,8 @@ export function MessengerChatPane({
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false)
   const [attachOpen, setAttachOpen] = useState(false)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
+  const [mobilePlusOpen, setMobilePlusOpen] = useState(false)
+  const [pridayFaqOpen, setPridayFaqOpen] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [showQuickChips, setShowQuickChips] = useState(false)
   const [forwardModalData, setForwardModalData] = useState<{
@@ -205,6 +214,17 @@ export function MessengerChatPane({
   const [broadcastTotalUsers, setBroadcastTotalUsers] = useState<number | null>(null)
   const [broadcastConfirmOpen, setBroadcastConfirmOpen] = useState(false)
   const [broadcastSending, setBroadcastSending] = useState(false)
+  const [isCompactMobile, setIsCompactMobile] = useState(false)
+  const [requestModalOpen, setRequestModalOpen] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(max-width: 767px)')
+    const sync = () => setIsCompactMobile(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
 
   const bodyRef = useRef<HTMLDivElement>(null)
   const headerMenuRef = useRef<HTMLDivElement>(null)
@@ -297,17 +317,55 @@ export function MessengerChatPane({
     }
   }, [targetPeerId, isGroup, isSaved, isPriday])
 
+  const msgRequests = useMessageRequests(currentUserId)
+  const peerReqInfo = resolvePeerMessageRequestStatus(msgRequests, targetPeerId, state.blockedUserIds)
+
   const dmPermission = useMemo(() => {
-    if (isGroup || isSaved || isPriday || !targetPeerId || !activePeerProfile) {
-      return { allowed: true as const, policy: 'everyone' as const }
+    if (isGroup || isSaved || isPriday || !targetPeerId) {
+      return {
+        allowed: true as const,
+        canRequest: false as const,
+        mode: 'direct' as const,
+        policy: 'everyone' as const,
+      }
+    }
+    if (peerReqInfo.isBlocked) {
+      return {
+        allowed: false as const,
+        canRequest: false as const,
+        blocked: true as const,
+        mode: 'blocked' as const,
+        policy: 'everyone' as const,
+        reason: 'Пользователь недоступен',
+      }
+    }
+    if (!activePeerProfile) {
+      return {
+        allowed: true as const,
+        canRequest: false as const,
+        mode: 'direct' as const,
+        policy: 'everyone' as const,
+      }
     }
     const isMutualFriend = (state.friendIds ?? []).includes(targetPeerId)
     return canMessageUser({
       viewerId: currentUserId,
       targetProfile: activePeerProfile,
       isMutualFriend,
+      messageRequestStatus: peerReqInfo.status,
+      isBlocked: peerReqInfo.isBlocked,
     })
-  }, [isGroup, isSaved, isPriday, targetPeerId, activePeerProfile, state.friendIds, currentUserId])
+  }, [
+    isGroup,
+    isSaved,
+    isPriday,
+    targetPeerId,
+    activePeerProfile,
+    state.friendIds,
+    currentUserId,
+    peerReqInfo.status,
+    peerReqInfo.isBlocked,
+  ])
 
   // Активировать поле ввода сообщения при открытии чата
   useEffect(() => {
@@ -342,10 +400,11 @@ export function MessengerChatPane({
 
   // Непрочитанные сообщения для разделителя и кнопки «Вниз»
   const unreadCountNumber = useMemo(() => {
-    if (!thread || !thread.messages) return 0
-    const readAtMs = thread.readAtISO ? new Date(thread.readAtISO).getTime() : 0
-    return thread.messages.filter(
-      (m) => m.authorId !== 'me' && !m.system && new Date(m.createdAtISO).getTime() > readAtMs
+    const msgs = Array.isArray(thread?.messages) ? thread.messages : []
+    if (msgs.length === 0) return 0
+    const readAtMs = thread?.readAtISO ? new Date(thread.readAtISO).getTime() : 0
+    return msgs.filter(
+      (m) => m && m.authorId !== 'me' && !m.system && m.createdAtISO && new Date(m.createdAtISO).getTime() > readAtMs
     ).length
   }, [thread])
 
@@ -354,10 +413,11 @@ export function MessengerChatPane({
   const [firstUnreadMessageId, setFirstUnreadMessageId] = useState<string | null>(() => {
     if (!friendId || isPridayChat(friendId)) return null
     const initThread = threadOf(state.chatThreads ?? {}, friendId)
-    if (!initThread.messages) return null
+    const initMsgs = Array.isArray(initThread?.messages) ? initThread.messages : []
+    if (initMsgs.length === 0) return null
     const readAtMs = initThread.readAtISO ? new Date(initThread.readAtISO).getTime() : 0
-    const firstUnread = initThread.messages.find(
-      (m) => m && m.authorId !== 'me' && !m.system && !m.read && new Date(m.createdAtISO).getTime() > readAtMs
+    const firstUnread = initMsgs.find(
+      (m) => m && m.authorId !== 'me' && !m.system && !m.read && m.createdAtISO && new Date(m.createdAtISO).getTime() > readAtMs
     )
     return firstUnread ? firstUnread.id : null
   })
@@ -368,9 +428,10 @@ export function MessengerChatPane({
       return
     }
     const initThread = threadOf(state.chatThreads ?? {}, friendId)
-    const readAtMs = initThread.readAtISO ? new Date(initThread.readAtISO).getTime() : 0
-    const firstUnread = (initThread.messages ?? []).find(
-      (m) => m && m.authorId !== 'me' && !m.system && !m.read && new Date(m.createdAtISO).getTime() > readAtMs
+    const initMsgs = Array.isArray(initThread?.messages) ? initThread.messages : []
+    const readAtMs = initThread?.readAtISO ? new Date(initThread.readAtISO).getTime() : 0
+    const firstUnread = initMsgs.find(
+      (m) => m && m.authorId !== 'me' && !m.system && !m.read && m.createdAtISO && new Date(m.createdAtISO).getTime() > readAtMs
     )
     setFirstUnreadMessageId(firstUnread ? firstUnread.id : null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -390,11 +451,23 @@ export function MessengerChatPane({
   // Загрузка медиа в хранилище chat-media (без Base64)
   const processAndUploadMedia = async (file: File, explicitType?: ChatMediaType) => {
     lastFileRef.current = file
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
     abortControllerRef.current = new AbortController()
     setUploadProgress(10)
     setUploadError(null)
 
+    const previousBlobUrl = mediaAttachment?.url?.startsWith('blob:') ? mediaAttachment.url : null
     const tempUrl = typeof window !== 'undefined' ? URL.createObjectURL(file) : ''
+    if (previousBlobUrl && previousBlobUrl !== tempUrl && typeof URL !== 'undefined') {
+      try {
+        URL.revokeObjectURL(previousBlobUrl)
+      } catch {
+        // Игнорируем ошибку освобождения старого blob URL
+      }
+    }
+
     setMediaAttachment({
       type: explicitType || (file.type.startsWith('video/') ? 'video' : file.type.startsWith('image/') ? 'image' : 'file'),
       url: tempUrl,
@@ -413,6 +486,13 @@ export function MessengerChatPane({
       })
 
       if (res.ok && res.url) {
+        if (tempUrl && res.url !== tempUrl && typeof URL !== 'undefined') {
+          try {
+            URL.revokeObjectURL(tempUrl)
+          } catch {
+            // Игнорируем ошибку освобождения временного превью
+          }
+        }
         setMediaAttachment({
           type: res.type,
           url: res.url,
@@ -437,6 +517,13 @@ export function MessengerChatPane({
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
       abortControllerRef.current = null
+    }
+    if (mediaAttachment?.url?.startsWith('blob:') && typeof URL !== 'undefined') {
+      try {
+        URL.revokeObjectURL(mediaAttachment.url)
+      } catch {
+        // Игнорируем ошибку освобождения превью
+      }
     }
     setUploadProgress(null)
     setUploadError(null)
@@ -543,6 +630,7 @@ export function MessengerChatPane({
   // Загрузка и сверка сообщений из базы Supabase при открытии диалога или группы (источник истины)
   useEffect(() => {
     if (!friendId || !currentUserId || isSaved || isPriday) return
+    if (!getSupabase()) return
     let cancelled = false
 
     if (isGroup) {
@@ -592,85 +680,94 @@ export function MessengerChatPane({
     const threadKey = isGroup && groupDbUuid
       ? `group:group-${groupDbUuid}`
       : getDirectThreadKey(currentUserId, friendId)
-    const channelName = `chat_${threadKey}_${Math.random().toString(36).slice(2, 8)}`
+    const channelName = `chat_${threadKey}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 
-    const channel = supabase.channel(channelName)
-    threadChannelRef.current = channel
+    let channel: ReturnType<typeof supabase.channel> | null = null
+    try {
+      channel = supabase.channel(channelName)
+      threadChannelRef.current = channel
 
-    const matchesThisThread = (record: any) => {
-      if (!record?.thread_key) return false
-      if (isGroup && groupDbUuid) {
-        return extractDbGroupUuid(record.thread_key) === groupDbUuid
+      const matchesThisThread = (record: any) => {
+        if (!record?.thread_key) return false
+        if (isGroup && groupDbUuid) {
+          return extractDbGroupUuid(record.thread_key) === groupDbUuid
+        }
+        return record.thread_key === threadKey
       }
-      return record.thread_key === threadKey
-    }
 
-    channel.on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'direct_messages',
-        ...(isGroup ? {} : { filter: `thread_key=eq.${threadKey}` }),
-      },
-      (payload) => {
-        if (payload?.new && matchesThisThread(payload.new)) {
-          receiveIncomingChatMessage(payload.new as any)
-          if (isGroup && groupDbUuid) {
-            markGroupMessagesAsReadDb(groupDbUuid, currentUserId).catch(() => {})
-          } else {
-            markDirectMessagesAsRead(currentUserId, friendId).catch(() => {})
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'direct_messages',
+          ...(isGroup ? {} : { filter: `thread_key=eq.${threadKey}` }),
+        },
+        (payload) => {
+          if (payload?.new && matchesThisThread(payload.new)) {
+            receiveIncomingChatMessage(payload.new as any)
+            if (isGroup && groupDbUuid) {
+              markGroupMessagesAsReadDb(groupDbUuid, currentUserId).catch(() => {})
+            } else {
+              markDirectMessagesAsRead(currentUserId, friendId).catch(() => {})
+            }
           }
         }
-      }
-    )
+      )
 
-    channel.on(
-      'postgres_changes',
-      {
-        event: 'UPDATE',
-        schema: 'public',
-        table: 'direct_messages',
-        ...(isGroup ? {} : { filter: `thread_key=eq.${threadKey}` }),
-      },
-      (payload) => {
-        if (payload?.new && matchesThisThread(payload.new)) {
-          updateIncomingChatMessage(payload.new as any)
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'direct_messages',
+          ...(isGroup ? {} : { filter: `thread_key=eq.${threadKey}` }),
+        },
+        (payload) => {
+          if (payload?.new && matchesThisThread(payload.new)) {
+            updateIncomingChatMessage(payload.new as any)
+          }
         }
-      }
-    )
+      )
 
-    channel.on(
-      'postgres_changes',
-      {
-        event: 'DELETE',
-        schema: 'public',
-        table: 'direct_messages',
-      },
-      (payload) => {
-        const oldId = (payload?.old as any)?.id
-        if (oldId) {
-          removeDeletedChatMessage(oldId)
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'direct_messages',
+        },
+        (payload) => {
+          const oldId = (payload?.old as any)?.id
+          if (oldId) {
+            removeDeletedChatMessage(oldId)
+          }
         }
-      }
-    )
+      )
 
-    channel.on('broadcast', { event: 'typing' }, (payload: any) => {
-      if (payload?.payload?.userId && payload.payload.userId !== currentUserId) {
-        setTypingName(payload.payload.name || 'Собеседник')
-        if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
-        typingTimerRef.current = setTimeout(() => {
-          setTypingName(null)
-        }, 3000)
-      }
-    })
+      channel.on('broadcast', { event: 'typing' }, (payload: any) => {
+        if (payload?.payload?.userId && payload.payload.userId !== currentUserId) {
+          setTypingName(payload.payload.name || 'Собеседник')
+          if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
+          typingTimerRef.current = setTimeout(() => {
+            setTypingName(null)
+          }, 3000)
+        }
+      })
 
-    channel.subscribe()
+      channel.subscribe()
+    } catch {
+      threadChannelRef.current = null
+    }
 
     return () => {
       threadChannelRef.current = null
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
-      supabase.removeChannel(channel)
+      if (channel) {
+        try {
+          void supabase.removeChannel(channel)
+        } catch {}
+      }
     }
   }, [
     friendId,
@@ -688,13 +785,14 @@ export function MessengerChatPane({
     if (el) el.scrollTop = el.scrollHeight
   }, [allMessages.length, isPridayTyping, typingName])
 
-  // Авторесайз текстового поля ввода
+  // Авторесайз текстового поля ввода (со свободным скроллом для длинных постов до 32 768 символов)
   useEffect(() => {
     const el = textareaRef.current
     if (!el) return
     el.style.height = 'auto'
-    const newHeight = Math.min(el.scrollHeight, 160)
+    const newHeight = Math.min(el.scrollHeight, 180)
     el.style.height = `${Math.max(newHeight, 36)}px`
+    el.style.overflowY = el.scrollHeight > 180 ? 'auto' : 'hidden'
   }, [draft])
 
   const handleScroll = () => {
@@ -742,7 +840,11 @@ export function MessengerChatPane({
   }, [messages])
 
   // Отправка сообщения
-  const canSend = draft.trim().length > 0 || Boolean(attachment) || Boolean(mediaAttachment)
+  const isUploading = uploadProgress !== null
+  const canSend =
+    !isUploading &&
+    !uploadError &&
+    (draft.trim().length > 0 || Boolean(attachment) || Boolean(mediaAttachment))
 
   const handleSend = (options?: { silent?: boolean; scheduledForISO?: string | null }) => {
     if (!friendId) return
@@ -755,22 +857,27 @@ export function MessengerChatPane({
       }
       return
     }
+    if (isUploading) {
+      onNotify('Дождитесь завершения загрузки изображения')
+      return
+    }
+    if (uploadError) {
+      onNotify('Не удалось загрузить файл — повторите попытку или удалите вложение')
+      return
+    }
+    if (
+      mediaAttachment?.url &&
+      (/^blob:/i.test(mediaAttachment.url) || /^data:/i.test(mediaAttachment.url)) &&
+      (Boolean(getSupabase()) || isBroadcastMode)
+    ) {
+      onNotify('Изображение ещё загружается в хранилище или имеет неподдерживаемый формат')
+      return
+    }
 
     if (!canSend) return
     if (isBroadcastMode && !options?.scheduledForISO) {
-      if (uploadProgress !== null) {
-        onNotify('Дождитесь завершения загрузки изображения')
-        return
-      }
       if (attachment || (mediaAttachment && mediaAttachment.type !== 'image')) {
         onNotify('Для официальной рассылки поддерживаются текст и изображение')
-        return
-      }
-      if (
-        mediaAttachment?.url &&
-        (/^blob:/i.test(mediaAttachment.url) || /^data:/i.test(mediaAttachment.url))
-      ) {
-        onNotify('Изображение ещё загружается или имеет неподдерживаемый формат')
         return
       }
       setBroadcastConfirmOpen(true)
@@ -820,7 +927,15 @@ export function MessengerChatPane({
       onNotify('Дождитесь завершения загрузки изображения')
       return
     }
+    if (uploadError) {
+      onNotify('Не удалось загрузить файл — повторите попытку или удалите вложение')
+      return
+    }
     const imageUrl = mediaAttachment?.type === 'image' ? mediaAttachment.url : null
+    if (imageUrl && (/^blob:/i.test(imageUrl) || /^data:/i.test(imageUrl))) {
+      onNotify('Изображение ещё загружается или имеет неподдерживаемый формат')
+      return
+    }
     if (!draft.trim() && !imageUrl) {
       onNotify('Введите текст объявления или прикрепите изображение')
       return
@@ -828,7 +943,9 @@ export function MessengerChatPane({
 
     setBroadcastSending(true)
     try {
-      const res = await sendOfficialBroadcast(draft.trim(), imageUrl)
+      const attachmentsPayload =
+        mediaAttachment?.type === 'image' && imageUrl ? [mediaAttachment] : null
+      const res = await sendOfficialBroadcast(draft.trim(), imageUrl, attachmentsPayload)
       if (!res.ok) {
         onNotify(res.error || 'Не удалось опубликовать рассылку')
         return
@@ -936,7 +1053,7 @@ export function MessengerChatPane({
 
   return (
     <div
-      className="flex-1 h-full flex flex-col bg-[var(--bg)] relative select-text min-w-0"
+      className="flex-1 h-full flex flex-col bg-[var(--bg)] relative select-text min-w-0 max-w-[100vw] overflow-x-clip"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -977,7 +1094,7 @@ export function MessengerChatPane({
             </button>
           )}
 
-          {/* Аватар + Имя со статусом (для группы кликабельно → открывает панель «О группе») */}
+          {/* Аватар + Имя со статусом (для группы → «О группе», для собеседника → /u/<username>) */}
           <div
             onClick={
               isGroup
@@ -985,23 +1102,66 @@ export function MessengerChatPane({
                     playClick(soundEnabled)
                     setGroupModalOpen(true)
                   }
-                : undefined
-            }
-            role={isGroup ? 'button' : undefined}
-            tabIndex={isGroup ? 0 : undefined}
-            onKeyDown={
-              isGroup
-                ? (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      setGroupModalOpen(true)
+                : !isSaved && !isPriday && targetPeerId
+                ? () => {
+                    playClick(soundEnabled)
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(
+                        new CustomEvent('ogonek:navigate-view', {
+                          detail: {
+                            view: 'profile',
+                            userId: targetPeerId,
+                            username:
+                              activePeerProfile?.username ||
+                              friend?.username ||
+                              thread?.peerMeta?.username ||
+                              null,
+                          },
+                        })
+                      )
                     }
                   }
                 : undefined
             }
-            title={isGroup ? 'Информация и управление группой' : undefined}
+            role={isGroup || (!isSaved && !isPriday && targetPeerId) ? 'button' : undefined}
+            tabIndex={isGroup || (!isSaved && !isPriday && targetPeerId) ? 0 : undefined}
+            onKeyDown={
+              isGroup || (!isSaved && !isPriday && targetPeerId)
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      if (isGroup) {
+                        setGroupModalOpen(true)
+                      } else if (typeof window !== 'undefined' && targetPeerId) {
+                        window.dispatchEvent(
+                          new CustomEvent('ogonek:navigate-view', {
+                            detail: {
+                              view: 'profile',
+                              userId: targetPeerId,
+                              username:
+                                activePeerProfile?.username ||
+                                friend?.username ||
+                                thread?.peerMeta?.username ||
+                                null,
+                            },
+                          })
+                        )
+                      }
+                    }
+                  }
+                : undefined
+            }
+            title={
+              isGroup
+                ? 'Информация и управление группой'
+                : !isSaved && !isPriday && targetPeerId
+                ? 'Открыть профиль'
+                : undefined
+            }
             className={`flex items-center gap-3 min-w-0 flex-1 ${
-              isGroup ? 'cursor-pointer rounded-xl py-1 px-1.5 -mx-1.5 hover:bg-white/[0.04] transition-colors' : ''
+              isGroup || (!isSaved && !isPriday && targetPeerId)
+                ? 'cursor-pointer rounded-xl py-1 px-1.5 -mx-1.5 hover:bg-white/[0.04] transition-colors'
+                : ''
             }`}
           >
             <div className="relative shrink-0 w-[40px] h-[40px] sm:w-[44px] sm:h-[44px] flex items-center justify-center">
@@ -1194,7 +1354,7 @@ export function MessengerChatPane({
 
       {/* 2. ЛЕНТА СООБЩЕНИЙ: центрирована, макс. ширина 820px */}
       <div
-        className="flex-1 overflow-y-auto px-4 py-4 space-y-2 scroll-smooth"
+        className="flex-1 overflow-y-auto overflow-x-clip px-3 sm:px-4 py-4 space-y-2 scroll-smooth"
         ref={bodyRef}
         onScroll={handleScroll}
       >
@@ -1367,7 +1527,7 @@ export function MessengerChatPane({
           Затем поле-пилюля flex:1 (мин 48px), плейсхолдер короткий «Написать сообщение».
           Внутри поля справа микрофон (превращается в стрелку отправки, когда есть текст).
       */}
-      <div className="w-full border-t border-[var(--border)] bg-[var(--bg)] px-3 sm:px-6 py-2.5 shrink-0 z-20">
+      <div className="w-full border-t border-[var(--border)] bg-[var(--bg)] px-2.5 sm:px-6 py-2.5 shrink-0 z-20">
         <div className="w-full max-w-[820px] mx-auto flex flex-col gap-1.5">
           {/* Полоска ответа / редактирования / пересылки */}
           {replyingTo && (
@@ -1471,8 +1631,9 @@ export function MessengerChatPane({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={mediaAttachment.url}
-                      alt=""
-                      className="w-10 h-10 rounded-lg object-cover"
+                      alt={mediaAttachment.name || 'Предпросмотр фото'}
+                      data-testid="composer-media-preview-img"
+                      className="w-14 h-14 rounded-xl object-cover bg-black/40 border border-white/10 shrink-0"
                     />
                   ) : (
                     <div className="w-10 h-10 rounded-lg bg-[var(--accent)]/15 text-[var(--accent)] flex items-center justify-center shrink-0">
@@ -1528,10 +1689,10 @@ export function MessengerChatPane({
           {/* Панель основателя @cernavation: переключение «Поддержка / тест» ↔ «Рассылка всем пользователям» */}
           {isPriday && isFounder && (
             <div
-              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.12] bg-[#060608] px-3 py-2"
+              className="mb-1.5 md:mb-2 flex items-center justify-between gap-2 rounded-xl md:rounded-2xl md:flex-wrap border border-white/[0.12] bg-[#060608] px-2.5 py-1.5 md:px-3 md:py-2"
               data-testid="founder-broadcast-switcher"
             >
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1 md:gap-1.5 md:flex-wrap min-w-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -1539,13 +1700,14 @@ export function MessengerChatPane({
                     setPridayComposerMode('support')
                     setBroadcastConfirmOpen(false)
                   }}
-                  className={`h-8 rounded-xl px-3 text-xs font-semibold transition-colors ${
+                  className={`h-7 md:h-8 rounded-lg md:rounded-xl px-2.5 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                     pridayComposerMode === 'support'
                       ? 'bg-white text-black'
                       : 'bg-white/[0.06] text-white/70 hover:bg-white/[0.12] hover:text-white'
                   }`}
                 >
-                  Поддержка / тест
+                  <span className="md:hidden">Поддержка</span>
+                  <span className="hidden md:inline">Поддержка / тест</span>
                 </button>
                 <button
                   type="button"
@@ -1553,31 +1715,49 @@ export function MessengerChatPane({
                     playClick(soundEnabled)
                     setPridayComposerMode('broadcast')
                   }}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
+                  className={`inline-flex h-7 md:h-8 items-center gap-1.5 rounded-lg md:rounded-xl px-2.5 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                     pridayComposerMode === 'broadcast'
                       ? 'bg-[#d76737] text-black'
                       : 'border border-white/[0.12] bg-white/[0.04] text-white/80 hover:bg-white/[0.1] hover:text-white'
                   }`}
                 >
                   <Megaphone size={13} />
-                  <span>Рассылка всем пользователям</span>
+                  <span className="md:hidden">Рассылка</span>
+                  <span className="hidden md:inline">Рассылка всем пользователям</span>
                 </button>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
                 {isBroadcastMode && (
                   <button
                     type="button"
+                    disabled={isUploading}
                     onClick={() => {
                       playClick(soundEnabled)
                       mediaInputRef.current?.click()
                     }}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-2.5 text-[11px] font-medium text-white/80 hover:bg-white/[0.1] hover:text-white transition-colors"
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2 md:px-2.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${
+                      mediaAttachment?.type === 'image'
+                        ? 'border-[#d76737]/50 bg-[#d76737]/15 text-[#ff9c73] hover:bg-[#d76737]/25'
+                        : 'border-white/[0.12] bg-white/[0.04] text-white/80 hover:bg-white/[0.1] hover:text-white'
+                    }`}
+                    aria-label="Прикрепить фото"
+                    data-testid="founder-broadcast-photo-btn"
                   >
-                    <ImageIcon size={12} />
-                    <span>Фото</span>
+                    {isUploading ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <ImageIcon size={12} />
+                    )}
+                    <span className="hidden sm:inline">
+                      {isUploading
+                        ? 'Загрузка…'
+                        : mediaAttachment?.type === 'image'
+                          ? 'Фото ✓'
+                          : 'Фото'}
+                    </span>
                   </button>
                 )}
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/75">
+                <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/75">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
                       isBroadcastMode ? 'bg-[#d76737]' : 'bg-white/40'
@@ -1591,9 +1771,9 @@ export function MessengerChatPane({
             </div>
           )}
 
-          {/* Интерактивные кнопки-чипсы для официального системного чата Priday */}
+          {/* Интерактивные кнопки-чипсы для официального системного чата Winlog (на десктопе — инлайн, на мобиле — под кнопкой «?») */}
           {isPriday && !isBroadcastMode && (
-            <div className="flex flex-wrap items-center gap-1.5 py-1">
+            <div className="hidden md:flex flex-wrap items-center gap-1.5 py-1">
               {PRIDAY_QUICK_ACTIONS.map((action) => (
                 <button
                   key={action.id}
@@ -1635,9 +1815,23 @@ export function MessengerChatPane({
 
           {/* Строка ввода или блокировка по приватности */}
           {!dmPermission.allowed ? (
-            <div className="w-full py-3 px-4 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)] text-center text-xs text-[var(--text-2)] font-medium flex items-center justify-center gap-2 select-none shadow-sm">
-              <span>🔒</span>
-              <span>{dmPermission.reason}</span>
+            <div className="w-full py-2.5 px-4 rounded-2xl bg-[#060608] border border-white/[0.12] text-xs text-white/80 font-medium flex items-center justify-between gap-3 select-none shadow-sm">
+              <span className="truncate">
+                {dmPermission.blocked
+                  ? 'Пользователь недоступен'
+                  : dmPermission.pending
+                  ? 'Запрос отправлен · ждём ответа'
+                  : dmPermission.reason || 'У пользователя ограничены входящие сообщения — отправь запрос на переписку.'}
+              </span>
+              {!dmPermission.blocked && !dmPermission.pending && targetPeerId && (
+                <button
+                  type="button"
+                  onClick={() => setRequestModalOpen(true)}
+                  className="shrink-0 h-8 px-3.5 rounded-full bg-[#d76737] hover:bg-[#e17445] text-black font-bold text-xs cursor-pointer transition-colors"
+                >
+                  Запрос на переписку
+                </button>
+              )}
             </div>
           ) : isGroup && thread?.groupMeta?.adminsOnly && !isMeAdmin ? (
             <div className="w-full py-3 px-4 rounded-2xl bg-[var(--bg-elev)] border border-[var(--border)] text-center text-xs text-[var(--text-2)] font-medium flex items-center justify-center gap-2 select-none shadow-sm">
@@ -1645,9 +1839,207 @@ export function MessengerChatPane({
               <span>В этой группе только администраторы могут отправлять сообщения</span>
             </div>
           ) : (
-            <div className="flex items-end gap-2 w-full">
-              {/* Кнопки слева: «+», «GIF», «😊», «⚡» */}
-              <div className="flex items-center gap-1.5 shrink-0">
+            <div className="relative flex items-end gap-1.5 md:gap-2 w-full">
+              {/* Единый слот пикера эмодзи (работает и с мобильного «+», и с десктопного «😊») */}
+              {emojiOpen && (
+                <div className="absolute left-0 md:left-[96px] bottom-full mb-2 z-[70] max-w-[calc(100vw-24px)]">
+                  <ChatEmojiPicker
+                    floating={false}
+                    align="left"
+                    onPickEmoji={(emoji) => {
+                      setChatDraft(friendId, `${draft}${emoji}`)
+                      textareaRef.current?.focus()
+                    }}
+                    onPickSticker={(stk) => {
+                      setEmojiOpen(false)
+                      sendChatMessage(friendId, '', null, {
+                        media: { type: 'sticker', url: stk.id, name: stk.title },
+                      })
+                    }}
+                    onClose={() => setEmojiOpen(false)}
+                    soundEnabled={soundEnabled}
+                  />
+                </div>
+              )}
+
+              {/* Мобильная панель действий (< md): ВСЁ в одном «+» + компактный «?» FAQ для чата Winlog */}
+              <div className="flex md:hidden items-center gap-1.5 shrink-0">
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClick(soundEnabled)
+                      setPridayFaqOpen(false)
+                      setEmojiOpen(false)
+                      setMobilePlusOpen((v) => !v)
+                    }}
+                    className={`relative w-9 h-9 min-w-[36px]! min-h-[36px]! shrink-0 rounded-full border bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-all active:scale-95 shadow-sm ${
+                      mobilePlusOpen
+                        ? 'z-[90] border-[var(--accent)] text-[var(--accent)]'
+                        : 'border-[var(--border)] text-[var(--text)]'
+                    }`}
+                    aria-label="Действия и вложения"
+                    aria-expanded={mobilePlusOpen}
+                    data-testid="mobile-chat-plus-btn"
+                  >
+                    <Plus
+                      size={18}
+                      strokeWidth={2.2}
+                      className={`transition-transform duration-200 ${mobilePlusOpen ? 'rotate-45' : ''}`}
+                    />
+                  </button>
+
+                  {mobilePlusOpen && (
+                    <>
+                      <div className="fixed inset-0 z-[75]" onClick={() => setMobilePlusOpen(false)} />
+                      <div
+                        className="absolute left-0 bottom-full mb-2 bg-[#0a0a0c]/95 backdrop-blur-2xl border border-white/[0.14] rounded-2xl p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.95)] min-w-[215px] max-w-[calc(100vw-24px)] z-[90] flex flex-col gap-0.5"
+                        data-testid="mobile-chat-plus-menu"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            mediaInputRef.current?.click()
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
+                        >
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <Paperclip className="w-4 h-4" />
+                          </span>
+                          <span className="text-[13px] font-medium text-white/90">Файл / Медиа</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            setGifModalOpen(true)
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
+                        >
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <Film className="w-4 h-4" />
+                          </span>
+                          <span className="text-[13px] font-medium text-white/90">GIF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            setEmojiOpen(true)
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
+                        >
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <Smile className="w-4 h-4" />
+                          </span>
+                          <span className="text-[13px] font-medium text-white/90">Смайлики</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            setPollModalOpen(true)
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
+                        >
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <BarChart3 className="w-4 h-4" />
+                          </span>
+                          <span className="text-[13px] font-medium text-white/90">Опрос</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobilePlusOpen(false)
+                            setAttachOpen(true)
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
+                        >
+                          <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                            <Flame className="w-4 h-4" />
+                          </span>
+                          <span className="text-[13px] font-medium text-white/90">Карточка Winlog</span>
+                        </button>
+                        {!isPriday && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobilePlusOpen(false)
+                              setShowQuickChips((v) => !v)
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
+                          >
+                            <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
+                              <Zap className="w-4 h-4" />
+                            </span>
+                            <span className="text-[13px] font-medium text-white/90">Быстрые действия</span>
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {isPriday && !isBroadcastMode && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick(soundEnabled)
+                        setMobilePlusOpen(false)
+                        setEmojiOpen(false)
+                        setPridayFaqOpen((v) => !v)
+                      }}
+                      className={`relative w-9 h-9 min-w-[36px]! min-h-[36px]! shrink-0 rounded-full border bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-all active:scale-95 shadow-sm ${
+                        pridayFaqOpen
+                          ? 'z-[90] border-[var(--accent)] text-[var(--accent)]'
+                          : 'border-[var(--border)] text-[var(--text)]'
+                      }`}
+                      aria-label="Частые вопросы Winlog"
+                      aria-expanded={pridayFaqOpen}
+                      data-testid="mobile-priday-faq-btn"
+                    >
+                      <HelpCircle size={18} />
+                    </button>
+
+                    {pridayFaqOpen && (
+                      <>
+                        <div className="fixed inset-0 z-[75]" onClick={() => setPridayFaqOpen(false)} />
+                        <div
+                          className="absolute -left-[42px] bottom-full mb-2 w-[min(19.5rem,calc(100vw-24px))] rounded-2xl border border-white/[0.14] bg-[#0a0a0c]/95 backdrop-blur-2xl p-2 shadow-[0_20px_50px_rgba(0,0,0,0.95)] z-[90] space-y-1"
+                          data-testid="mobile-priday-faq-popover"
+                        >
+                          <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white/45">
+                            Быстрые вопросы Winlog
+                          </div>
+                          {PRIDAY_QUICK_ACTIONS.map((action) => (
+                            <button
+                              key={action.id}
+                              type="button"
+                              onClick={() => {
+                                playClick(soundEnabled)
+                                sendChatMessage(friendId, action.label)
+                                setPridayFaqOpen(false)
+                                if (action.isSupport) {
+                                  onNotify('Заявка передана в поддержку Winlog')
+                                }
+                              }}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[13px] font-semibold text-white/90 hover:bg-[#d76737]/15 hover:text-white transition-colors"
+                            >
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#d76737] shrink-0" />
+                              <span className="leading-snug">{action.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Десктопные кнопки слева (>= md): «+», «GIF», «😊», «⚡» */}
+              <div className="hidden md:flex items-center gap-1.5 shrink-0">
                 {/* 1. Кнопка «+» (вложения) */}
                 <div className="relative">
                   <button
@@ -1717,38 +2109,18 @@ export function MessengerChatPane({
                 </button>
 
                 {/* 3. Кнопка «😊» (эмодзи) */}
-                <div className="relative overflow-visible">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClick(soundEnabled)
-                      setEmojiOpen((v) => !v)
-                    }}
-                    className="w-[44px] h-[44px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] text-[var(--text)] flex items-center justify-center transition-all hover:scale-105 active:scale-95 shadow-sm"
-                    aria-label="Эмодзи и стикеры"
-                    title="Эмодзи"
-                  >
-                    <Smile size={20} />
-                  </button>
-
-                  {emojiOpen && (
-                    <ChatEmojiPicker
-                      align="left"
-                      onPickEmoji={(emoji) => {
-                        setChatDraft(friendId, `${draft}${emoji}`)
-                        textareaRef.current?.focus()
-                      }}
-                      onPickSticker={(stk) => {
-                        setEmojiOpen(false)
-                        sendChatMessage(friendId, '', null, {
-                          media: { type: 'sticker', url: stk.id, name: stk.title },
-                        })
-                      }}
-                      onClose={() => setEmojiOpen(false)}
-                      soundEnabled={soundEnabled}
-                    />
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick(soundEnabled)
+                    setEmojiOpen((v) => !v)
+                  }}
+                  className="w-[44px] h-[44px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] text-[var(--text)] flex items-center justify-center transition-all hover:scale-105 active:scale-95 shadow-sm"
+                  aria-label="Эмодзи и стикеры"
+                  title="Эмодзи"
+                >
+                  <Smile size={20} />
+                </button>
 
                 {/* Кнопка быстрых ответов «⚡» */}
                 <button
@@ -1768,7 +2140,7 @@ export function MessengerChatPane({
               </div>
 
               {/* Поле-пилюля flex:1 */}
-              <div className="flex-1 min-w-[200px] min-h-[48px] rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-4 py-2 flex items-center gap-2 focus-within:border-[var(--accent)] transition-colors relative shadow-inner">
+              <div className="flex-1 min-w-0 md:min-w-[200px] min-h-[42px] md:min-h-[48px] rounded-3xl border border-[var(--border)] bg-[var(--bg-elev)] px-2.5 md:px-4 py-1.5 md:py-2 flex items-center gap-1.5 md:gap-2 focus-within:border-[var(--accent)] transition-colors relative shadow-inner">
                 <textarea
                   ref={textareaRef}
                   value={draft}
@@ -1780,11 +2152,16 @@ export function MessengerChatPane({
                   onPaste={handlePaste}
                   placeholder={
                     isBroadcastMode
-                      ? 'Официальное объявление от имени Winlog... (Shift+Enter — перенос)'
+                      ? isCompactMobile
+                        ? 'Объявление Winlog...'
+                        : 'Официальное объявление от имени Winlog... (Shift+Enter — перенос)'
+                      : isCompactMobile
+                      ? 'Сообщение...'
                       : 'Написать сообщение...'
                   }
                   rows={1}
-                  className="flex-1 min-w-0 bg-transparent text-[15px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-2)] resize-none outline-none max-h-[160px]"
+                  maxLength={32768}
+                  className="flex-1 min-w-0 bg-transparent text-[16px] md:text-[15px] leading-snug md:leading-relaxed text-[var(--text)] placeholder:text-[var(--text-2)] resize-none outline-none max-h-[180px] overflow-y-auto"
                   aria-label="Текст сообщения"
                 />
 
@@ -1805,19 +2182,27 @@ export function MessengerChatPane({
                     </button>
                   )}
 
-                  <Tooltip content="Отправить (Enter)" side="top">
+                  <Tooltip
+                    content={isUploading ? 'Загрузка файла...' : 'Отправить (Enter)'}
+                    side="top"
+                  >
                     <button
                       type="button"
-                      disabled={!canSend && !editingMessage}
+                      disabled={isUploading || (!canSend && !editingMessage)}
                       onClick={() => handleSend()}
-                      className={`w-[36px] h-[36px] rounded-full flex items-center justify-center transition-all ${
-                        canSend || editingMessage
+                      className={`w-[34px] h-[34px] md:w-[36px] md:h-[36px] min-w-[34px]! min-h-[34px]! md:min-w-[36px]! md:min-h-[36px]! shrink-0 rounded-full flex items-center justify-center transition-all ${
+                        !isUploading && (canSend || editingMessage)
                           ? 'bg-[var(--accent)] text-[var(--accent-text)] shadow-md hover:opacity-90 active:scale-95'
                           : 'bg-white/10 text-[var(--text-2)] opacity-50 cursor-not-allowed'
                       }`}
-                      aria-label="Отправить сообщение"
+                      aria-label={isUploading ? 'Загрузка файла' : 'Отправить сообщение'}
+                      data-testid="chat-send-button"
                     >
-                      <Send size={16} className="-ml-0.5" />
+                      {isUploading ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <Send size={16} className="-ml-0.5" />
+                      )}
                     </button>
                   </Tooltip>
                 </div>
@@ -1926,11 +2311,29 @@ export function MessengerChatPane({
             )}
 
             {mediaAttachment?.type === 'image' && (
-              <div className="mb-3 flex items-center gap-2 rounded-xl border border-white/[0.1] bg-black px-3 py-2 text-xs text-white/75">
-                <ImageIcon size={14} className="text-[#d76737] shrink-0" />
-                <span className="truncate">
-                  Изображение: {mediaAttachment.name || 'Фото к объявлению'}
-                </span>
+              <div className="mb-3 overflow-hidden rounded-xl border border-white/[0.1] bg-black">
+                <div className="flex items-center justify-center bg-black p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={mediaAttachment.url}
+                    alt={mediaAttachment.name || 'Предпросмотр фото к объявлению'}
+                    data-testid="broadcast-confirm-preview-img"
+                    className="max-h-56 w-full rounded-lg object-contain"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] px-3 py-2 text-xs text-white/75">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ImageIcon size={14} className="text-[#d76737] shrink-0" />
+                    <span className="truncate">
+                      {mediaAttachment.name || 'Фото к объявлению'}
+                    </span>
+                  </div>
+                  {typeof mediaAttachment.sizeBytes === 'number' && mediaAttachment.sizeBytes > 0 && (
+                    <span className="shrink-0 text-[11px] text-white/45">
+                      {Math.round(mediaAttachment.sizeBytes / 1024)} КБ
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1945,11 +2348,21 @@ export function MessengerChatPane({
               </button>
               <button
                 type="button"
-                disabled={broadcastSending || uploadProgress !== null}
+                disabled={broadcastSending || isUploading}
                 onClick={() => void handleConfirmBroadcastSend()}
-                className="h-9 rounded-xl bg-[#d76737] px-4 text-xs font-semibold text-black hover:opacity-90 disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#d76737] px-4 text-xs font-semibold text-black hover:opacity-90 disabled:opacity-50"
+                data-testid="broadcast-confirm-send-btn"
               >
-                {broadcastSending ? 'Отправка...' : 'Отправить всем'}
+                {(broadcastSending || isUploading) && (
+                  <Loader2 size={13} className="animate-spin" />
+                )}
+                <span>
+                  {isUploading
+                    ? 'Загрузка фото...'
+                    : broadcastSending
+                      ? 'Отправка...'
+                      : 'Отправить всем'}
+                </span>
               </button>
             </div>
           </div>
@@ -2091,6 +2504,36 @@ export function MessengerChatPane({
           onClose={() => setScheduledModalOpen(false)}
           soundEnabled={soundEnabled}
           onNotify={onNotify}
+        />
+      )}
+
+      {/* Модальное окно запроса на переписку */}
+      {!isGroup && !isSaved && !isPriday && targetPeerId && (
+        <MessageRequestModal
+          isOpen={requestModalOpen}
+          targetUser={{
+            id: targetPeerId,
+            name: title,
+            username: activePeerProfile?.username || friend?.username || thread?.peerMeta?.username || '',
+            avatarUrl:
+              activePeerProfile?.avatar_image ||
+              activePeerProfile?.avatar_url ||
+              friend?.avatarUrl ||
+              thread?.peerMeta?.avatarUrl ||
+              null,
+            avatarColor:
+              activePeerProfile?.avatar_color ||
+              friend?.avatarColor ||
+              thread?.peerMeta?.avatarColor ||
+              '#d76737',
+            verified: Boolean(activePeerProfile?.verified ?? friend?.verified ?? thread?.peerMeta?.verified),
+          }}
+          existingStatus={peerReqInfo.status}
+          isBlocked={peerReqInfo.isBlocked}
+          onClose={() => setRequestModalOpen(false)}
+          onOpenDirectChat={() => setRequestModalOpen(false)}
+          onNotify={onNotify}
+          soundEnabled={soundEnabled}
         />
       )}
     </div>

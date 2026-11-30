@@ -32,7 +32,7 @@ const LEGENDARY_ACHIEVEMENTS = [
   },
   {
     emoji: '💼',
-    title: 'Основатель Memernity',
+    title: 'Основатель Winlog',
     subtitle: 'Первый бизнес',
     unlocked: true,
   },

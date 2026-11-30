@@ -236,6 +236,13 @@ export function getFeedDensityPreset(id: FeedDensityId): FeedDensityPreset {
   return FEED_DENSITY_PRESETS.find((d) => d.id === id) ?? FEED_DENSITY_PRESETS[0]
 }
 
+const FONT_SCALE_MULTIPLIER: Record<FontScaleId, string> = {
+  compact: '0.92',
+  regular: '1',
+  large: '1.08',
+  xlarge: '1.18',
+}
+
 /** Применяет оформление к <html> через data-атрибуты и CSS-переменные (мгновенно, без перезагрузки) */
 export function applyAppearanceToDocument(settings: AppearanceSettings, doc?: Document): void {
   if (typeof document === 'undefined' && !doc) return
@@ -244,7 +251,8 @@ export function applyAppearanceToDocument(settings: AppearanceSettings, doc?: Do
 
   root.setAttribute('data-theme', settings.theme)
   root.setAttribute('data-font-scale', settings.fontScale)
-  root.setAttribute('data-density', settings.feedDensity)
+  root.style.setProperty('--content-font-scale', FONT_SCALE_MULTIPLIER[settings.fontScale] ?? '1')
+  root.removeAttribute('data-density')
   if (body) {
     body.setAttribute('data-theme', settings.theme)
   }
@@ -344,4 +352,4 @@ export function isFeedDensityId(value: unknown): value is FeedDensityId {
 }
 
 /** Inline-скрипт для <head>: применяет тему из localStorage до первой отрисовки */
-export const APPEARANCE_BOOTSTRAP_SCRIPT = `(function(){try{var k='${APPEARANCE_STORAGE_KEY}';var r=document.documentElement;var raw=localStorage.getItem(k);var s=raw?JSON.parse(raw):{};var t=['x-black','apple-light','dim'].indexOf(s.theme)>-1?s.theme:'${DEFAULT_THEME}';var a=s.accent||'${DEFAULT_ACCENT}';var f=['compact','regular','large','xlarge'].indexOf(s.fontScale)>-1?s.fontScale:'${DEFAULT_FONT_SCALE}';var d=['cozy','comfortable','compact'].indexOf(s.feedDensity)>-1?s.feedDensity:'${DEFAULT_FEED_DENSITY}';r.setAttribute('data-theme',t);if(typeof a==='string'&&a.charAt(0)==='#'){r.setAttribute('data-accent','custom');r.style.setProperty('--accent',a);}else{r.setAttribute('data-accent',a);}r.setAttribute('data-font-scale',f);r.setAttribute('data-density',d);r.style.colorScheme=(t==='apple-light')?'light':'dark';}catch(e){}})();`
+export const APPEARANCE_BOOTSTRAP_SCRIPT = `(function(){try{var k='${APPEARANCE_STORAGE_KEY}';var r=document.documentElement;var raw=localStorage.getItem(k);var s=raw?JSON.parse(raw):{};var t=['x-black','apple-light','dim'].indexOf(s.theme)>-1?s.theme:'${DEFAULT_THEME}';var a=s.accent||'${DEFAULT_ACCENT}';var f=['compact','regular','large','xlarge'].indexOf(s.fontScale)>-1?s.fontScale:'${DEFAULT_FONT_SCALE}';var sc={compact:'0.92',regular:'1',large:'1.08',xlarge:'1.18'}[f]||'1';r.setAttribute('data-theme',t);if(typeof a==='string'&&a.charAt(0)==='#'){r.setAttribute('data-accent','custom');r.style.setProperty('--accent',a);}else{r.setAttribute('data-accent',a);}r.setAttribute('data-font-scale',f);r.style.setProperty('--content-font-scale',sc);r.style.colorScheme=(t==='apple-light')?'light':'dark';}catch(e){}})();`

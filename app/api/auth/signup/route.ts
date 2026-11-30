@@ -11,6 +11,7 @@ import {
   validateFormTiming,
   verifyTurnstileToken,
 } from '@/lib/server/signup-protection'
+import { generateUniqueInviteCode } from '@/lib/server/invite-code'
 
 export async function POST(request: Request) {
   const ip = getClientIp(request)
@@ -148,9 +149,11 @@ export async function POST(request: Request) {
     }
 
     const userId = authData.user.id
+    const nowISO = new Date().toISOString()
+    const inviteCode = await generateUniqueInviteCode(supabase, cleanUsername)
 
-    // Создаем запись профиля в таблице profiles
-    const { error: profileError } = await supabase.from('profiles').upsert(
+    // Создаем запись профиля в таблице profiles (с уникальным invite_code и фоллбеком до прогона миграции 140)
+    let { error: profileError } = await supabase.from('profiles').upsert(
       {
         id: userId,
         username: cleanUsername,
@@ -158,11 +161,29 @@ export async function POST(request: Request) {
         subscription_tier: 'free',
         streak: 0,
         streak_count: 0,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        invite_code: inviteCode,
+        created_at: nowISO,
+        updated_at: nowISO,
       },
       { onConflict: 'id' }
     )
+
+    if (profileError && /invite_code/i.test(profileError.message || '')) {
+      const retry = await supabase.from('profiles').upsert(
+        {
+          id: userId,
+          username: cleanUsername,
+          display_name: displayName,
+          subscription_tier: 'free',
+          streak: 0,
+          streak_count: 0,
+          created_at: nowISO,
+          updated_at: nowISO,
+        },
+        { onConflict: 'id' }
+      )
+      profileError = retry.error
+    }
 
     if (profileError) {
       console.warn('[SIGNUP_PROFILE_WARN]:', profileError)

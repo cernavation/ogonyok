@@ -1,16 +1,31 @@
 /**
- * ЭТАП 8 — ШЕРИНГ СТОРИС «КУДА УГОДНО».
+ * ЭТАП 8 + СТУДИЯ 9:16 — ЧИСТЫЙ ЭКСПОРТ СТОРИС (1080×1920 SVG / PNG) И ШЕРИНГ.
  *
- * Даёт просмотрщику сторис всё, чтобы историей можно было поделиться:
- *  - готовый текст (для Telegram / X / буфера обмена);
- *  - deep-link «поделиться в Telegram»;
- *  - вертикальную карточку 9:16 (1080×1920) в SVG;
- *  - экспорт карточки в PNG и скачивание файла.
+ * Особенности экспорта 1080×1920:
+ *  - реальная аватарка автора (инлайнится в data: URL без CORS taint), инициалы только при отсутствии фото;
+ *  - ровный фирменный <VerifiedBadge /> (#d76737 с чёрной галочкой #000000) сразу после имени;
+ *  - реальный фон студии (8 пресетов + фото-фон + парящие эмодзи);
+ *  - точный 3× перенос виртуального холста 360×640 (текст, эмодзи, GIF, виджеты) без обрезаний;
+ *  - чистый водяной знак «Winlog · winlog.life» внизу.
  */
 
-import { downloadBlob } from './card-export'
-import type { StoryDayDigest, StoryPhoto } from './story-digest'
-import type { StorySlide } from './types'
+import { downloadBlob } from './card-export.ts'
+import { getInitials } from './initials.ts'
+import { resolvePhotoUrl } from './photos.ts'
+import {
+  buildCanvasDataFromSlide,
+  getSmartStoryTypography,
+  getStoryBackground,
+  isLightStoryBackground,
+} from './stories.ts'
+import type { StoryDayDigest } from './story-digest'
+import type { StoryCanvasItem, StorySlide } from './types'
+
+const CARD_W = 1080
+const CARD_H = 1920
+const EXPORT_SCALE = 3 // 360*3 = 1080, 640*3 = 1920
+const FONT_FAMILY = "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+const MONO_FAMILY = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
 
 function escapeXml(unsafe: string): string {
   return (unsafe || '')
@@ -21,28 +36,99 @@ function escapeXml(unsafe: string): string {
     .replace(/'/g, '&apos;')
 }
 
-/** Разбивает длинный текст на строки по словам (для SVG-карточки) */
-function wrapText(text: string, maxChars: number, maxLines: number): string[] {
-  const words = (text || '').trim().split(/\s+/).filter(Boolean)
+/** Оценка ширины строки в px (с точным measureText в браузере и безопасным фолбэком в Node) */
+function measureTextWidthPx(text: string, fontSize: number, fontWeight = 700, fontFamily = FONT_FAMILY): number {
+  if (typeof document !== 'undefined') {
+    try {
+      const c = document.createElement('canvas')
+      const ctx = c.getContext('2d')
+      if (ctx) {
+        ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`
+        return ctx.measureText(text).width
+      }
+    } catch {}
+  }
+  return text.length * fontSize * 0.56
+}
+
+/** Разбивает многострочный текст по словам с учётом переносов \n и максимальной ширины */
+function wrapParagraphs(
+  text: string,
+  maxWidthPx: number,
+  fontSize: number,
+  fontWeight: number,
+  fontFamily: string
+): string[] {
+  const paragraphs = (text || '').replace(/\r\n/g, '\n').split('\n')
   const lines: string[] = []
-  let current = ''
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word
-    if (candidate.length > maxChars && current) {
-      lines.push(current)
-      current = word
-      if (lines.length === maxLines) break
-    } else {
-      current = candidate
+
+  for (const para of paragraphs) {
+    const trimmed = para.trim()
+    if (!trimmed) {
+      lines.push('')
+      continue
     }
+    const words = trimmed.split(/\s+/)
+    let current = ''
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word
+      if (measureTextWidthPx(candidate, fontSize, fontWeight, fontFamily) <= maxWidthPx) {
+        current = candidate
+      } else {
+        if (current) {
+          lines.push(current)
+          current = word
+        } else {
+          // Слишком длинное слово — аккуратно делим по символам
+          let chunk = ''
+          for (const ch of word) {
+            if (measureTextWidthPx(chunk + ch, fontSize, fontWeight, fontFamily) > maxWidthPx && chunk) {
+              lines.push(chunk)
+              chunk = ch
+            } else {
+              chunk += ch
+            }
+          }
+          current = chunk
+        }
+      }
+    }
+    if (current) lines.push(current)
   }
-  if (lines.length < maxLines && current) lines.push(current)
-  if (lines.length === 0) return ['']
-  const last = lines[lines.length - 1]
-  if (words.join(' ').length > lines.join(' ').length && last) {
-    lines[lines.length - 1] = `${last.slice(0, Math.max(0, maxChars - 1))}…`
+
+  return lines.length > 0 ? lines : ['']
+}
+
+/** Конвертирует изображение (IndexedDB id, blob:, http(s):, /api/giphy) в base64 data URL без CORS taint */
+async function resolveImageAsDataUrl(rawSource: string | null | undefined): Promise<string | null> {
+  if (!rawSource || typeof rawSource !== 'string') return null
+  const trimmed = rawSource.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith('data:image/')) return trimmed
+
+  try {
+    const resolved = await resolvePhotoUrl(trimmed)
+    if (!resolved) return null
+    if (resolved.startsWith('data:image/')) return resolved
+
+    const fetchUrl =
+      resolved.startsWith('https://') &&
+      (resolved.includes('giphy.com') || resolved.includes('tenor.com') || resolved.includes('klipy'))
+        ? `/api/giphy?img=${encodeURIComponent(resolved)}`
+        : resolved
+
+    const res = await fetch(fetchUrl)
+    if (!res.ok) return null
+    const blob = await res.blob()
+    return await new Promise<string | null>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
+      reader.onerror = () => resolve(null)
+      reader.readAsDataURL(blob)
+    })
+  } catch {
+    return null
   }
-  return lines.slice(0, maxLines)
 }
 
 export type StoryShareCardInput = {
@@ -50,215 +136,333 @@ export type StoryShareCardInput = {
   username: string
   verified?: boolean
   initials?: string
+  avatarUrl?: string | null
+  avatarColor?: string | null
   slide: StorySlide
-  digest: StoryDayDigest
+  digest?: StoryDayDigest | null
+  postedLabel?: string | null
 }
 
-const CARD_W = 1080
-const CARD_H = 1920
+/** Строит прямую ссылку на конкретную сторис в приложении */
+export function buildStoryPermalink(realStoryId: string): string {
+  const cleanId = encodeURIComponent((realStoryId || '').trim())
+  return `https://winlog.life/feed?story=${cleanId}`
+}
 
-/** Шаблон текста для шаринга сторис в любую соцсеть */
+/** Шаблон текста для шаринга сторис */
 export function buildStoryShareText(
   name: string,
   username: string,
   slide: StorySlide,
   digest?: StoryDayDigest | null
 ): string {
-  const lines: string[] = [`${slide.emoji} ${slide.headline} — ${slide.detail}`]
-  if (digest?.mainPride) lines.push(`💪 Главная гордость дня: ${digest.mainPride}`)
+  const canvas = buildCanvasDataFromSlide(slide)
+  const textBlocks = canvas.items
+    .filter((i) => i.type === 'text' && i.text?.trim())
+    .map((i) => i.text!.trim())
+  const primaryText = textBlocks.join('\n') || [slide.headline, slide.detail].filter(Boolean).join(' — ')
+  const lines: string[] = [primaryText || 'Моя история в Winlog']
   if (digest?.streak) lines.push(`🔥 Серия: ${digest.streak} дней подряд`)
-  if (digest?.city) lines.push(`📍 ${digest.city}`)
   lines.push('')
-  lines.push(`Сторис ${name} (@${username}) · дневник гордости #Winlog`)
+  lines.push(`${name} (@${username}) · Winlog`)
   return lines.join('\n')
 }
 
-/** Deep-link для отправки сторис в Telegram */
-export function buildTelegramShareUrl(text: string, url?: string): string {
-  const params = new URLSearchParams()
-  params.set('text', text)
-  if (url) params.set('url', url)
-  return `https://t.me/share/url?${params.toString()}`
-}
+function renderCanvasItemSvg(
+  item: StoryCanvasItem,
+  isLightBg: boolean,
+  gifDataUrlMap: Map<string, string>,
+  clipCounter: { n: number }
+): string {
+  const cx = Math.round((item.x / 100) * CARD_W)
+  const cy = Math.round((item.y / 100) * CARD_H)
+  const rot = Number.isFinite(item.rotation) ? item.rotation : 0
+  const scale = Number.isFinite(item.scale) ? item.scale : 1
 
-/** Вертикальная карточка сторис 9:16 для скачивания */
-export function generateStoryCardSvg(input: StoryShareCardInput): string {
-  const { slide, digest } = input
-  const headlineLines = wrapText(slide.headline, 16, 3)
-  const detailLines = wrapText(slide.detail, 40, 2)
-  const prideLines = wrapText(digest?.mainPride ?? '', 46, 2)
-
-  const headlineSvg = headlineLines
-    .map(
-      (line, i) =>
-        `<text x="72" y="${790 + i * 84}" fill="#ffffff" font-family="'Helvetica Neue', Arial, sans-serif" font-size="70" font-weight="800">${escapeXml(
-          line
-        )}</text>`
-    )
-    .join('')
-
-  const detailSvg = detailLines
-    .map(
-      (line, i) =>
-        `<text x="72" y="${1010 + i * 44}" fill="rgba(255,255,255,0.82)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="32">${escapeXml(
-          line
-        )}</text>`
-    )
-    .join('')
-
-  const prideSvg = prideLines
-    .map(
-      (line, i) =>
-        `<text x="120" y="${1188 + i * 42}" fill="#ffffff" font-family="'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="600">${escapeXml(
-          line
-        )}</text>`
-    )
-    .join('')
-
-  // Сетка 3×2 из градиентных плиток дня
-  const tiles: StoryPhoto[] = [...(digest?.photos ?? [])]
-  while (tiles.length < 6) {
-    tiles.push({
-      id: `filler-${tiles.length}`,
-      emoji: '✨',
-      caption: 'момент дня',
-      gradient: 'linear-gradient(135deg, #2a1206 0%, #7a2f0c 100%)',
-    })
+  if (item.type === 'emoji' && item.emoji) {
+    const fontSize = Math.round(52 * EXPORT_SCALE * scale)
+    return `
+      <g transform="translate(${cx}, ${cy}) rotate(${rot})">
+        <text x="0" y="${Math.round(fontSize * 0.34)}" text-anchor="middle" font-size="${fontSize}">${escapeXml(
+      item.emoji
+    )}</text>
+      </g>`
   }
 
-  const tileSize = 288
-  const gap = 20
-  const startX = (CARD_W - (tileSize * 3 + gap * 2)) / 2
-  const startY = 1290
-  const gridSvg = tiles
-    .slice(0, 6)
-    .map((tile, i) => {
-      const col = i % 3
-      const row = Math.floor(i / 3)
-      const x = startX + col * (tileSize + gap)
-      const y = startY + row * (tileSize + gap)
+  if (item.type === 'gif' && item.gifUrl) {
+    const dataUrl = gifDataUrlMap.get(item.gifUrl)
+    const boxW = Math.round(170 * EXPORT_SCALE * scale)
+    const boxH = Math.round(132 * EXPORT_SCALE * scale)
+    const rx = Math.round(18 * EXPORT_SCALE)
+    clipCounter.n += 1
+    const clipId = `gifClip${clipCounter.n}`
+    if (!dataUrl) {
       return `
-        <g transform="translate(${x}, ${y})">
-          <rect width="${tileSize}" height="${tileSize}" rx="28" fill="url(#tile${i})" stroke="rgba(255,255,255,0.16)" stroke-width="2" />
-          <text x="${tileSize / 2}" y="${tileSize / 2 + 24}" text-anchor="middle" font-size="96">${escapeXml(
-            tile.emoji
-          )}</text>
+        <g transform="translate(${cx}, ${cy}) rotate(${rot})">
+          <rect x="${-boxW / 2}" y="${-boxH / 2}" width="${boxW}" height="${boxH}" rx="${rx}" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.18)" stroke-width="3" />
+          <text x="0" y="16" text-anchor="middle" fill="rgba(255,255,255,0.75)" font-family="${FONT_FAMILY}" font-size="34" font-weight="700">GIF</text>
         </g>`
-    })
-    .join('')
+    }
+    return `
+      <defs>
+        <clipPath id="${clipId}">
+          <rect x="${-boxW / 2}" y="${-boxH / 2}" width="${boxW}" height="${boxH}" rx="${rx}" />
+        </clipPath>
+      </defs>
+      <g transform="translate(${cx}, ${cy}) rotate(${rot})">
+        <image href="${dataUrl}" x="${-boxW / 2}" y="${-boxH / 2}" width="${boxW}" height="${boxH}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${clipId})" />
+        <rect x="${-boxW / 2}" y="${-boxH / 2}" width="${boxW}" height="${boxH}" rx="${rx}" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="3" />
+      </g>`
+  }
 
-  const tileDefs = tiles
-    .slice(0, 6)
-    .map((tile, i) => {
-      const [from, to] = gradientStops(tile.gradient)
-      return `<linearGradient id="tile${i}" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="${from}" />
-        <stop offset="100%" stop-color="${to}" />
-      </linearGradient>`
-    })
-    .join('')
+  if (item.type === 'widget') {
+    const title = item.widgetTitle || (item.widgetStreak ? `🔥 Серия: ${item.widgetStreak} дн.` : `🔥 День #${item.widgetDayId ?? 1}`)
+    const subtitle = item.widgetSubtitle || ''
+    const isCard = item.widgetKind === 'day-card'
+    if (isCard) {
+      const boxW = Math.round(280 * EXPORT_SCALE * scale)
+      const boxH = Math.round((subtitle ? 92 : 66) * EXPORT_SCALE * scale)
+      const titleSize = Math.round(14 * EXPORT_SCALE * scale)
+      const subSize = Math.round(12 * EXPORT_SCALE * scale)
+      return `
+        <g transform="translate(${cx}, ${cy}) rotate(${rot})">
+          <rect x="${-boxW / 2}" y="${-boxH / 2}" width="${boxW}" height="${boxH}" rx="42" fill="rgba(8,8,10,0.76)" stroke="rgba(255,255,255,0.16)" stroke-width="3" />
+          <text x="${-boxW / 2 + 42}" y="${subtitle ? -12 : 12}" fill="#d76737" font-family="${FONT_FAMILY}" font-size="${titleSize}" font-weight="800">${escapeXml(
+        title.slice(0, 40)
+      )}</text>
+          ${
+            subtitle
+              ? `<text x="${-boxW / 2 + 42}" y="${Math.round(subSize * 1.4)}" fill="rgba(255,255,255,0.88)" font-family="${FONT_FAMILY}" font-size="${subSize}" font-weight="500">${escapeXml(
+                  subtitle.slice(0, 44)
+                )}</text>`
+              : ''
+          }
+        </g>`
+    }
+    const fontSize = Math.round(13.5 * EXPORT_SCALE * scale)
+    const textW = measureTextWidthPx(title, fontSize, 800, FONT_FAMILY)
+    const pillW = Math.min(CARD_W - 120, Math.round(textW + 76 * scale))
+    const pillH = Math.round(38 * EXPORT_SCALE * scale)
+    return `
+      <g transform="translate(${cx}, ${cy}) rotate(${rot})">
+        <rect x="${-pillW / 2}" y="${-pillH / 2}" width="${pillW}" height="${pillH}" rx="${pillH / 2}" fill="rgba(0,0,0,0.68)" stroke="rgba(215,103,55,0.65)" stroke-width="3" />
+        <text x="0" y="${Math.round(fontSize * 0.34)}" text-anchor="middle" fill="#ffffff" font-family="${FONT_FAMILY}" font-size="${fontSize}" font-weight="800">${escapeXml(
+      title
+    )}</text>
+      </g>`
+  }
 
-  const initials = (input.initials || input.name || 'О')
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? '')
-    .join('') || 'О'
+  if (item.type === 'text' && item.text) {
+    const rawText = item.text.trim()
+    const smart = getSmartStoryTypography(rawText)
+    const fontSize = Math.round(smart.fontSize * EXPORT_SCALE * scale)
+    const lineHeightPx = Math.round(fontSize * smart.lineHeight)
+    const fontWeight = item.textStyle === 'bold' ? 800 : item.textStyle === 'classic' ? 600 : 500
+    const fontFamily = item.textStyle === 'mono' ? MONO_FAMILY : FONT_FAMILY
+    const widthPct = item.widthPct ?? 86
+    const maxBoxW = Math.round((widthPct / 100) * CARD_W)
+    const padX = item.textBackdrop && item.textBackdrop !== 'none' ? Math.round(20 * EXPORT_SCALE) : 12
+    const padY = item.textBackdrop && item.textBackdrop !== 'none' ? Math.round(16 * EXPORT_SCALE) : 8
+    const innerMaxW = Math.max(220, maxBoxW - padX * 2)
 
-  const verifiedBadge = input.verified
-    ? `<circle cx="470" cy="262" r="16" fill="#1d9bf0" />
-       <text x="470" y="269" text-anchor="middle" fill="#ffffff" font-size="20" font-weight="900">✓</text>`
+    const lines = wrapParagraphs(rawText, innerMaxW, fontSize, fontWeight, fontFamily)
+    const totalTextH = lines.length * lineHeightPx
+    const boxW = maxBoxW
+    const boxH = totalTextH + padY * 2
+
+    const isTerracotta = item.textBackdrop === 'terracotta'
+    const isDarkPill = item.textBackdrop === 'dark-pill'
+    const isGlass = item.textBackdrop === 'glass' || item.textStyle === 'quote'
+    const textColor = isTerracotta
+      ? '#000000'
+      : item.textColor || (isLightBg && !isDarkPill && !isGlass ? '#111113' : '#ffffff')
+
+    let backdropMarkup = ''
+    if (isTerracotta) {
+      backdropMarkup = `<rect x="${-boxW / 2}" y="${-boxH / 2}" width="${boxW}" height="${boxH}" rx="42" fill="#d76737" />`
+    } else if (isDarkPill) {
+      backdropMarkup = `<rect x="${-boxW / 2}" y="${-boxH / 2}" width="${boxW}" height="${boxH}" rx="42" fill="rgba(0,0,0,0.78)" stroke="rgba(255,255,255,0.14)" stroke-width="2" />`
+    } else if (isGlass) {
+      backdropMarkup = `<rect x="${-boxW / 2}" y="${-boxH / 2}" width="${boxW}" height="${boxH}" rx="48" fill="rgba(0,0,0,0.52)" stroke="rgba(255,255,255,0.18)" stroke-width="3" />`
+    }
+
+    const align = item.textAlign || 'center'
+    const textAnchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle'
+    const textX = align === 'left' ? -boxW / 2 + padX : align === 'right' ? boxW / 2 - padX : 0
+    const startY = -totalTextH / 2 + fontSize * 0.85
+
+    const linesSvg = lines
+      .map((line, idx) => {
+        const y = Math.round(startY + idx * lineHeightPx)
+        return `<text x="${textX}" y="${y}" text-anchor="${textAnchor}" fill="${escapeXml(
+          textColor
+        )}" font-family="${fontFamily}" font-size="${fontSize}" font-weight="${fontWeight}">${escapeXml(line)}</text>`
+      })
+      .join('')
+
+    return `
+      <g transform="translate(${cx}, ${cy}) rotate(${rot})">
+        ${backdropMarkup}
+        ${linesSvg}
+      </g>`
+  }
+
+  return ''
+}
+
+const AMBIENT_POSITIONS: ReadonlyArray<{ x: number; y: number; size: number; rot: number }> = [
+  { x: 140, y: 360, size: 78, rot: -14 },
+  { x: 920, y: 460, size: 68, rot: 18 },
+  { x: 210, y: 820, size: 62, rot: 12 },
+  { x: 890, y: 980, size: 84, rot: -16 },
+  { x: 160, y: 1380, size: 74, rot: 9 },
+  { x: 900, y: 1490, size: 66, rot: -10 },
+]
+
+/** Собирает чистую SVG-карточку сторис 1080×1920 с реальными ассетами */
+export async function generateStoryCardSvgAsync(input: StoryShareCardInput): Promise<string> {
+  const { slide } = input
+  const canvas = buildCanvasDataFromSlide(slide)
+  const bg = getStoryBackground(canvas.backgroundId || slide.background)
+  const fromColor = slide.from || bg.from
+  const toColor = slide.to || bg.to
+  const accentColor = slide.accent || bg.accent || '#d76737'
+  const isLight = Boolean(canvas.isLight ?? isLightStoryBackground(canvas.backgroundId, fromColor))
+
+  const [avatarDataUrl, bgPhotoDataUrl, gifEntries] = await Promise.all([
+    resolveImageAsDataUrl(input.avatarUrl),
+    resolveImageAsDataUrl(canvas.photoUrl || slide.photo),
+    Promise.all(
+      canvas.items
+        .filter((i) => i.type === 'gif' && i.gifUrl)
+        .map(async (i) => [i.gifUrl!, await resolveImageAsDataUrl(i.gifUrl)] as const)
+    ),
+  ])
+
+  const gifMap = new Map<string, string>()
+  for (const [url, data] of gifEntries) {
+    if (data) gifMap.set(url, data)
+  }
+
+  const headerTextColor = isLight ? '#111113' : '#ffffff'
+  const headerMutedColor = isLight ? 'rgba(17,17,19,0.62)' : 'rgba(255,255,255,0.65)'
+  const initials = input.initials || getInitials(input.name, input.username)
+  const avatarBg = input.avatarColor || '#d76737'
+
+  const nameFontSize = 36
+  const nameWidth = measureTextWidthPx(input.name || 'Пользователь', nameFontSize, 800, FONT_FAMILY)
+  const badgeX = Math.min(CARD_W - 100, Math.round(182 + nameWidth + 18))
+  const badgeY = 122
+
+  const verifiedSvg = input.verified
+    ? `<g transform="translate(${badgeX}, ${badgeY})">
+        <circle cx="0" cy="0" r="15" fill="#d76737" />
+        <path d="M-6 0.5 L-1.5 5 L6.5 -4.5" stroke="#000000" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+      </g>`
     : ''
 
-  const statLine = digest
-    ? `🔥 ${digest.streak} дней · 💪 ${digest.mainPrideScale}/10 · 📍 ${digest.city || 'путь силы'}`
-    : ''
+  const ambientList = canvas.ambientEmojis ?? slide.ambientEmojis ?? []
+  const ambientSvg =
+    ambientList.length > 0
+      ? AMBIENT_POSITIONS.map((pos, idx) => {
+          const emoji = ambientList[idx % ambientList.length]
+          return `<text x="${pos.x}" y="${pos.y}" font-size="${pos.size}" opacity="0.22" transform="rotate(${pos.rot} ${pos.x} ${pos.y})">${escapeXml(
+            emoji
+          )}</text>`
+        }).join('')
+      : ''
+
+  const clipCounter = { n: 0 }
+  const sortedItems = [...canvas.items].sort((a, b) => a.zIndex - b.zIndex)
+  const itemsSvg = sortedItems
+    .map((item) => renderCanvasItemSvg(item, isLight, gifMap, clipCounter))
+    .join('\n')
+
+  const subMeta = `@${input.username}${input.postedLabel ? ` · ${input.postedLabel}` : ''}`
 
   return `
 <svg width="${CARD_W}" height="${CARD_H}" viewBox="0 0 ${CARD_W} ${CARD_H}" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="${slide.from}" />
-      <stop offset="100%" stop-color="${slide.to}" />
+    <linearGradient id="storyBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${escapeXml(fromColor)}" />
+      <stop offset="100%" stop-color="${escapeXml(toColor)}" />
     </linearGradient>
-    <radialGradient id="glow" cx="78%" cy="8%" r="62%">
-      <stop offset="0%" stop-color="${slide.accent}" stop-opacity="0.55" />
-      <stop offset="100%" stop-color="${slide.accent}" stop-opacity="0" />
+    <radialGradient id="storyGlow" cx="76%" cy="10%" r="60%">
+      <stop offset="0%" stop-color="${escapeXml(accentColor)}" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="${escapeXml(accentColor)}" stop-opacity="0" />
     </radialGradient>
-    ${tileDefs}
+    <linearGradient id="photoScrim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.52" />
+      <stop offset="45%" stop-color="#000000" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.72" />
+    </linearGradient>
+    <clipPath id="avatarClip">
+      <circle cx="116" cy="134" r="44" />
+    </clipPath>
   </defs>
 
-  <rect width="${CARD_W}" height="${CARD_H}" fill="url(#bg)" />
-  <rect width="${CARD_W}" height="${CARD_H}" fill="url(#glow)" />
+  <!-- Фон -->
+  <rect width="${CARD_W}" height="${CARD_H}" fill="url(#storyBg)" />
+  ${
+    bgPhotoDataUrl
+      ? `<image href="${bgPhotoDataUrl}" x="0" y="0" width="${CARD_W}" height="${CARD_H}" preserveAspectRatio="xMidYMid slice" />
+         <rect width="${CARD_W}" height="${CARD_H}" fill="url(#photoScrim)" />`
+      : `<rect width="${CARD_W}" height="${CARD_H}" fill="url(#storyGlow)" />`
+  }
 
-  <!-- Бренд -->
-  <g transform="translate(72, 96)">
-    <path d="M16 0L20 12L32 16L20 20L16 32L12 20L0 16L12 12Z" fill="#d76737" />
-    <text x="46" y="25" fill="#d76737" font-family="'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="800" letter-spacing="2">WINLOG</text>
-    <text x="196" y="25" fill="rgba(255,255,255,0.6)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="22">· дневник силы</text>
-  </g>
+  <!-- Летающие эмодзи фона -->
+  ${ambientSvg}
 
-  <!-- Автор -->
-  <g transform="translate(72, 216)">
-    <circle cx="50" cy="50" r="50" fill="${slide.accent}" />
-    <text x="50" y="66" text-anchor="middle" fill="#0b0b0b" font-family="'Helvetica Neue', Arial, sans-serif" font-size="38" font-weight="900">${escapeXml(
-      initials
-    )}</text>
-    <text x="128" y="42" fill="#ffffff" font-family="'Helvetica Neue', Arial, sans-serif" font-size="38" font-weight="800">${escapeXml(
-      input.name
-    )}</text>
-    <text x="128" y="80" fill="rgba(255,255,255,0.65)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="26">@${escapeXml(
-      input.username
-    )} · ${escapeXml(digest?.dateLabel ?? 'сегодня')}</text>
-    <g transform="translate(322, -8)">${verifiedBadge}</g>
-  </g>
-
-  <!-- Кадр -->
-  <text x="72" y="470" fill="${slide.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="900" letter-spacing="6">${escapeXml(
-    slide.kicker
+  <!-- Шапка автора -->
+  <g>
+    ${
+      avatarDataUrl
+        ? `<image href="${avatarDataUrl}" x="72" y="90" width="88" height="88" preserveAspectRatio="xMidYMid slice" clip-path="url(#avatarClip)" />
+           <circle cx="116" cy="134" r="44" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="2.5" />`
+        : `<circle cx="116" cy="134" r="44" fill="${escapeXml(avatarBg)}" />
+           <text x="116" y="148" text-anchor="middle" fill="#ffffff" font-family="${FONT_FAMILY}" font-size="34" font-weight="800">${escapeXml(
+             initials
+           )}</text>`
+    }
+    <text x="182" y="132" fill="${headerTextColor}" font-family="${FONT_FAMILY}" font-size="${nameFontSize}" font-weight="800">${escapeXml(
+    input.name
   )}</text>
-  <text x="70" y="650" font-size="150">${escapeXml(slide.emoji)}</text>
-  ${headlineSvg}
-  ${detailSvg}
-
-  <!-- Главная гордость дня -->
-  <g transform="translate(72, 1100)">
-    <rect width="${CARD_W - 144}" height="130" rx="26" fill="rgba(0,0,0,0.32)" stroke="${slide.accent}" stroke-width="2" />
-    <text x="48" y="50" fill="${slide.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="800" letter-spacing="2">💪 ГЛАВНАЯ ГОРДОСТЬ ДНЯ</text>
-  </g>
-  ${prideSvg}
-
-  <!-- Фото-сетка дня -->
-  ${gridSvg}
-
-  <!-- Футер -->
-  <text x="72" y="${CARD_H - 42}" fill="rgba(255,255,255,0.6)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="24">${escapeXml(
-    statLine
+    ${verifiedSvg}
+    <text x="182" y="168" fill="${headerMutedColor}" font-family="${FONT_FAMILY}" font-size="25" font-weight="500">${escapeXml(
+    subMeta
   )}</text>
-  <text x="${CARD_W - 72}" y="${CARD_H - 42}" text-anchor="end" fill="rgba(255,255,255,0.85)" font-family="'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="700">#Winlog</text>
+  </g>
+
+  <!-- Слои конструктора 9:16 -->
+  ${itemsSvg}
+
+  <!-- Чистый водяной знак Winlog внизу -->
+  <g transform="translate(72, ${CARD_H - 96})">
+    <g transform="translate(0, 0) scale(1.45)">
+      <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" fill="#d76737" />
+    </g>
+    <text x="46" y="25" fill="${headerTextColor}" font-family="${FONT_FAMILY}" font-size="26" font-weight="800" letter-spacing="0.4">Winlog</text>
+    <text x="148" y="25" fill="${headerMutedColor}" font-family="${FONT_FAMILY}" font-size="24" font-weight="500">· winlog.life</text>
+    <text x="${CARD_W - 144}" y="25" text-anchor="end" fill="${headerMutedColor}" font-family="${FONT_FAMILY}" font-size="24" font-weight="600">@${escapeXml(
+    input.username
+  )}</text>
+  </g>
 </svg>`.trim()
-}
-
-/** Превращает CSS-градиент вида `linear-gradient(135deg, #a, #b)` в пару цветов */
-function gradientStops(gradient: string): [string, string] {
-  const hexes = gradient.match(/#[0-9a-fA-F]{3,8}/g)
-  if (hexes && hexes.length >= 2) return [hexes[0], hexes[hexes.length - 1]]
-  return ['#2a1206', '#7a2f0c']
 }
 
 function slugify(input: string): string {
   return (
-    (input || 'ogonek')
+    (input || 'winlog')
       .toLowerCase()
       .replace(/[^a-z0-9а-яё]+/gi, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 40) || 'ogonek'
+      .slice(0, 40) || 'winlog'
   )
 }
 
-/** Рендерит SVG-карточку сторис в PNG-блоб */
+/** Рендерит SVG-карточку сторис в PNG 1080×1920 */
 export async function exportStoryCardAsPng(input: StoryShareCardInput): Promise<Blob> {
-  const svgString = generateStoryCardSvg(input)
+  const svgString = await generateStoryCardSvgAsync(input)
   const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' })
   const url = URL.createObjectURL(svgBlob)
 
@@ -294,8 +498,13 @@ export async function exportStoryCardAsPng(input: StoryShareCardInput): Promise<
   })
 }
 
-/** Собирает PNG-карточку сторис и скачивает её файлом */
 export async function downloadStoryCard(input: StoryShareCardInput): Promise<void> {
   const blob = await exportStoryCardAsPng(input)
-  downloadBlob(blob, `ogonek-story-${slugify(input.name)}.png`)
+  downloadBlob(blob, `winlog-story-${slugify(input.username || input.name)}.png`)
+}
+
+export async function downloadStoryCardSvg(input: StoryShareCardInput): Promise<void> {
+  const svgString = await generateStoryCardSvgAsync(input)
+  const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' })
+  downloadBlob(blob, `winlog-story-${slugify(input.username || input.name)}.svg`)
 }

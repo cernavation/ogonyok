@@ -17,7 +17,7 @@
    КАТЕГОРИИ-ТЕГИ
    ──────────────────────────────────────────────────────────────────────── */
 
-export type ExploreCategoryId = 'sport' | 'business' | 'education' | 'memernity' | 'health'
+export type ExploreCategoryId = 'sport' | 'business' | 'education' | 'character' | 'health'
 
 export type ExploreCategory = {
   id: ExploreCategoryId
@@ -70,9 +70,9 @@ export const EXPLORE_CATEGORIES: ExploreCategory[] = [
     memberCount: 0,
   },
   {
-    id: 'memernity',
-    tag: '#Memernity',
-    label: 'Memernity',
+    id: 'character',
+    tag: '#Характер',
+    label: 'Характер',
     emoji: '✦',
     from: '#2a1206',
     to: '#7a2f0c',

@@ -190,7 +190,7 @@ export function accountSnapshotFromProfile(profile: OgonekProfile): AccountProfi
     avatarImage: profile.avatarImage,
     bannerImage: profile.bannerImage,
     bannerPreset: profile.bannerPreset,
-    verified: profile.verified || isCerna,
+    verified: profile.verified === true,
     subscription_tier: profile.subscription_tier || (isCerna ? 'ultra' : 'free'),
     subscription_expires_at: profile.subscription_expires_at,
     subscription_valid_until: profile.subscription_valid_until,
@@ -205,7 +205,7 @@ export function profilePatchFromAccount(account: AuthAccount): Partial<OgonekPro
     subscription_tier: account.snapshot.subscription_tier || (isCerna ? 'ultra' : 'free'),
     subscription_expires_at: account.snapshot.subscription_expires_at,
     subscription_valid_until: account.snapshot.subscription_valid_until,
-    verified: account.snapshot.verified || isCerna,
+    verified: account.snapshot.verified === true,
   }
 }
 
@@ -404,7 +404,7 @@ function sanitizeAccount(value: unknown, index: number): AuthAccount | null {
     '',
     'Online',
     pickAvatarColor(id),
-    provider !== 'guest'
+    false
   )
   const snapshot = sanitizeSnapshot(a.snapshot, fallbackSnapshot)
 

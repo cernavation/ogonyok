@@ -23,6 +23,7 @@ import {
   usePresenceSnapshot,
 } from '@/lib/supabase/presence'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
 import type { ViewId } from '@/lib/ogonek/types'
 import { FriendDetailModal } from './friend-detail-modal'
 import { UserAvatar, VerifiedBadge } from './ui'
@@ -41,7 +42,7 @@ function profileToFriend(p: ProfileRecord): FriendProfile {
     username: p.username,
     initials: getInitials(p.display_name, p.username),
     avatarUrl: p.avatar_image || p.avatar_url || null,
-    avatarColor: p.avatar_color || '#FF5C00',
+    avatarColor: p.avatar_color || '#d76737',
     bio: p.bio || '',
     city: p.city || '',
     streak: p.streak_count ?? p.streak ?? 0,
@@ -55,7 +56,7 @@ function profileToFriend(p: ProfileRecord): FriendProfile {
 }
 
 export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, soundEnabled = true }: Props) {
-  const { state, setActiveChatFriend } = useOgonekStore()
+  const { state, setActiveChatFriend, setProfileInviteCode } = useOgonekStore()
   const [openFriendId, setOpenFriendId] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [cloudFriends, setCloudFriends] = useState<FriendProfile[] | null>(null)
@@ -161,29 +162,32 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
     setOpenFriendId(id)
   }
 
-  const handleCopyInvite = () => {
+  const handleCopyInvite = async () => {
     playClick(soundEnabled)
-    const url = typeof window !== 'undefined' ? `${window.location.origin}/?ref=${state.profile.username}` : 'https://winlog.life'
-    navigator.clipboard?.writeText(url)
-    setCopied(true)
-    playSuccess(soundEnabled)
-    onNotify('Ссылка-приглашение скопирована в буфер обмена!')
-    setTimeout(() => setCopied(false), 2500)
+    const res = await ensureAndCopyMyInviteLink(state.profile.inviteCode, setProfileInviteCode)
+    if (res.ok) {
+      setCopied(true)
+      playSuccess(soundEnabled)
+      onNotify('Ссылка-приглашение скопирована!')
+      setTimeout(() => setCopied(false), 2500)
+    } else if (res.error) {
+      onNotify(res.error)
+    }
   }
 
   return (
     <section
-      className="rounded-2xl border border-white/[0.11] bg-black p-4 transition-colors"
+      className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 transition-colors"
       aria-labelledby="active-friends-title"
     >
       <header className="flex items-center justify-between gap-2 mb-3">
         <h2
           id="active-friends-title"
-          className="text-[16px] font-bold tracking-tight text-[var(--text)]"
+          className="text-[16px] font-bold tracking-tight text-[var(--text-primary)]"
         >
           Друзья
         </h2>
-        <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted)]">
+        <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
           {onlineCount > 0 && !isInitialLoading && (
             <span className="w-2 h-2 rounded-full bg-[#00ba7c]" aria-hidden="true" />
           )}
@@ -196,23 +200,23 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
           {[0, 1].map((row) => (
             <div
               key={row}
-              className="flex items-center gap-3 p-2 rounded-xl border border-white/[0.08] bg-white/[0.02] animate-pulse"
+              className="flex items-center gap-3 p-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] animate-pulse"
             >
-              <div className="w-9 h-9 rounded-full bg-white/10 shrink-0" />
+              <div className="w-9 h-9 rounded-full bg-[var(--bg-hover)] shrink-0" />
               <div className="flex-1 space-y-1.5 min-w-0">
-                <div className="h-3 w-24 rounded bg-white/10" />
-                <div className="h-2.5 w-16 rounded bg-white/5" />
+                <div className="h-3 w-24 rounded bg-[var(--bg-hover)]" />
+                <div className="h-2.5 w-16 rounded bg-[var(--bg-hover)]" />
               </div>
             </div>
           ))}
         </div>
       ) : active.length === 0 ? (
-        <div className="p-3.5 rounded-xl border border-white/[0.08] bg-white/[0.02] text-center">
-          <div className="w-8 h-8 rounded-full bg-white/[0.06] text-white/55 flex items-center justify-center mx-auto mb-2">
+        <div className="p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-center">
+          <div className="w-8 h-8 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center mx-auto mb-2">
             <Flame size={16} />
           </div>
-          <p className="text-xs font-semibold text-[var(--text)] mb-1">У тебя пока нет друзей</p>
-          <p className="text-[11px] text-[var(--muted)] mb-3 leading-snug">
+          <p className="text-xs font-semibold text-[var(--text-primary)] mb-1">У тебя пока нет друзей</p>
+          <p className="text-[11px] text-[var(--text-secondary)] mb-3 leading-snug">
             Пригласи друзей вести дневник вместе, делиться гордостями и держать огонь.
           </p>
 
@@ -220,7 +224,7 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
             <button
               type="button"
               onClick={handleCopyInvite}
-              className="w-full min-h-[36px] flex items-center justify-center gap-2 py-2 px-3 rounded-full bg-white text-black text-xs font-bold hover:bg-white/90 transition-all active:scale-95 cursor-pointer"
+              className="w-full min-h-[36px] flex items-center justify-center gap-2 py-2 px-3 rounded-full bg-[#d76737] text-black text-xs font-bold hover:opacity-90 transition-all active:scale-95 cursor-pointer"
             >
               {copied ? <Check size={14} /> : <Copy size={14} />}
               <span>{copied ? 'Ссылка скопирована!' : 'Скопировать ссылку-приглашение'}</span>
@@ -230,7 +234,7 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
               type="button"
               id="btn-open-friends-modal"
               onClick={onOpenFriends || (() => onNavigate('explore'))}
-              className="w-full min-h-[36px] flex items-center justify-center gap-2 py-2 px-3 rounded-full bg-black hover:bg-white/[0.06] text-[var(--text)] text-xs font-medium border border-white/[0.14] transition-all cursor-pointer"
+              className="w-full min-h-[36px] flex items-center justify-center gap-2 py-2 px-3 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-xs font-medium border border-[var(--border-subtle)] transition-all cursor-pointer"
             >
               <Search size={14} /> <span>Найти друзей по нику</span>
             </button>
@@ -239,14 +243,18 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
       ) : (
         <ul className="flex flex-col gap-0.5 list-none m-0 p-0" role="group">
           {active.map((friend) => {
-            const isFriendOnline = presenceSnap.onlineIds.has(friend.id)
-            const lastSeenAt = getEffectiveLastSeenSync(friend.id, friend.lastSeenAt)
-            const status = formatLastSeenStatus(lastSeenAt, isFriendOnline)
+            const cachedProfile = getCachedProfileSync(friend.id)
+            const hideStatus = cachedProfile?.who_can_see_online === 'nobody' || cachedProfile?.privacy?.whoCanSeeOnline === 'nobody'
+            const isFriendOnline = !hideStatus && presenceSnap.onlineIds.has(friend.id)
+            const lastSeenAt = hideStatus ? null : getEffectiveLastSeenSync(friend.id, friend.lastSeenAt)
+            const status = hideStatus
+              ? { isOnline: false, label: 'был(а) недавно', dotColor: '#71767b', color: '#71767b' }
+              : formatLastSeenStatus(lastSeenAt, isFriendOnline)
             return (
               <li key={friend.id}>
                 <button
                   type="button"
-                  className="w-full flex items-center gap-3 px-2 py-2 -mx-2 rounded-xl hover:bg-white/[0.04] transition-colors text-left cursor-pointer group"
+                  className="w-full flex items-center gap-3 px-2 py-2 -mx-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors text-left cursor-pointer group"
                   onClick={() => openFriend(friend.id)}
                   aria-label={`Открыть ${friend.name}`}
                 >
@@ -258,23 +266,23 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
                     initials={friend.initials}
                     size={38}
                     isOnline={status.isOnline}
-                    ringColor="#000000"
+                    ringColor="var(--bg-surface)"
                   />
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1.5 min-w-0">
                       <div className="flex items-center gap-1 min-w-0">
-                        <span className="text-[14px] font-bold text-[var(--text)] truncate leading-tight">
+                        <span className="text-[14px] font-bold text-[var(--text-primary)] truncate leading-tight">
                           {friend.name.split(/\s+/)[0]}
                         </span>
                         {friend.verified && <VerifiedBadge size="xs" />}
                       </div>
-                      <span className="inline-flex items-center gap-0.5 text-[11px] text-white/45 font-semibold shrink-0">
-                        <Flame size={10} className="fill-white/40 text-white/45" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--text-secondary)] font-semibold shrink-0">
+                        <Flame size={10} className="text-[var(--accent)]" aria-hidden="true" />
                         {friend.streak}
                       </span>
                     </div>
-                    <div className="text-[12px] text-[var(--muted)] truncate mt-0.5 flex items-center gap-1">
+                    <div className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5 flex items-center gap-1">
                       <span className={status.isOnline ? 'text-[#00ba7c] font-medium shrink-0' : 'truncate'}>
                         {status.label}
                       </span>
@@ -285,7 +293,7 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
 
                   <ChevronRight
                     size={16}
-                    className="text-[var(--muted)] group-hover:text-[var(--text)] shrink-0 transition-colors"
+                    className="text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] shrink-0 transition-colors"
                     aria-hidden="true"
                   />
                 </button>
@@ -305,7 +313,7 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
         <button
           type="button"
           id="btn-open-friends-modal"
-          className="mt-1.5 -mx-2 w-[calc(100%+16px)] px-2 py-2 rounded-xl text-left text-[13px] font-medium text-white/60 hover:text-white hover:bg-white/[0.03] transition-colors cursor-pointer"
+          className="mt-1.5 -mx-2 w-[calc(100%+16px)] px-2 py-2 rounded-xl text-left text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           onClick={onOpenFriends || (() => onNavigate('profile'))}
         >
           Показать всех
@@ -319,6 +327,14 @@ export function ActiveFriendsWidget({ onNavigate, onNotify, onOpenFriends, sound
           onNotify={onNotify}
           onStartChat={(id) => {
             setActiveChatFriend(id)
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('ogonek:navigate-view', {
+                  detail: { view: 'messages', chatId: id },
+                })
+              )
+              return
+            }
             onNavigate('messages')
           }}
           onOpenProfile={(id) => onNavigate('profile', id)}

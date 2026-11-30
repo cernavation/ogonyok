@@ -5,6 +5,7 @@ import { ArrowLeft, Check, Copy, Crown, Flame, Heart, Lock, Medal, Plus, ShieldA
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import type { ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
 import { Button, Card, Badge, UserAvatar, VerifiedBadge } from '../ui'
 import { DifficultyLevelBadge } from '../profile/difficulty-level-badge'
 
@@ -36,7 +37,7 @@ interface LeaderboardUser {
 }
 
 export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: Props) {
-  const { state, toggleExploreFollow } = useOgonekStore()
+  const { state, toggleExploreFollow, setProfileInviteCode } = useOgonekStore()
   const [tab, setTab] = useState<TabType>('all')
   const [period, setPeriod] = useState<TimeFilter>('all_time')
   const [serverUsers, setServerUsers] = useState<LeaderboardUser[]>([])
@@ -54,27 +55,39 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
   )
   const isOwner = (state.profile.username || '').toLowerCase() === 'cernavation'
 
-  // Честный расчет стрика текущего пользователя (с гарантией не менее 720 для автора летописи)
-  const myStreak = Math.max(
-    Number(state.profile.streak_count) || 0,
-    Number(state.profile.streak) || 0,
-    state.days.reduce((max, d) => {
-      const parsedNum = typeof d.id === 'number' ? d.id : parseInt(String(d.id).replace(/\D/g, ''), 10)
-      return Number.isFinite(parsedNum) ? Math.max(max, parsedNum) : max
-    }, 0),
-    state.days.length,
-    720
-  )
+  // Честный расчёт стрика текущего пользователя (для не-владельца при days = [] строго 0)
+  const myStreak = isOwner
+    ? Math.max(
+        Number(state.profile.streak_count) || 0,
+        Number(state.profile.streak) || 0,
+        state.days.length,
+        720
+      )
+    : state.days.length === 0
+    ? 0
+    : Math.max(
+        Number(state.profile.streak_count) || 0,
+        Number(state.profile.streak) || 0,
+        state.days.length
+      )
 
-  const inLeaderboard = state.profile.inLeaderboard ?? true
+  const showInLeaderboard =
+    state.privacy?.showInLeaderboard ??
+    (state.privacy?.hideFromLeaderboards || state.profile.inLeaderboard === false ? 'nobody' : 'everyone')
+  const inLeaderboard = showInLeaderboard !== 'nobody'
+  const currentUserId = state.auth?.activeAccountId || null
 
-  const handleCopyInvite = () => {
-    playSuccess(soundEnabled)
-    const url = typeof window !== 'undefined' ? `${window.location.origin}/?ref=${state.profile.username}` : 'https://winlog.life'
-    navigator.clipboard?.writeText(url)
-    setCopied(true)
-    onNotify?.('Ссылка-приглашение скопирована в буфер обмена!')
-    setTimeout(() => setCopied(false), 2500)
+  const handleCopyInvite = async () => {
+    playClick(soundEnabled)
+    const res = await ensureAndCopyMyInviteLink(state.profile.inviteCode, setProfileInviteCode)
+    if (res.ok) {
+      playSuccess(soundEnabled)
+      setCopied(true)
+      onNotify?.('Ссылка-приглашение скопирована!')
+      setTimeout(() => setCopied(false), 2500)
+    } else if (res.error) {
+      onNotify?.(res.error)
+    }
   }
 
   // Загрузка реальных пользователей из Supabase API
@@ -82,7 +95,14 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
     let cancelled = false
     setLoading(true)
 
-    fetch(`/api/leaderboard?scope=${tab}&period=${period}&limit=50`)
+    const qs = new URLSearchParams({
+      scope: tab,
+      period,
+      limit: '50',
+      ...(currentUserId ? { viewerId: currentUserId } : {}),
+    })
+
+    fetch(`/api/leaderboard?${qs.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (!cancelled && json?.users) {
@@ -99,7 +119,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
     return () => {
       cancelled = true
     }
-  }, [tab, period])
+  }, [tab, period, currentUserId])
 
   // Объединяем пользователей с базы с текущим авторизованным пользователем
   const currentList = useMemo(() => {
@@ -139,8 +159,22 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
 
     // Текущий пользователь ОБЯЗАН всегда присутствовать в таблице лидеров
     if (inLeaderboard) {
-      const myPridesCount = state.days.reduce((acc, d) => acc + (d.prides?.length || 0), 0) || myStreak * 5
-      const myGratitudesCount = state.days.reduce((acc, d) => acc + (d.gratitudes?.length || 0), 0) || myStreak * 5
+      const myPridesCount = state.days.reduce((acc, d) => acc + (d.prides?.length || 0), 0)
+      const myGratitudesCount = state.days.reduce((acc, d) => acc + (d.gratitudes?.length || 0), 0)
+      const myDayScores = state.days
+        .map((d) => {
+          const direct = d.aiScore ?? d.score
+          if (typeof direct === 'number' && !isNaN(direct) && direct > 0) return direct
+          const vals = (d.prides || [])
+            .map((p) => p.score ?? p.scale)
+            .filter((v): v is number => typeof v === 'number' && !isNaN(v) && v > 0)
+          return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : null
+        })
+        .filter((v): v is number => v !== null)
+      const myAvgScore =
+        myDayScores.length > 0
+          ? Number((myDayScores.reduce((a, b) => a + b, 0) / myDayScores.length).toFixed(1))
+          : 0
       const currentUid = state.auth?.activeAccountId || state.profile.username || 'me'
 
       const existingMeIdx = list.findIndex(
@@ -150,7 +184,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
           (state.profile.username && u.username === state.profile.username)
       )
 
-      const meLevel = isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 5)
+      const meLevel = isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 1)
       const meStreak = isOwner ? Math.max(720, myStreak) : myStreak
 
       const meObj: LeaderboardUser = {
@@ -158,13 +192,27 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
         username: state.profile.username,
         display_name: state.profile.displayName,
         avatar_url: state.profile.avatarImage || undefined,
-        avatar_color: state.profile.avatarColor || '#FF5C00',
-        verified: Boolean(state.profile.verified),
+        avatar_color: state.profile.avatarColor || '#d76737',
+        verified: state.profile.verified === true,
         city: state.profile.city || 'Москва',
         streak: period === 'week' ? Math.min(7, meStreak) : period === 'month' ? Math.min(30, meStreak) : meStreak,
-        total_prides: period === 'week' ? 35 : period === 'month' ? 150 : myPridesCount,
-        total_gratitudes: period === 'week' ? 35 : period === 'month' ? 150 : myGratitudesCount,
-        avg_score: 9.8,
+        total_prides:
+          meStreak === 0
+            ? 0
+            : period === 'week'
+            ? Math.min(myPridesCount, 35)
+            : period === 'month'
+            ? Math.min(myPridesCount, 150)
+            : myPridesCount,
+        total_gratitudes:
+          meStreak === 0
+            ? 0
+            : period === 'week'
+            ? Math.min(myGratitudesCount, 35)
+            : period === 'month'
+            ? Math.min(myGratitudesCount, 150)
+            : myGratitudesCount,
+        avg_score: myAvgScore,
         level: meLevel,
         is_me: true,
         is_anonymous: isMyProfileAnonymous,
@@ -212,7 +260,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
             Рейтинги сообщества
           </h1>
           <p className="text-[13px] text-[var(--muted)] font-normal">
-            Серверный расчёт · Длина дневника, гордости, средний балл и благодарности
+            Топ участников по стрику и ритму
           </p>
         </div>
       </header>
@@ -312,17 +360,36 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
             const handle = isAnonForOther ? 'hidden' : user.username
             const isFollowing = user.is_following || following.includes(user.user_id)
 
+            const userLevel =
+              (user.username || '').toLowerCase() === 'cernavation' || (isMe && isOwner)
+                ? 5
+                : (user.username || '').toLowerCase() === 'ilonmusk'
+                  ? 1
+                  : user.level || (isMe ? state.profile.difficultyLevel || state.profile.level || 5 : 1)
+
             return (
               <div
                 key={user.user_id || idx}
-                className="flex items-center justify-between py-3.5 px-2 border-b border-[var(--line)] hover:bg-[var(--bg-hover)] transition-colors gap-2 sm:gap-3"
+                className="flex items-center justify-between py-3 px-1.5 sm:py-3.5 sm:px-2 border-b border-[var(--line)] hover:bg-[var(--bg-hover)] transition-colors gap-2.5 sm:gap-3"
               >
-                {/* Left: Rank + Avatar + Name + @Handle */}
+                {/* Left: Rank + Avatar + Name + @Handle (+ компактный Ур. на мобиле) */}
                 <div
-                  className={`flex items-center gap-2 sm:gap-3 min-w-0 flex-1 ${!isAnonForOther ? 'cursor-pointer' : ''}`}
+                  className={`flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 ${!isAnonForOther ? 'cursor-pointer' : ''}`}
                   onClick={() => {
                     if (isAnonForOther) return
                     playClick(soundEnabled)
+                    if (!isMe && user.username && typeof window !== 'undefined') {
+                      window.dispatchEvent(
+                        new CustomEvent('ogonek:navigate-view', {
+                          detail: {
+                            view: 'profile',
+                            userId: user.user_id,
+                            username: user.username,
+                          },
+                        })
+                      )
+                      return
+                    }
                     onNavigate('profile', isMe ? null : user.user_id)
                   }}
                 >
@@ -332,7 +399,7 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
 
                   <UserAvatar
                     avatarUrl={isAnonForOther ? null : user.avatar_url}
-                    avatarColor={isAnonForOther ? '#27272a' : (user.avatar_color || (isMe ? state.profile.avatarColor : '#FF5C00'))}
+                    avatarColor={isAnonForOther ? '#27272a' : (user.avatar_color || (isMe ? state.profile.avatarColor : '#d76737'))}
                     displayName={displayName}
                     username={handle}
                     size={40}
@@ -340,8 +407,8 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
                   />
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[14px] sm:text-[15px] font-bold text-[var(--text)] truncate max-w-[140px] sm:max-w-none hover:underline">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[14px] sm:text-[15px] font-bold text-[var(--text)] truncate hover:underline">
                         {displayName}
                       </span>
                       {!isAnonForOther && user.verified && <VerifiedBadge size="xs" />}
@@ -349,47 +416,53 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
                         <Lock size={13} className="text-zinc-500 flex-none" />
                       )}
                       {isMe && (
-                        <span className="text-[11px] sm:text-[12px] px-2 py-0.2 rounded-full font-bold bg-[var(--accent-soft)] text-[var(--text)] dark:text-[var(--accent)] flex-none">
+                        <span className="text-[11px] sm:text-[12px] px-2 py-0.5 rounded-full font-bold bg-[var(--accent-soft)] text-[var(--text)] dark:text-[var(--accent)] flex-none">
                           Ты
                         </span>
                       )}
+                    </div>
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap mt-0.5">
+                      <p className="text-[12px] sm:text-[13px] text-[var(--text-2)] truncate max-w-full">
+                        @{handle}
+                      </p>
+                      <span className="md:hidden">
+                        <DifficultyLevelBadge
+                          level={userLevel}
+                          compact
+                          isInteractive={Boolean(isMe)}
+                          soundEnabled={soundEnabled}
+                          onNotify={onNotify}
+                        />
+                      </span>
                       {isMe && isMyProfileAnonymous && (
-                        <span className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-amber-500/10 text-amber-500 border border-amber-500/20 flex-none">
-                          <Lock size={10} /> Скрыт от других
+                        <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full font-bold bg-amber-500/10 text-amber-500 border border-amber-500/20 flex-none">
+                          <Lock size={10} /> Скрыт
                         </span>
                       )}
                     </div>
-                    <p className="text-[12px] sm:text-[13px] text-[var(--text-2)] truncate">
-                      @{handle}
-                    </p>
                   </div>
                 </div>
 
-                {/* Right: Число + Уровень + Пилюля «Подписаться» */}
-                <div className="flex items-center gap-1.5 sm:gap-2.5 flex-none">
+                {/* Right: Стрик + (на десктопе Уровень) + Кнопка подписки */}
+                <div className="flex items-center gap-2 sm:gap-2.5 flex-none">
                   <div className="text-right flex flex-col items-end gap-0.5 sm:gap-1">
                     <span className="text-[13px] sm:text-[14px] font-bold text-[var(--text)] block leading-tight whitespace-nowrap">
                       🔥 {user.streak} дн.
                     </span>
-                    {(() => {
-                      const isCerna = (user.username || '').toLowerCase() === 'cernavation' || (isMe && isOwner)
-                      const isElon = (user.username || '').toLowerCase() === 'ilonmusk'
-                      const userLevel = isCerna ? 5 : isElon ? 1 : (user.level || (isMe ? (state.profile.difficultyLevel || state.profile.level || 5) : 1))
-                      return (
-                        <DifficultyLevelBadge
-                          level={userLevel}
-                          isInteractive={Boolean(isMe)}
-                          showNumber={true}
-                          soundEnabled={soundEnabled}
-                          onNotify={onNotify}
-                        />
-                      )
-                    })()}
+                    <div className="hidden md:block">
+                      <DifficultyLevelBadge
+                        level={userLevel}
+                        isInteractive={Boolean(isMe)}
+                        showNumber={true}
+                        soundEnabled={soundEnabled}
+                        onNotify={onNotify}
+                      />
+                    </div>
                   </div>
 
                   {!isMe && (
                     isAnonForOther ? (
-                      <span className="min-h-[30px] sm:min-h-[34px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-[12px] font-medium text-zinc-500 flex items-center gap-1 border border-zinc-800">
+                      <span className="min-h-[30px] sm:min-h-[34px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-[12px] font-medium text-zinc-500 flex items-center gap-1 border border-zinc-800 whitespace-nowrap">
                         <Lock size={12} /> Аноним
                       </span>
                     ) : (
@@ -400,13 +473,14 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
                           toggleExploreFollow(user.user_id)
                           onNotify?.(isFollowing ? `Отписка от @${user.username}` : `Вы подписались на @${user.username}`)
                         }}
-                        className={`min-h-[30px] sm:min-h-[34px] px-2.5 sm:px-4 py-1 sm:py-1.5 rounded-full text-[12px] sm:text-[13px] font-bold transition-colors whitespace-nowrap ${
+                        className={`min-h-[32px] sm:min-h-[34px] px-3 sm:px-4 py-1 sm:py-1.5 rounded-full text-[12px] sm:text-[13px] font-bold transition-colors whitespace-nowrap ${
                           isFollowing
                             ? 'border border-[var(--border)] text-[var(--text)] hover:bg-[var(--bg-hover)]'
                             : 'bg-[var(--text)] text-[var(--bg)] hover:opacity-90 shadow-sm'
                         }`}
                       >
-                        {isFollowing ? 'Читаю' : 'Подписаться'}
+                        <span className="md:hidden">{isFollowing ? 'Читаю' : 'Читать'}</span>
+                        <span className="hidden md:inline">{isFollowing ? 'Читаю' : 'Подписаться'}</span>
                       </button>
                     )
                   )}
@@ -443,13 +517,13 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
         )}
       </div>
 
-      {/* Своя строка гарантированно закреплена внизу */}
-      {inLeaderboard && myRank && (
-        <div className="fixed bottom-14 sm:bottom-0 left-0 right-0 z-30 p-3 sm:p-3.5 bg-[var(--bg)]/95 border-t border-[var(--border)] backdrop-blur-xl shadow-lg">
-          <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="text-[15px] font-mono font-bold text-[var(--accent)] flex-none">
-                {myRank === 1 ? '🥇 #1' : myRank === 2 ? '🥈 #2' : myRank === 3 ? '🥉 #3' : `#${myRank}`}
+      {/* Своя строка закреплена выше Dynamic Island на мобиле (и скрывается, если пользователь и так в топ-3) */}
+      {inLeaderboard && myRank && myRank > 3 && (
+        <div className="fixed bottom-[calc(80px+env(safe-area-inset-bottom))] md:bottom-0 left-0 right-0 z-30 p-3 sm:p-3.5 bg-[var(--bg)]/95 border-t border-[var(--border)] backdrop-blur-xl shadow-lg">
+          <div className="max-w-2xl mx-auto flex items-center justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <span className="text-[14px] sm:text-[15px] font-mono font-bold text-[var(--accent)] flex-none">
+                #{myRank}
               </span>
               <UserAvatar
                 avatarUrl={state.profile.avatarImage}
@@ -461,34 +535,43 @@ export function LeaderboardView({ onNavigate, onNotify, soundEnabled = true }: P
               <div className="truncate">
                 <div className="flex items-center gap-1.5 truncate">
                   <p className="text-[14px] font-bold text-[var(--text)] truncate">
-                    {state.profile.displayName} (Твоё место)
+                    {state.profile.displayName} (Ты)
                   </p>
                   {state.profile.verified && <VerifiedBadge size="xs" />}
                   {isMyProfileAnonymous && (
                     <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-amber-500/10 text-amber-500 border border-amber-500/20 flex-none">
-                      <Lock size={9} /> Скрыт от других
+                      <Lock size={9} /> Скрыт
                     </span>
                   )}
                 </div>
                 <p className="text-[13px] text-[var(--text-2)] truncate">
-                  {myRank === 1
-                    ? 'На вершине таблицы (Золото 🥇)!'
-                    : `Опережаешь ${Math.max(0, currentList.length - myRank)} участников`}
+                  {`Опережаешь ${Math.max(0, currentList.length - myRank)} участников`}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-none">
-              <span className="px-3 py-1 rounded-full text-[13px] font-bold bg-[var(--accent-soft)] text-[var(--text)] dark:text-[var(--accent)]">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-none">
+              <span className="px-2.5 sm:px-3 py-1 rounded-full text-[13px] font-bold bg-[var(--accent-soft)] text-[var(--text)] dark:text-[var(--accent)] whitespace-nowrap">
                 🔥 {myStreak} дн.
               </span>
-              <DifficultyLevelBadge
-                level={isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 5)}
-                isInteractive={false}
-                showNumber={true}
-                soundEnabled={soundEnabled}
-                onNotify={onNotify}
-              />
+              <span className="sm:hidden">
+                <DifficultyLevelBadge
+                  level={isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 1)}
+                  compact
+                  isInteractive={false}
+                  soundEnabled={soundEnabled}
+                  onNotify={onNotify}
+                />
+              </span>
+              <span className="hidden sm:inline-flex">
+                <DifficultyLevelBadge
+                  level={isOwner ? 5 : (state.profile.difficultyLevel || state.profile.level || 1)}
+                  isInteractive={false}
+                  showNumber={true}
+                  soundEnabled={soundEnabled}
+                  onNotify={onNotify}
+                />
+              </span>
             </div>
           </div>
         </div>

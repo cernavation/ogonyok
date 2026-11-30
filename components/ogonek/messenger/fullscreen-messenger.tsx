@@ -5,22 +5,29 @@ import { useRouter } from 'next/navigation'
 import { useOgonekStore, syncSupabaseAuthNow } from '@/lib/ogonek/use-ogonek-store'
 import { resolveBrowserSession } from '@/lib/ogonek/client-session'
 import {
+  getProfile,
   markPridaySystemMessagesReadDb,
   subscribeToDirectMessages,
   subscribeToOfficialBroadcasts,
   subscribeToUserGroups,
 } from '@/lib/supabase/api'
+import { buildAppPath, buildChatUrl, parseAppRoute, ROUTE_PATHS } from '@/lib/ogonek/routes'
 import { Sidebar } from '../sidebar'
-import { CURRENT_DAY } from '@/lib/ogonek/data'
 import type { ViewId } from '@/lib/ogonek/types'
 import { MessengerDialogList } from './messenger-dialog-list'
 import { MessengerChatPane } from './messenger-chat-pane'
+import { MessageRequestPane } from './message-request-pane'
 import { NewChatModal } from './new-chat-modal'
+import {
+  refreshMessageRequests,
+  subscribeToMessageRequests,
+  useMessageRequests,
+} from '@/lib/ogonek/message-requests-client'
 import { MessengerErrorBoundary } from './messenger-error-boundary'
 import { AppearanceProvider } from '../appearance-provider'
 import { TooltipProvider } from '../tooltip'
 import { Toast } from '../toast'
-import { BottomNav } from '../bottom-nav'
+import { MobileBottomDock } from '../mobile-bottom-dock'
 
 type Props = {
   embedded?: boolean
@@ -31,6 +38,7 @@ type Props = {
   onOpenProfile?: () => void
   onOpenAuth?: (mode: 'signin' | 'register') => void
   onFocusIntentions?: () => void
+  onActiveThreadChange?: (threadId: string | null) => void
 }
 
 function sanitizeThreadId(id: unknown): string | null {
@@ -49,12 +57,14 @@ export function FullscreenMessenger({
   onOpenProfile,
   onOpenAuth,
   onFocusIntentions,
+  onActiveThreadChange,
 }: Props) {
   const router = useRouter()
   const {
     state,
     currentUser,
     setActiveChatFriend,
+    startChatWithFriend,
     loadChatThreadsFromCloud,
     receiveIncomingChatMessage,
     receiveOfficialBroadcast,
@@ -70,6 +80,16 @@ export function FullscreenMessenger({
   const cleanStore = sanitizeThreadId(state?.chatActiveFriendId)
   const activeThreadRef = useRef<string | null>(cleanInitial || cleanStore || null)
   const resolvedUserId = currentUserId || currentUser?.id || state.auth?.activeAccountId || 'local-user'
+  const msgRequests = useMessageRequests(resolvedUserId)
+
+  useEffect(() => {
+    if (!resolvedUserId || resolvedUserId === 'local-user' || resolvedUserId.startsWith('anon-') || resolvedUserId.startsWith('acct-guest')) {
+      return
+    }
+    return subscribeToMessageRequests(resolvedUserId, () => {
+      void refreshMessageRequests(resolvedUserId)
+    })
+  }, [resolvedUserId])
 
   // Auth gate for standalone /chats and /chats/[id] routes so reloads preserve session
   useEffect(() => {
@@ -176,19 +196,44 @@ export function FullscreenMessenger({
     cleanInitial || cleanStore || null
   )
   activeThreadRef.current = activeThreadId
+  const lastReportedThreadRef = useRef<string | null | undefined>(undefined)
+  const hasAutoSelectedRef = useRef(false)
+
+  useEffect(() => {
+    if (lastReportedThreadRef.current !== activeThreadId) {
+      lastReportedThreadRef.current = activeThreadId
+      onActiveThreadChange?.(activeThreadId)
+    }
+  }, [activeThreadId, onActiveThreadChange])
 
   // Keep activeThreadId valid if store deletes the active thread
   useEffect(() => {
     if (cleanStore !== activeThreadId && cleanStore !== null) {
-      setActiveId(cleanStore)
+      setActiveId((curr) => (curr === cleanStore ? curr : cleanStore))
     }
   }, [cleanStore, activeThreadId])
 
-  // On desktop (>= 1024px) auto-select first available dialog when none is selected
   useEffect(() => {
-    if (!cleanInitial && !cleanStore && typeof window !== 'undefined' && window.innerWidth >= 1024) {
+    const onResetList = () => {
+      hasAutoSelectedRef.current = true
+      setActiveId(null)
+    }
+    window.addEventListener('ogonek:chats-back-to-list', onResetList)
+    return () => window.removeEventListener('ogonek:chats-back-to-list', onResetList)
+  }, [])
+
+  // On desktop (>= 1024px) auto-select first available dialog when entering /messages without explicit thread
+  useEffect(() => {
+    if (
+      !hasAutoSelectedRef.current &&
+      !cleanInitial &&
+      !cleanStore &&
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 1024
+    ) {
       const defaultId = Object.keys(state.chatThreads || {})[0] || null
       if (defaultId) {
+        hasAutoSelectedRef.current = true
         setActiveId((curr) => (curr && state.chatThreads?.[curr] ? curr : defaultId))
       }
     }
@@ -204,6 +249,13 @@ export function FullscreenMessenger({
       setNewChatInitialMode('group')
       setIsNewChatOpen(true)
     }
+    if (
+      typeof window !== 'undefined' &&
+      (window as unknown as { __ogonekOpenGroupCreator?: boolean }).__ogonekOpenGroupCreator
+    ) {
+      delete (window as unknown as { __ogonekOpenGroupCreator?: boolean }).__ogonekOpenGroupCreator
+      onOpenGroup()
+    }
     window.addEventListener('ogonek:open-group-creator', onOpenGroup)
     return () => window.removeEventListener('ogonek:open-group-creator', onOpenGroup)
   }, [])
@@ -214,68 +266,73 @@ export function FullscreenMessenger({
   }, [])
 
   useEffect(() => {
-    if (initialThreadId) {
-      setActiveId(initialThreadId)
-      setActiveChatFriend(initialThreadId)
+    if (initialThreadId === undefined) return
+    const sanitized = sanitizeThreadId(initialThreadId)
+    if (!sanitized) return
+    if (sanitized.startsWith('@')) {
+      let active = true
+      void getProfile(sanitized).then((prof) => {
+        if (!active || !prof?.id) return
+        startChatWithFriend(prof.id, {
+          name: prof.display_name || `@${prof.username}`,
+          username: prof.username,
+          avatarUrl: prof.avatar_image || prof.avatar_url || undefined,
+          avatarColor: prof.avatar_color || undefined,
+          verified: Boolean(prof.verified),
+        })
+        setActiveId((curr) => (curr === prof.id ? curr : prof.id))
+        setActiveChatFriend(prof.id)
+        onActiveThreadChange?.(prof.id)
+      })
+      return () => {
+        active = false
+      }
     }
-  }, [initialThreadId, setActiveChatFriend])
+    setActiveId((curr) => (curr === sanitized ? curr : sanitized))
+    setActiveChatFriend(sanitized)
+  }, [initialThreadId, setActiveChatFriend, startChatWithFriend, onActiveThreadChange])
 
   useEffect(() => {
     const handlePopState = () => {
       if (typeof window === 'undefined') return
-      const path = window.location.pathname
-      const match = path.match(/^\/chats\/([^/?#]+)/)
-      if (match && match[1]) {
-        const decoded = decodeURIComponent(match[1])
-        setActiveId(decoded)
-        setActiveChatFriend(decoded)
-        return
+      const parsed = parseAppRoute(window.location.pathname, window.location.search)
+      if (parsed.isAppRoute && parsed.view === 'messages') {
+        const nextChatId = parsed.chatId ?? null
+        setActiveId(nextChatId)
+        setActiveChatFriend(nextChatId)
+        onActiveThreadChange?.(nextChatId)
       }
-      if (path === '/chats') {
-        setActiveId(null)
-        setActiveChatFriend(null)
-        return
-      }
-      const params = new URLSearchParams(window.location.search)
-      const chatParam = sanitizeThreadId(params.get('chat') || params.get('thread'))
-      setActiveId(chatParam)
-      setActiveChatFriend(chatParam)
     }
 
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
-  }, [setActiveChatFriend])
+  }, [setActiveChatFriend, onActiveThreadChange])
 
   // Select a thread
   const handleSelectThread = useCallback(
     (threadId: string) => {
       setActiveId(threadId)
+      onActiveThreadChange?.(threadId)
       setActiveChatFriend(threadId)
       if (typeof window !== 'undefined') {
-        if (embedded) {
-          window.history.pushState(null, '', `/app?view=messages&chat=${encodeURIComponent(threadId)}`)
-        } else {
-          window.history.pushState(null, '', `/chats/${encodeURIComponent(threadId)}`)
-        }
+        window.history.pushState(null, '', buildChatUrl(threadId))
       }
     },
-    [embedded, setActiveChatFriend]
+    [setActiveChatFriend, onActiveThreadChange]
   )
 
   // Back to dialog list
   const handleBackToList = useCallback(() => {
+    hasAutoSelectedRef.current = true
     setActiveId(null)
+    onActiveThreadChange?.(null)
     setActiveChatFriend(null)
     if (typeof window !== 'undefined') {
-      if (embedded) {
-        window.history.pushState(null, '', '/app?view=messages')
-      } else {
-        window.history.pushState(null, '', '/chats')
-      }
+      window.history.pushState(null, '', ROUTE_PATHS.messages)
     }
-  }, [embedded, setActiveChatFriend])
+  }, [setActiveChatFriend, onActiveThreadChange])
 
-  // Navigate home or other app view (always inside /app)
+  // Navigate home or other app view (always inside clean URL)
   const navigateToView = useCallback(
     (v: ViewId) => {
       if (onNavigate) {
@@ -285,7 +342,7 @@ export function FullscreenMessenger({
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('ogonek:navigate', { detail: v }))
       }
-      router.push(v === 'home' ? '/app' : `/app?view=${v}`)
+      router.push(buildAppPath(v))
     },
     [onNavigate, router]
   )
@@ -311,6 +368,63 @@ export function FullscreenMessenger({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isNewChatOpen, activeThreadId, handleBackToList])
 
+  const incomingRequestsList = Array.isArray(msgRequests?.incoming) ? msgRequests.incoming : []
+  const activeRequest =
+    typeof activeThreadId === 'string' && activeThreadId.startsWith('req:')
+      ? incomingRequestsList.find((r) => `req:${r?.id}` === activeThreadId) || null
+      : null
+
+  const handleRequestAccepted = useCallback(
+    (
+      peerId: string,
+      peer: { name: string; username: string; avatarUrl: string | null; avatarColor: string; verified: boolean },
+      introMessage?: any
+    ) => {
+      startChatWithFriend(peerId, {
+        name: peer?.name || `@${peer?.username || 'user'}`,
+        username: peer?.username || 'user',
+        avatarUrl: peer?.avatarUrl || undefined,
+        avatarColor: peer?.avatarColor,
+        verified: Boolean(peer?.verified),
+      })
+      if (introMessage) {
+        receiveIncomingChatMessage(introMessage)
+      } else {
+        const acceptedReq = incomingRequestsList.find((r) => r?.senderId === peerId)
+        if (acceptedReq?.introText) {
+          receiveIncomingChatMessage({
+            id: `req-intro-${acceptedReq.id}`,
+            client_id: `req-intro-${acceptedReq.id}`,
+            thread_key: [resolvedUserId, peerId].sort().join('_'),
+            author_id: peerId,
+            recipient_id: resolvedUserId,
+            body: acceptedReq.introText,
+            created_at: acceptedReq.createdAt || new Date().toISOString(),
+            is_read: true,
+          } as any)
+        }
+      }
+      void refreshMessageRequests(resolvedUserId)
+      if (resolvedUserId && resolvedUserId !== 'local-user' && !resolvedUserId.startsWith('anon-')) {
+        void loadChatThreadsFromCloud?.(resolvedUserId)
+      }
+      handleSelectThread(peerId)
+    },
+    [
+      startChatWithFriend,
+      receiveIncomingChatMessage,
+      incomingRequestsList,
+      resolvedUserId,
+      loadChatThreadsFromCloud,
+      handleSelectThread,
+    ]
+  )
+
+  const handleRequestRejected = useCallback(() => {
+    void refreshMessageRequests(resolvedUserId)
+    handleBackToList()
+  }, [resolvedUserId, handleBackToList])
+
   if (!embedded && (standaloneChecking || !standaloneAuthed)) {
     return (
       <div className="w-full min-h-screen bg-black flex items-center justify-center select-none">
@@ -320,8 +434,8 @@ export function FullscreenMessenger({
   }
 
   const rootClass = embedded
-    ? 'w-full h-full overflow-hidden bg-[var(--bg)] text-[var(--text)] flex flex-row select-text'
-    : 'fixed inset-0 w-[100vw] h-[100dvh] overflow-hidden bg-[var(--bg)] text-[var(--text)] flex flex-row select-text z-40'
+    ? 'w-full max-w-[100vw] h-full overflow-hidden overflow-x-clip bg-[var(--bg)] text-[var(--text)] flex flex-row select-text'
+    : 'fixed inset-0 w-[100vw] max-w-[100vw] h-[100dvh] overflow-hidden overflow-x-clip bg-[var(--bg)] text-[var(--text)] flex flex-row select-text z-40'
 
   const messengerBody = (
     <div
@@ -359,7 +473,7 @@ export function FullscreenMessenger({
             }}
             onOpenAuth={onOpenAuth || (() => {})}
             onNotify={notify}
-            streak={CURRENT_DAY}
+            streak={state?.profile?.streak_count ?? state?.profile?.streak ?? state?.days?.length ?? 0}
             isCollapsed={true}
           />
         )}
@@ -376,16 +490,27 @@ export function FullscreenMessenger({
           />
         </aside>
 
-        {/* Column 3: Chat Stream & Composer */}
+        {/* Column 3: Chat Stream & Composer OR Incoming Request Decision Pane */}
         <main className="flex-1 h-full min-w-0 bg-[var(--bg)]">
-          <MessengerChatPane
-            key={activeThreadId || 'none'}
-            friendId={activeThreadId || null}
-            currentUserId={resolvedUserId}
-            onBack={undefined}
-            onNotify={notify}
-            soundEnabled={state?.soundEnabled ?? true}
-          />
+          {activeRequest ? (
+            <MessageRequestPane
+              key={activeRequest.id}
+              request={activeRequest}
+              onAccepted={(peerId, peer, introMsg) => handleRequestAccepted(peerId, peer, introMsg)}
+              onRejected={() => handleRequestRejected()}
+              onNotify={notify}
+              soundEnabled={state?.soundEnabled ?? true}
+            />
+          ) : (
+            <MessengerChatPane
+              key={activeThreadId || 'none'}
+              friendId={activeThreadId || null}
+              currentUserId={resolvedUserId}
+              onBack={undefined}
+              onNotify={notify}
+              soundEnabled={state?.soundEnabled ?? true}
+            />
+          )}
         </main>
       </div>
 
@@ -400,13 +525,17 @@ export function FullscreenMessenger({
                 onNewChat={() => setIsNewChatOpen(true)}
                 onNotify={notify}
                 soundEnabled={state?.soundEnabled ?? true}
-                className="w-full h-full pb-14 md:pb-0"
+                className="w-full h-full pb-28 md:pb-0"
               />
             </div>
-            <div className="md:hidden">
-              <BottomNav
+            {!embedded && (
+              <MobileBottomDock
                 view="messages"
                 onNavigate={navigateToView}
+                onFocusIntentions={() => {
+                  if (onFocusIntentions) onFocusIntentions()
+                  else navigateToView('intentions')
+                }}
                 onCompose={() => {
                   if (onCompose) {
                     onCompose()
@@ -414,8 +543,21 @@ export function FullscreenMessenger({
                     window.dispatchEvent(new CustomEvent('ogonek:compose'))
                   }
                 }}
+                hidden={Boolean(activeThreadId)}
               />
-            </div>
+            )}
+          </div>
+        ) : activeRequest ? (
+          <div className="w-full h-full flex flex-col min-w-0">
+            <MessageRequestPane
+              key={activeRequest.id}
+              request={activeRequest}
+              onBack={handleBackToList}
+              onAccepted={(peerId, peer, introMsg) => handleRequestAccepted(peerId, peer, introMsg)}
+              onRejected={() => handleRequestRejected()}
+              onNotify={notify}
+              soundEnabled={state?.soundEnabled ?? true}
+            />
           </div>
         ) : (
           <div className="w-full h-full flex flex-col min-w-0">
