@@ -19,6 +19,7 @@ import {
 } from '@/lib/ogonek/explore-content'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { CommentsThread } from '../comments-thread'
+import { InlineMentionText } from '../inline-mention-text'
 import { ModalShell } from '../modal-shell'
 import { CommunityAvatar } from './community-avatar'
 
@@ -135,7 +136,15 @@ export function ExplorePostModal({
           </div>
         )}
 
-        <p className="xh-post__caption">{post.caption}</p>
+        <p className="xh-post__caption">
+          <InlineMentionText
+            text={post.caption}
+            onOpenProfile={(uid) => {
+              onClose()
+              onOpenUser(uid)
+            }}
+          />
+        </p>
 
         <div className="xh-post__tags">
           {post.tags.map((tag) => (

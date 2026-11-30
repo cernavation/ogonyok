@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { getSupabase } from './supabase-client'
+import { notifyMentionsInPublishedDay } from './mentions-client'
 import {
   getProfile,
   updateProfileInDb,
@@ -4834,6 +4835,7 @@ export function useOgonekStore() {
       }
       if (next !== 'private' && updatedDaySnapshot) {
         void notifyFriendsOfPublishedDay(updatedDaySnapshot)
+        void notifyMentionsInPublishedDay(updatedDaySnapshot)
       }
     },
     [updateStore, publishDayToGroupChat, notifyFriendsOfPublishedDay]
@@ -8333,6 +8335,13 @@ export function useOgonekStore() {
       const uid = overrideUserId || snap.auth?.activeAccountId || (snap.profile as any)?.id
       if (!uid || uid.startsWith('anon-') || uid.startsWith('acct-guest')) {
         return { followingIds: [], followerIds: [], friendIds: [] }
+      }
+      if (!getSupabase()) {
+        return {
+          followingIds: snap.followingIds ?? [],
+          followerIds: snap.followerIds ?? [],
+          friendIds: snap.friendIds ?? [],
+        }
       }
       const graph = await getSocialGraphFromFollows(uid)
       updateStore((prev) => ({

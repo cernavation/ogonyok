@@ -459,6 +459,7 @@ export function ExploreView({
                       onLightbox={onLightbox}
                       onNotify={onNotify}
                       onEdit={onEditDay}
+                      onOpenProfile={(targetUid) => onNavigate('profile', targetUid ?? null)}
                       soundEnabled={soundEnabled}
                     />
                   ))}
@@ -482,6 +483,7 @@ export function ExploreView({
                       onLightbox={onLightbox}
                       onNotify={onNotify}
                       onEdit={onEditDay}
+                      onOpenProfile={(targetUid) => onNavigate('profile', targetUid ?? null)}
                       soundEnabled={soundEnabled}
                     />
                   ))}

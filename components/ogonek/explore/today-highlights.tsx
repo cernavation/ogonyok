@@ -8,6 +8,7 @@ import {
   type CommunityPost,
 } from '@/lib/ogonek/explore-content'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { InlineMentionText } from '../inline-mention-text'
 import { CommunityAvatar } from './community-avatar'
 
 type Props = {
@@ -73,7 +74,9 @@ export function TodayHighlights({
                 <span className="xh-today__city">{post.city}</span>
               </button>
 
-              <p className="xh-today__caption">{post.caption}</p>
+              <p className="xh-today__caption">
+                <InlineMentionText text={post.caption} onOpenProfile={onOpenUser} />
+              </p>
 
               <div className="xh-today__foot">
                 {author && (

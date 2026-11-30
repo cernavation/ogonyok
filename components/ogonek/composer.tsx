@@ -1,7 +1,7 @@
 'use client'
 
-import { BookmarkCheck, Briefcase, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Flame, Globe, GraduationCap, Heart, HelpCircle, ImagePlus, ListPlus, Loader2, Lock, Mic, Send, Shield, Sparkles, Star, Users, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { AtSign, BookmarkCheck, Briefcase, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Flame, Globe, GraduationCap, Heart, HelpCircle, ImagePlus, ListPlus, Loader2, Lock, Mic, Send, Shield, Sparkles, Star, Users, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
   RU_WEEKDAY_SHORT,
@@ -16,11 +16,31 @@ import {
   isFutureDateKey,
 } from '@/lib/ogonek/calendar-date'
 import type { PrideEvaluation } from '@/lib/ogonek/evaluate-heuristic'
+import { getFriend } from '@/lib/ogonek/friends'
+import {
+  applyMentionReplacement,
+  filterAndRankMentionCandidates,
+  findActiveMentionQuery,
+  normalizeMentionUsername,
+  type ActiveMentionQuery,
+  type MentionCandidate,
+} from '@/lib/ogonek/mentions'
+import { getCachedMentionProfile, seedMentionProfile } from '@/lib/ogonek/mentions-client'
+import { isProfileHiddenFromSearch } from '@/lib/ogonek/privacy'
+import { searchSocialUsers } from '@/lib/ogonek/social'
 import { savePhoto, resolvePhotoUrl, uploadDayPhotoToStorage } from '@/lib/ogonek/photos'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import type { AttachedPhotoTarget, ChatGroupMeta, ComposerDraft, ComposerPayload, Day, Mode, OvercomeLevel, VisibilityLevel } from '@/lib/ogonek/types'
 import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import {
+  getCachedProfileSync,
+  getMutualFriendProfiles,
+  getProfilesByIds,
+  getRecentProfiles,
+  searchProfiles,
+  type ProfileRecord,
+} from '@/lib/supabase/api'
 import { normalizeVisibility } from '@/lib/ogonek/visibility'
 import { useBodyScrollLock } from '@/lib/ogonek/use-body-scroll-lock'
 import { getTierLimits, normalizeTier } from '@/lib/ogonek/permissions'
@@ -33,6 +53,7 @@ import {
   formatCharCount,
 } from '@/lib/ogonek/smart-composer'
 import dynamic from 'next/dynamic'
+import { ComposerMentionMenu } from './composer-mention-menu'
 import { ModalShell } from './modal-shell'
 import { Toast } from './toast'
 import { Tooltip } from './tooltip'
@@ -1064,6 +1085,318 @@ export function Composer({
   const cursorRef = useRef<number | null>(null)
   const pendingCursorPosRef = useRef<'start' | 'end' | null>(null)
 
+  // ── @-упоминания друзей и участников Winlog ───────────────────────────
+  const [mentionTrigger, setMentionTrigger] = useState<ActiveMentionQuery | null>(null)
+  const [mentionHighlightIdx, setMentionHighlightIdx] = useState(0)
+  const [cloudMentionFriends, setCloudMentionFriends] = useState<MentionCandidate[]>([])
+  const [cloudMentionUsers, setCloudMentionUsers] = useState<MentionCandidate[]>([])
+  const [mentionSearchUsers, setMentionSearchUsers] = useState<MentionCandidate[]>([])
+  const [mentionSearchLoading, setMentionSearchLoading] = useState(false)
+  const mentionMenuOpen = mentionTrigger !== null
+
+  const currentUid = storeState.auth?.activeAccountId || null
+  const ownUsernameLower = normalizeMentionUsername(storeState.profile?.username || '')
+
+  useEffect(() => {
+    setMentionTrigger(null)
+    setMentionHighlightIdx(0)
+  }, [tab, activeSlot])
+
+  // Предзагрузка друзей и активных участников Winlog для мгновенного @-автокомплита
+  useEffect(() => {
+    let cancelled = false
+    const isRealUid = Boolean(
+      currentUid && !currentUid.startsWith('anon-') && !currentUid.startsWith('acct-guest')
+    )
+    const friendIds = Array.isArray(storeState.friendIds) ? storeState.friendIds : []
+    const blockedSet = new Set(storeState.blockedUserIds ?? [])
+
+    const toCandidate = (p: ProfileRecord, isFriend: boolean): MentionCandidate => ({
+      id: p.id,
+      username: p.username,
+      name: p.display_name || `@${p.username}`,
+      avatar: p.avatar_image || p.avatar_url || null,
+      avatarColor: p.avatar_color || '#18181f',
+      verified: Boolean(p.verified),
+      streak: Number(p.streak_count ?? p.streak ?? 0),
+      isFriend,
+    })
+
+    const loadInitial = async () => {
+      try {
+        const [friendProfiles, recentProfiles] = await Promise.all([
+          friendIds.length > 0
+            ? getProfilesByIds(friendIds).then((map) => Object.values(map))
+            : isRealUid && currentUid
+              ? getMutualFriendProfiles(currentUid)
+              : Promise.resolve([] as ProfileRecord[]),
+          getRecentProfiles(20, currentUid || ownUsernameLower || undefined),
+        ])
+        if (cancelled) return
+
+        const friendIdSet = new Set(friendIds)
+        const mappedFriends = friendProfiles
+          .filter((p) => p?.username && p.id !== currentUid && !blockedSet.has(p.id))
+          .map((p) => {
+            friendIdSet.add(p.id)
+            return toCandidate(p, true)
+          })
+
+        const mappedRecent = recentProfiles
+          .filter(
+            (p) =>
+              p?.username &&
+              p.id !== currentUid &&
+              normalizeMentionUsername(p.username) !== ownUsernameLower &&
+              !blockedSet.has(p.id) &&
+              !isProfileHiddenFromSearch(p)
+          )
+          .map((p) => toCandidate(p, friendIdSet.has(p.id)))
+
+        setCloudMentionFriends(mappedFriends)
+        setCloudMentionUsers(mappedRecent)
+      } catch {}
+    }
+
+    void loadInitial()
+    return () => {
+      cancelled = true
+    }
+  }, [currentUid, ownUsernameLower, storeState.friendIds, storeState.blockedUserIds])
+
+  // Debounced поиск участников Winlog при наборе @запрос
+  useEffect(() => {
+    const rawQ = mentionTrigger?.query.trim() || ''
+    if (!mentionMenuOpen || rawQ.length < 1) {
+      setMentionSearchUsers([])
+      setMentionSearchLoading(false)
+      return
+    }
+
+    let cancelled = false
+    setMentionSearchLoading(true)
+    const blockedSet = new Set(storeState.blockedUserIds ?? [])
+    const friendIdSet = new Set(storeState.friendIds ?? [])
+
+    const timer = setTimeout(async () => {
+      try {
+        const [directRes, socialRes] = await Promise.all([
+          searchProfiles(rawQ, currentUid || ownUsernameLower || undefined).catch(() => []),
+          searchSocialUsers(rawQ, { limit: 12, viewerId: currentUid }).then((r) => r.users).catch(() => []),
+        ])
+        if (cancelled) return
+
+        const merged: MentionCandidate[] = []
+        for (const p of directRes) {
+          if (!p?.username || p.id === currentUid || blockedSet.has(p.id) || isProfileHiddenFromSearch(p)) continue
+          if (normalizeMentionUsername(p.username) === ownUsernameLower) continue
+          merged.push({
+            id: p.id,
+            username: p.username,
+            name: p.display_name || `@${p.username}`,
+            avatar: p.avatar_image || p.avatar_url || null,
+            avatarColor: p.avatar_color || '#18181f',
+            verified: Boolean(p.verified),
+            streak: Number(p.streak_count ?? p.streak ?? 0),
+            isFriend: friendIdSet.has(p.id),
+          })
+        }
+        for (const u of socialRes) {
+          if (!u?.username || u.id === currentUid || blockedSet.has(u.id)) continue
+          if (normalizeMentionUsername(u.username) === ownUsernameLower) continue
+          merged.push({
+            id: u.id,
+            username: u.username,
+            name: u.displayName || `@${u.username}`,
+            avatar: u.avatarUrl || null,
+            avatarColor: u.avatarColor || '#18181f',
+            verified: Boolean(u.verified),
+            streak: Number(u.streak ?? 0),
+            isFriend: friendIdSet.has(u.id) || u.friendshipStatus === 'accepted',
+          })
+        }
+        setMentionSearchUsers(merged)
+      } catch {
+        if (!cancelled) setMentionSearchUsers([])
+      } finally {
+        if (!cancelled) setMentionSearchLoading(false)
+      }
+    }, 180)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [
+    mentionMenuOpen,
+    mentionTrigger?.query,
+    currentUid,
+    ownUsernameLower,
+    storeState.blockedUserIds,
+    storeState.friendIds,
+  ])
+
+  const storeMentionCandidates = useMemo(() => {
+    const out: MentionCandidate[] = []
+    const blockedSet = new Set(storeState.blockedUserIds ?? [])
+    const friendIds = storeState.friendIds ?? []
+    const friendSet = new Set(friendIds)
+
+    for (const fid of friendIds) {
+      if (!fid || blockedSet.has(fid) || fid === currentUid) continue
+      const cached = getCachedProfileSync(fid)
+      if (cached?.username) {
+        out.push({
+          id: cached.id,
+          username: cached.username,
+          name: cached.display_name || `@${cached.username}`,
+          avatar: cached.avatar_image || cached.avatar_url || null,
+          avatarColor: cached.avatar_color || '#18181f',
+          verified: Boolean(cached.verified),
+          streak: Number(cached.streak_count ?? cached.streak ?? 0),
+          isFriend: true,
+        })
+        continue
+      }
+      const f = getFriend(fid)
+      if (f?.username) {
+        out.push({
+          id: f.id,
+          username: f.username,
+          name: f.name || `@${f.username}`,
+          avatar: f.avatarUrl || null,
+          avatarColor: f.avatarColor || '#18181f',
+          verified: Boolean(f.verified),
+          streak: Number(f.streak ?? 0),
+          isFriend: true,
+        })
+      }
+    }
+
+    if (storeState.chatThreads) {
+      for (const [tid, thread] of Object.entries(storeState.chatThreads)) {
+        const peer = thread?.peerMeta
+        if (!peer?.username || tid === currentUid || blockedSet.has(tid)) continue
+        if (normalizeMentionUsername(peer.username) === ownUsernameLower) continue
+        const cachedMention = getCachedMentionProfile(peer.username)
+        out.push({
+          id: tid,
+          username: peer.username,
+          name: peer.name || cachedMention?.name || `@${peer.username}`,
+          avatar: peer.avatarUrl || cachedMention?.avatar || null,
+          avatarColor: peer.avatarColor || cachedMention?.avatarColor || '#18181f',
+          verified: Boolean(peer.verified || cachedMention?.verified),
+          streak: Number(cachedMention?.streak ?? 0),
+          isFriend: friendSet.has(tid) || Boolean(cachedMention?.isMutualFriend),
+        })
+      }
+    }
+
+    return out
+  }, [storeState.friendIds, storeState.blockedUserIds, storeState.chatThreads, currentUid, ownUsernameLower])
+
+  const rankedMentionCandidates = useMemo(() => {
+    const rawQ = mentionTrigger?.query || ''
+    return filterAndRankMentionCandidates(
+      [...storeMentionCandidates, ...cloudMentionFriends, ...cloudMentionUsers, ...mentionSearchUsers],
+      rawQ,
+      16
+    )
+  }, [storeMentionCandidates, cloudMentionFriends, cloudMentionUsers, mentionSearchUsers, mentionTrigger?.query])
+
+  useEffect(() => {
+    setMentionHighlightIdx(0)
+  }, [mentionTrigger?.query])
+
+  useEffect(() => {
+    if (mentionHighlightIdx >= rankedMentionCandidates.length && rankedMentionCandidates.length > 0) {
+      setMentionHighlightIdx(rankedMentionCandidates.length - 1)
+    }
+  }, [mentionHighlightIdx, rankedMentionCandidates.length])
+
+  const syncMentionFromTextarea = useCallback((val: string, caretPos: number | null) => {
+    if (caretPos === null || caretPos < 0) {
+      setMentionTrigger(null)
+      return
+    }
+    setMentionTrigger(findActiveMentionQuery(val, caretPos))
+  }, [])
+
+  const handleSelectMentionCandidate = useCallback(
+    (candidate: MentionCandidate) => {
+      if (!mentionTrigger) return
+      playClick(soundEnabled)
+      const { nextText, nextCaretPos } = applyMentionReplacement(
+        activeValue,
+        mentionTrigger.startIndex,
+        mentionTrigger.endIndex,
+        candidate.username
+      )
+      if (tab === 'pride') {
+        setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+      } else {
+        setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+      }
+      seedMentionProfile({
+        id: candidate.id,
+        username: candidate.username,
+        name: candidate.name,
+        avatar: candidate.avatar,
+        avatarColor: candidate.avatarColor,
+        verified: candidate.verified,
+        streak: candidate.streak,
+        bio: '',
+        latestVisiblePride: null,
+        isMutualFriend: candidate.isFriend,
+        canMessage: true,
+        hydrated: false,
+      })
+      setMentionTrigger(null)
+      setMentionHighlightIdx(0)
+      requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        try {
+          el.focus()
+          el.setSelectionRange(nextCaretPos, nextCaretPos)
+          cursorRef.current = nextCaretPos
+        } catch {}
+      })
+    },
+    [mentionTrigger, soundEnabled, activeValue, tab, activeSlot]
+  )
+
+  const handleInsertMentionTrigger = useCallback(() => {
+    playClick(soundEnabled)
+    const el = textareaRef.current
+    const start = el?.selectionStart ?? activeValue.length
+    const end = el?.selectionEnd ?? activeValue.length
+    const charBefore = start > 0 ? activeValue[start - 1] : ''
+    const needsLeadingSpace = Boolean(charBefore && !/[\s([{"«—–-]/.test(charBefore))
+    const prefix = needsLeadingSpace ? ' @' : '@'
+    const nextText = `${activeValue.slice(0, start)}${prefix}${activeValue.slice(end)}`
+    const caretPos = start + prefix.length
+    const atIndex = caretPos - 1
+
+    if (tab === 'pride') {
+      setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+    } else {
+      setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+    }
+    setMentionHighlightIdx(0)
+    setMentionTrigger({ query: '', startIndex: atIndex, endIndex: caretPos })
+
+    requestAnimationFrame(() => {
+      const node = textareaRef.current
+      if (!node) return
+      try {
+        node.focus()
+        node.setSelectionRange(caretPos, caretPos)
+        cursorRef.current = caretPos
+      } catch {}
+    })
+  }, [soundEnabled, activeValue, tab, activeSlot])
+
   const [showPhotoUpsell, setShowPhotoUpsell] = useState(false)
   const [smartToast, setSmartToast] = useState<{
     id: string
@@ -1358,7 +1691,7 @@ export function Composer({
       title={editingDay ? `Редактировать День #${editingDay.id}` : `Записать День #${displayDayId ?? '?'}`}
       onClose={onClose}
       hideHeader
-      closeOnEscape={storyModalIndex === null && !dateMenuOpen && !audienceMenuOpen && !showPublicWarning}
+      closeOnEscape={storyModalIndex === null && !dateMenuOpen && !audienceMenuOpen && !showPublicWarning && !mentionMenuOpen}
       modalClassName="!w-full !max-w-[600px] !rounded-2xl !bg-[#060608] !border !border-white/[0.14]"
     >
       <div onClick={(e) => e.stopPropagation()} className="w-full">
@@ -1847,9 +2180,68 @@ export function Composer({
         autoFocus
         rows={4}
         value={activeValue}
-        onChange={(e) => handleActiveChange(e.target.value)}
+        onChange={(e) => {
+          handleActiveChange(e.target.value)
+          syncMentionFromTextarea(e.target.value, e.target.selectionStart)
+        }}
+        onClick={(e) => {
+          syncMentionFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)
+        }}
+        onKeyUp={(e) => {
+          if (
+            mentionMenuOpen &&
+            (e.key === 'ArrowDown' ||
+              e.key === 'ArrowUp' ||
+              e.key === 'Enter' ||
+              e.key === 'Tab' ||
+              e.key === 'Escape')
+          ) {
+            return
+          }
+          syncMentionFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)
+        }}
         onPaste={handlePaste}
         onKeyDown={(e) => {
+          // 0. Навигация в открытом @-меню автодополнения
+          if (mentionMenuOpen) {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+              e.nativeEvent.stopPropagation()
+              setMentionTrigger(null)
+              return
+            }
+            if (rankedMentionCandidates.length > 0) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                e.stopPropagation()
+                setMentionHighlightIdx((prev) => (prev + 1) % rankedMentionCandidates.length)
+                return
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                e.stopPropagation()
+                setMentionHighlightIdx(
+                  (prev) => (prev - 1 + rankedMentionCandidates.length) % rankedMentionCandidates.length
+                )
+                return
+              }
+              if (
+                e.key === 'Tab' ||
+                (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey)
+              ) {
+                e.preventDefault()
+                e.stopPropagation()
+                e.nativeEvent.stopPropagation()
+                const chosen = rankedMentionCandidates[mentionHighlightIdx] || rankedMentionCandidates[0]
+                if (chosen) {
+                  handleSelectMentionCandidate(chosen)
+                }
+                return
+              }
+            }
+          }
+
           // 1. Ctrl/Cmd+Enter = Записать
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
             e.preventDefault()
@@ -1904,6 +2296,18 @@ export function Composer({
         }
         className="w-full bg-transparent text-[20px] leading-[28px] text-[var(--text)] placeholder:text-[var(--text-3)] border-0 outline-none resize-none p-0 focus:ring-0 my-3 min-h-[190px] sm:min-h-[210px]"
         aria-label={`Пункт ${activeSlot + 1}`}
+      />
+
+      <ComposerMentionMenu
+        isOpen={mentionMenuOpen}
+        anchorRef={textareaRef}
+        candidates={rankedMentionCandidates}
+        highlightedIndex={mentionHighlightIdx}
+        loading={mentionSearchLoading}
+        query={mentionTrigger?.query || ''}
+        onHighlight={setMentionHighlightIdx}
+        onSelect={handleSelectMentionCandidate}
+        onClose={() => setMentionTrigger(null)}
       />
 
       {/* Живой счётчик символов и раскладывание остатка (CONTRACT Шаг 05 & Шаг 11) */}
@@ -2079,6 +2483,26 @@ export function Composer({
               className="sr-only"
             />
           </label>
+
+          {/* Упомянуть друга (@) */}
+          <Tooltip content="Упомянуть друга">
+            <button
+              type="button"
+              id="composer-mention-btn"
+              data-testid="composer-mention-btn"
+              onClick={handleInsertMentionTrigger}
+              title="Упомянуть друга"
+              aria-label="Упомянуть друга"
+              aria-expanded={mentionMenuOpen}
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                mentionMenuOpen
+                  ? 'bg-[#d76737]/15 text-[#d76737]'
+                  : 'text-white/50 hover:text-white hover:bg-white/[0.06]'
+              }`}
+            >
+              <AtSign size={18} />
+            </button>
+          </Tooltip>
         </div>
 
         {/* Справа компактная подсказка ? + счётчик 1/5 */}

@@ -67,6 +67,7 @@ import {
   playMilestoneSound,
 } from '@/lib/ogonek/sound'
 import { buildStreakMilestoneCelebration } from '@/lib/ogonek/priday-system-chat'
+import { notifyMentionsInPublishedDay } from '@/lib/ogonek/mentions-client'
 import { totalUnread } from '@/lib/ogonek/messenger'
 
 // Динамические импорты тяжелых модальных окон (Zero Initial Lag, 120 FPS сплиттинг)
@@ -710,14 +711,14 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
               mediaType: 'text',
               peerId: notif.data?.fromUserId,
             })
-          } else if (notif.type === 'friend_day') {
+          } else if (notif.type === 'friend_day' || notif.type === 'mention') {
             playChatMessageSound(soundVolumeRef.current, soundEnabledRef.current)
-            if (typeof window !== 'undefined') {
+            if (notif.type === 'friend_day' && typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('ogonek:refresh-feed-badges'))
             }
             showDesktopToast({
               type: 'friend_day',
-              title: notif.data?.actorName || notif.title || 'Друг',
+              title: notif.data?.actorName || notif.title || 'Winlog',
               body: notif.body || `Записал(а) гордости за День #${notif.data?.dayNumber || notif.data?.dayId || ''}`,
               avatarUrl: notif.data?.actorAvatar || undefined,
               verified: Boolean(notif.data?.actorVerified),
@@ -1655,13 +1656,14 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
         }
       }
 
-      // Авто-пост в чат выбранной группы (с защитой от дублей) + уведомление взаимным друзьям
+      // Авто-пост в чат выбранной группы (с защитой от дублей) + уведомление взаимным друзьям и упомянутым
       if (dayToSave.visibility === 'group' && dayToSave.groupId) {
         void publishDayToGroupChat(dayToSave, dayToSave.groupId)
       }
       if (dayToSave.visibility !== 'private') {
         void notifyFriendsOfPublishedDay(dayToSave)
       }
+      void notifyMentionsInPublishedDay(dayToSave)
 
       setComposer(false)
       setEditingDay(null)

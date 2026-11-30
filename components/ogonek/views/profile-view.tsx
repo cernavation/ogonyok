@@ -69,6 +69,7 @@ import { useUserPresenceStatus } from '@/lib/supabase/presence'
 import { registerFriendProfile } from '@/lib/ogonek/friends'
 import { canMessageUser } from '@/lib/ogonek/privacy'
 import { DayCard } from '../day-card'
+import { InlineMentionText } from '../inline-mention-text'
 import { EditProfileModal } from '../edit-profile-modal'
 import { FriendsManager } from '../friends-manager'
 import { ShareProfileModal } from '../share-profile-modal'
@@ -1340,7 +1341,10 @@ export function ProfileView({
                       </div>
                     </div>
                     <p className="text-[15px] leading-relaxed text-[var(--text)] whitespace-pre-wrap">
-                      {post.text}
+                      <InlineMentionText
+                        text={post.text}
+                        onOpenProfile={(uid) => onNavigate('profile', uid)}
+                      />
                     </p>
                   </div>
                 ))}
@@ -1397,7 +1401,10 @@ export function ProfileView({
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-[var(--text)]">
-                      {item.text}
+                      <InlineMentionText
+                        text={item.text}
+                        onOpenProfile={(uid) => onNavigate('profile', uid)}
+                      />
                     </p>
                     <p className="text-xs text-[var(--muted)] mt-1">
                       День #{item.dayId} · {formatDayDate(item.dateISO)}
@@ -1585,7 +1592,15 @@ export function ProfileView({
                     >
                       <div className="flex items-start gap-2">
                         <span className="font-bold text-[var(--text)] dark:text-[var(--accent)] mt-0.5">{idx + 1}.</span>
-                        <span className="font-medium text-[var(--text)]">{p.text}</span>
+                        <span className="font-medium text-[var(--text)]">
+                          <InlineMentionText
+                            text={p.text}
+                            onOpenProfile={(uid) => {
+                              setSelectedDayModal(null)
+                              onNavigate('profile', uid)
+                            }}
+                          />
+                        </span>
                       </div>
                       {p.scale > 0 && (
                         <span className="font-bold text-amber-500 flex-none">{p.scale}★</span>
@@ -1612,7 +1627,13 @@ export function ProfileView({
                     >
                       <span className="font-bold text-[#f91880] mt-0.5">{idx + 1}.</span>
                       <span className="font-medium text-[var(--text)]">
-                        {typeof g === 'string' ? g : (g?.text || '')}
+                        <InlineMentionText
+                          text={typeof g === 'string' ? g : (g?.text || '')}
+                          onOpenProfile={(uid) => {
+                            setSelectedDayModal(null)
+                            onNavigate('profile', uid)
+                          }}
+                        />
                       </span>
                     </div>
                   ))}

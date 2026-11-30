@@ -7,6 +7,7 @@ import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import type { EvidenceItem, ViewId } from '@/lib/ogonek/types'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { normalizeTier } from '@/lib/ogonek/permissions'
+import { InlineMentionText } from '../inline-mention-text'
 
 type Props = {
   evidenceItems?: EvidenceItem[]
@@ -369,10 +370,18 @@ export function VaultView({
                   </div>
                 </div>
                 <h2 className="text-[15px] font-bold text-[var(--text)] leading-snug">
-                  {item.title}
+                  {isItemLocked ? (
+                    item.title
+                  ) : (
+                    <InlineMentionText text={item.title} highlightQuery={query} />
+                  )}
                 </h2>
                 <p className="text-[14px] text-[var(--text-2)] leading-normal mt-1">
-                  {item.description}
+                  {isItemLocked ? (
+                    item.description
+                  ) : (
+                    <InlineMentionText text={item.description} highlightQuery={query} />
+                  )}
                 </p>
               </article>
             )

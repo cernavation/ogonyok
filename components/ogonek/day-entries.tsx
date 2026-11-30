@@ -17,6 +17,7 @@ import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { normalizeVisibility } from '@/lib/ogonek/visibility'
 import { canRequestAiEvaluation, normalizeTier } from '@/lib/ogonek/permissions'
 import { CommentsThread } from './comments-thread'
+import { InlineMentionText } from './inline-mention-text'
 import { ReactionBar } from './reaction-bar'
 import { StarRating } from './star-rating'
 import { Tooltip } from './tooltip'
@@ -303,7 +304,7 @@ function DayEntriesComponent({
                     {p.num}
                   </span>
                   <span className="flex-1 min-w-0 break-words text-[15px] leading-[22px] text-[var(--text)] tracking-[-0.015em]">
-                    {p.text}
+                    <InlineMentionText text={p.text} />
                   </span>
 
                   <div className="flex items-center gap-1.5 flex-none" role="group" aria-label={`Опции гордости #${p.num}`}>
@@ -439,7 +440,7 @@ function DayEntriesComponent({
                     {num}
                   </span>
                   <span className="flex-1 min-w-0 break-words text-[15px] leading-[22px] text-[var(--text)] tracking-[-0.015em]">
-                    {text}
+                    <InlineMentionText text={text} />
                   </span>
 
                   <div className="flex items-center gap-1.5 flex-none" role="group" aria-label={`Опции благодарности #${num}`}>

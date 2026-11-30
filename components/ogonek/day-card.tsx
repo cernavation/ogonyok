@@ -37,6 +37,7 @@ import dynamic from 'next/dynamic'
 import { IconButton, UserAvatar, VerifiedBadge } from './ui'
 import { DayEntries } from './day-entries'
 import { CommentsThread } from './comments-thread'
+import { InlineMentionText } from './inline-mention-text'
 import { ReactionBar } from './reaction-bar'
 import { Tooltip } from './tooltip'
 import { VisibilitySwitcher } from './visibility-switcher'
@@ -539,7 +540,10 @@ function DayCardComponent({
             {/* Post body — ТЕКСТ ПОСТОВ */}
             <div className="flex items-start justify-between gap-3 mt-1 mb-2">
               <p className="text-[15px] leading-relaxed text-[var(--text)] flex-1">
-                {firstPride?.text || day.title}
+                <InlineMentionText
+                  text={firstPride?.text || day.title}
+                  onOpenProfile={onOpenProfile}
+                />
               </p>
               <div className="flex items-center gap-2 flex-none">
                 {firstPride && ((typeof firstPride.score === 'number' && firstPride.score > 0) || (typeof firstPride.scale === 'number' && firstPride.scale > 0)) && (
@@ -630,7 +634,9 @@ function DayCardComponent({
                               <span className="font-mono text-[var(--muted)] text-[13px] font-normal w-4 text-right flex-none pt-0.5">
                                 {p.num || pIdx + 2}
                               </span>
-                              <span className="flex-1 break-words text-[15px] leading-6 font-normal text-[var(--text)]">{p.text}</span>
+                              <span className="flex-1 break-words text-[15px] leading-6 font-normal text-[var(--text)]">
+                                <InlineMentionText text={p.text} onOpenProfile={onOpenProfile} />
+                              </span>
                               {((typeof p.score === 'number' && p.score > 0) || (typeof p.scale === 'number' && p.scale > 0)) && (
                                 <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-white/[0.06] border border-white/[0.1] text-white/75">
                                   {Number(p.score ?? p.scale).toFixed(1)}★
@@ -693,7 +699,9 @@ function DayCardComponent({
                               <span className="font-mono text-[var(--muted)] text-[13px] font-normal w-4 text-right flex-none pt-0.5">
                                 {gIdx + 1}
                               </span>
-                              <span className="flex-1 break-words text-[15px] leading-6 font-normal text-[var(--text)]">{text}</span>
+                              <span className="flex-1 break-words text-[15px] leading-6 font-normal text-[var(--text)]">
+                                <InlineMentionText text={text} onOpenProfile={onOpenProfile} />
+                              </span>
                             </div>
                           )
                         })}
