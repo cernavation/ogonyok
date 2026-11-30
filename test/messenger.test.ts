@@ -148,7 +148,10 @@ describe('Messenger — сообщения, прочтение и сортиро
     assert.equal(msg.read, false)
     assert.deepEqual(msg.reactions, [])
 
-    const long = makeChatMessage({ authorId: 'peer-user-1', text: 'x'.repeat(5000) })
+    assert.equal(CHAT_MESSAGE_LIMIT, 32768)
+    const mediumLong = makeChatMessage({ authorId: 'peer-user-1', text: 'x'.repeat(10000) })
+    assert.equal(mediumLong.text.length, 10000)
+    const long = makeChatMessage({ authorId: 'peer-user-1', text: 'x'.repeat(40000) })
     assert.equal(long.text.length, CHAT_MESSAGE_LIMIT)
   })
 

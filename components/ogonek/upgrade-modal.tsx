@@ -91,13 +91,13 @@ export const UPGRADE_FEATURES_CONFIG: Record<string, UpgradeFeatureDetail> = {
     iconColor: 'text-blue-400 bg-blue-500/10 border-blue-500/20',
   },
   video_call: {
-    title: 'HD Видеозвонки',
-    subtitle: 'Зашифрованные видеозвонки один на один с друзьями',
+    title: 'Расширенная подписка',
+    subtitle: 'Больше возможностей для аналитики, групп и медиа',
     benefit:
-      'Тариф Премиум открывает защищённые WebRTC HD видеозвонки с друзьями без лимитов по времени и с чистым звуком.',
+      'Тариф Премиум открывает расширенную ИИ-аналитику, приоритетный экспорт и увеличенные лимиты фото и групп.',
     requiredTier: 'pro',
     icon: Video,
-    iconColor: 'text-pink-400 bg-pink-500/10 border-pink-500/20',
+    iconColor: 'text-[#d76737] bg-[#d76737]/10 border-[#d76737]/25',
   },
   groups: {
     title: 'Создание сообществ и групп',
@@ -287,7 +287,7 @@ export function UpgradeModal({
             <IconComponent size={24} />
           </div>
           <div className="min-w-0 pr-8">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide uppercase bg-[var(--accent,#FF6A1A)]/15 text-[var(--accent,#FF6A1A)] border border-[var(--accent,#FF6A1A)]/30 mb-1">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide uppercase bg-[#d76737] text-black mb-1">
               <Crown size={11} />
               Доступно на {requiredTierName}
             </span>
@@ -331,7 +331,7 @@ export function UpgradeModal({
             type="button"
             id="upgrade-modal-view-tiers-btn"
             onClick={handleOpenAllTiers}
-            className="flex-1 min-h-[42px] px-4 rounded-full bg-[var(--accent,#FF6A1A)] hover:opacity-90 active:scale-[0.98] text-white text-[13px] font-bold transition-all shadow-md flex items-center justify-center gap-1.5"
+            className="flex-1 min-h-[42px] px-4 rounded-full bg-[#d76737] hover:bg-[#e0784b] active:scale-[0.98] text-black text-[13px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Sparkles size={14} />
             <span>Смотреть все тарифы</span>

@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatThreadState, ChatThreads } from './types.ts'
+import type { ChatAttachment, ChatMessage, ChatMessageMedia, ChatThreadState, ChatThreads } from './types.ts'
 
 export const PRIDAY_CHAT_ID = 'priday-official'
 export const PRIDAY_WELCOME_MSG_ID = 'priday-welcome'
@@ -182,7 +182,51 @@ export function mapPridayRecordToChatMessage(row: any): ChatMessage | null {
     ? row.message
     : ''
 
-  if (!rawBody) return null
+  const rawAttachments: ChatMessageMedia[] = (
+    Array.isArray(row.attachments)
+      ? row.attachments
+      : Array.isArray(meta.attachments)
+      ? meta.attachments
+      : []
+  ).filter((item: any): item is ChatMessageMedia => Boolean(item && typeof item === 'object' && typeof item.url === 'string' && item.url.trim()))
+
+  const explicitMedia =
+    row.media && typeof row.media === 'object' && typeof row.media.url === 'string' && row.media.url.trim()
+      ? (row.media as ChatMessageMedia)
+      : meta.media && typeof meta.media === 'object' && typeof meta.media.url === 'string' && meta.media.url.trim()
+      ? (meta.media as ChatMessageMedia)
+      : null
+
+  const rawMediaUrl =
+    typeof row.media_url === 'string' && row.media_url.trim()
+      ? row.media_url.trim()
+      : typeof meta.media_url === 'string' && meta.media_url.trim()
+      ? meta.media_url.trim()
+      : typeof meta.mediaUrl === 'string' && meta.mediaUrl.trim()
+      ? meta.mediaUrl.trim()
+      : explicitMedia?.url || rawAttachments[0]?.url || null
+
+  const normalizedMedia: ChatMessageMedia | null =
+    explicitMedia ||
+    rawAttachments[0] ||
+    (rawMediaUrl
+      ? {
+          type: 'image',
+          url: rawMediaUrl,
+          name: 'Фото',
+        }
+      : null)
+
+  const normalizedAttachments =
+    rawAttachments.length > 0 ? rawAttachments : normalizedMedia ? [normalizedMedia] : null
+
+  const cardAttachment: ChatAttachment | null =
+    (row.attachment && typeof row.attachment === 'object' ? row.attachment : null) ||
+    (meta.attachment && typeof meta.attachment === 'object' ? meta.attachment : null)
+
+  if (!rawBody && !normalizedMedia && !normalizedAttachments?.length && !cardAttachment) {
+    return null
+  }
 
   const milestoneDay =
     typeof meta.day_number === 'number'
@@ -196,18 +240,33 @@ export function mapPridayRecordToChatMessage(row: any): ChatMessage | null {
       : null
 
   const normalizedBody = kind === 'welcome' ? PRIDAY_WELCOME_TEXT : rawBody
+  const derivedType =
+    normalizedMedia?.type === 'image'
+      ? 'image'
+      : normalizedMedia?.type === 'video'
+      ? 'video'
+      : normalizedMedia?.type === 'audio'
+      ? 'voice'
+      : normalizedMedia?.type === 'file'
+      ? 'file'
+      : cardAttachment
+      ? 'pride_card'
+      : 'text'
 
   return {
-    id: String(row.client_id || `priday-${row.id || Date.now().toString(36)}`),
+    id: String(row.client_id || meta.clientId || `priday-${row.id || Date.now().toString(36)}`),
     dbId: row.id ? String(row.id) : null,
     authorId: isUserSender ? 'me' : PRIDAY_CHAT_ID,
     text: normalizedBody,
     createdAtISO: row.created_at || new Date().toISOString(),
-    attachment: null,
+    attachment: cardAttachment,
     reactions: [],
     read: isUserSender ? true : Boolean(row.is_read),
     system: false,
-    type: 'text',
+    type: derivedType,
+    media: normalizedMedia,
+    mediaUrl: normalizedMedia?.url || rawMediaUrl || null,
+    attachments: normalizedAttachments,
     status: isUserSender || row.is_read ? 'read' : 'sent',
     actorMeta: {
       actorId: meta.actorId || meta.actor_id || null,
@@ -231,8 +290,16 @@ export function mapOfficialBroadcastToChatMessage(
 ): ChatMessage | null {
   if (!row || typeof row !== 'object' || !row.id) return null
   const text = typeof row.text === 'string' ? row.text : ''
-  const mediaUrl = typeof row.media_url === 'string' && row.media_url.trim() ? row.media_url.trim() : null
-  if (!text.trim() && !mediaUrl) return null
+  const rawAttachments: ChatMessageMedia[] = Array.isArray(row.attachments)
+    ? row.attachments.filter((item: any): item is ChatMessageMedia => Boolean(item && typeof item === 'object' && typeof item.url === 'string' && item.url.trim()))
+    : []
+  const mediaUrl =
+    typeof row.media_url === 'string' && row.media_url.trim()
+      ? row.media_url.trim()
+      : typeof row.mediaUrl === 'string' && row.mediaUrl.trim()
+      ? row.mediaUrl.trim()
+      : rawAttachments[0]?.url || null
+  if (!text.trim() && !mediaUrl && rawAttachments.length === 0) return null
 
   const createdAtISO = row.created_at || new Date().toISOString()
   const createdMs = new Date(createdAtISO).getTime()
@@ -256,6 +323,16 @@ export function mapOfficialBroadcastToChatMessage(
     }
   }
 
+  const normalizedMedia: ChatMessageMedia | null = mediaUrl
+    ? {
+        type: 'image',
+        url: mediaUrl,
+        name: OFFICIAL_BROADCAST_BADGE_LABEL,
+      }
+    : rawAttachments[0] ?? null
+  const normalizedAttachments =
+    rawAttachments.length > 0 ? rawAttachments : normalizedMedia ? [normalizedMedia] : null
+
   return {
     id: `official-broadcast-${String(row.id)}`,
     dbId: String(row.id),
@@ -266,14 +343,10 @@ export function mapOfficialBroadcastToChatMessage(
     reactions: [],
     read: isRead,
     system: false,
-    type: mediaUrl ? 'image' : 'text',
-    media: mediaUrl
-      ? {
-          type: 'image',
-          url: mediaUrl,
-          name: OFFICIAL_BROADCAST_BADGE_LABEL,
-        }
-      : null,
+    type: normalizedMedia ? 'image' : 'text',
+    media: normalizedMedia,
+    mediaUrl: normalizedMedia?.url || mediaUrl || null,
+    attachments: normalizedAttachments,
     status: isRead ? 'read' : 'sent',
     actorMeta: {
       actorId: row.author_id ? String(row.author_id) : null,

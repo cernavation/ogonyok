@@ -87,8 +87,9 @@ describe('Шаг 06: Социальный граф, поиск пользова�
     const filesToCheck = [
       'components/ogonek/friends/friends-modal.tsx',
       'components/ogonek/friends/qr-modal.tsx',
-      'app/invite/[username]/page.tsx',
-      'app/invite/[username]/invite-client-card.tsx',
+      'components/ogonek/friends/invite-link-card.tsx',
+      'app/invite/[code]/page.tsx',
+      'app/invite/[code]/invite-client-card.tsx',
       'lib/ogonek/social.ts',
     ]
 

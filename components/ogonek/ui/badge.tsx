@@ -25,10 +25,10 @@ export function Badge({
   }[size]
 
   const variantStyles = {
-    neutral: 'bg-white/10 text-[#F4F4F5] border border-white/5',
-    flame: 'bg-[#FF5C00]/15 text-[#FF7A18] border border-[#FF5C00]/25 font-semibold',
-    success: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25',
-    outline: 'border border-white/20 text-[#A1A1AA]',
+    neutral: 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)]',
+    flame: 'bg-[#d76737]/15 text-[#d76737] border border-[#d76737]/30 font-semibold',
+    success: 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/25',
+    outline: 'border border-[var(--border-subtle)] text-[var(--text-secondary)]',
   }[variant]
 
   return (

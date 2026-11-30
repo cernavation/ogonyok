@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Flame } from 'lucide-react'
 import { getFriend } from '@/lib/ogonek/friends'
 import { isPridayChat } from '@/lib/ogonek/priday-system-chat'
+import { canSeeOnlineStatus } from '@/lib/ogonek/privacy'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { getCachedProfileSync, getProfile, type ProfileRecord } from '@/lib/supabase/api'
 import { useIsUserOnline } from '@/lib/supabase/presence'
@@ -167,13 +168,19 @@ export function ChatAvatar({
     effectiveProfile?.avatar_color ||
     peerMeta?.avatarColor ||
     friend?.avatarColor ||
-    '#FF5C00'
+    '#d76737'
   const initials =
     peerMeta?.initials ||
     friend?.initials ||
     getInitials(displayName, username || 'user')
 
-  const isOnline = showPresence && !isPriday && isPeerOnline
+  const isMutualFriend = Boolean(targetUserId && (state.friendIds ?? []).includes(targetUserId))
+  const canViewPresence = canSeeOnlineStatus({
+    viewerId: currentUserId,
+    targetProfile: effectiveProfile,
+    isMutualFriend,
+  })
+  const isOnline = showPresence && !isPriday && canViewPresence && isPeerOnline
 
   return (
     <UserAvatar

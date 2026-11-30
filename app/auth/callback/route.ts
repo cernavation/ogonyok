@@ -1,12 +1,13 @@
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { NextResponse, type NextRequest } from 'next/server'
+import { getSafeAuthRedirect, ROUTE_PATHS } from '@/lib/ogonek/routes'
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url)
   const code = searchParams.get('code')
-  const rawNext = searchParams.get('next') ?? '/app'
-  const next = rawNext === '/' ? '/app' : rawNext
+  const rawNext = searchParams.get('next') ?? ROUTE_PATHS.feed
+  const next = getSafeAuthRedirect(rawNext === '/' ? ROUTE_PATHS.feed : rawNext, ROUTE_PATHS.feed)
 
   if (code) {
     const cookieStore = await cookies()

@@ -2,34 +2,51 @@
 
 import {
   ArrowLeft,
+  ArrowUpRight,
   Flame,
-  Hash,
-  Plus,
-  Search,
-  Sparkles,
+  Loader2,
+  Star,
+  User as UserIcon,
   Users,
-  X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { playClick } from '@/lib/ogonek/sound'
+import { canMessageUser } from '@/lib/ogonek/privacy'
 import {
-  normalizeExploreQuery,
-  type ExploreTag,
-} from '@/lib/ogonek/explore-content'
+  useMessageRequests,
+  resolvePeerMessageRequestStatus,
+} from '@/lib/ogonek/message-requests-client'
+import {
+  SMART_TOPICS,
+  getMilestoneLabel,
+  isMilestoneDay,
+  scoreAndMatchPost,
+  type SmartTopicId,
+} from '@/lib/ogonek/smart-search'
+import {
+  SHORT_TOPIC_LABELS,
+  type ExplorePeopleFilter,
+  type ExplorePersonItem,
+  type ExplorePostItem,
+  type ExploreSearchResponse,
+  type ExploreTab,
+  type ExploreTopicSummary,
+  type ExploreUiScope,
+} from '@/lib/server/explore-search'
+import { getSupabase } from '@/lib/supabase/browser'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
-import {
-  searchProfiles,
-  getRecentProfiles,
-  type ProfileRecord,
-} from '@/lib/supabase/api'
 import { getInitials } from '@/lib/ogonek/initials'
-import type { Day, ViewId } from '@/lib/ogonek/types'
-import { DayCard } from '../day-card'
+import { getGratitudeText, type Day, type ViewId } from '@/lib/ogonek/types'
+import { MessageRequestModal, type MessageRequestTargetUser } from '../messenger/message-request-modal'
+import { ModalShell } from '../modal-shell'
 import {
   CommunityAvatar,
+  ExplorePostCard,
   ExploreSearchBar,
+  type ExploreFilterState,
 } from '../explore'
-import { VerifiedBadge } from '../ui'
+import { InlineMentionText } from '../inline-mention-text'
+import { UserAvatar, VerifiedBadge } from '../ui'
 
 type Props = {
   days: Day[]
@@ -42,49 +59,431 @@ type Props = {
   soundEnabled?: boolean
 }
 
-/**
- * ЧИСТЫЙ РАЗДЕЛ ПОИСКА И ИССЛЕДОВАНИЯ (ТРЕБОВАНИЕ 3):
- * - Удалены все хардкодные боты ("Хана Мори", "Эрик Нордстрём" и др.)
- * - Удалены вымышленные "18.4K участников"
- * - Отображаются ТОЛЬКО реальные зарегистрированные пользователи из базы Supabase
- * - Отображаются ТОЛЬКО реальные теги из опубликованных дней дневника
- */
+const RECENT_STORAGE_KEY = 'winlog.explore.recent.v2'
+const MAX_RECENT = 5
+const PAGE_SIZE = 12
+const CACHE_TTL_MS = 60_000
+
+const DEFAULT_TOPICS: ExploreTopicSummary[] = SMART_TOPICS.map((t) => ({
+  id: t.id,
+  tag: t.tag,
+  shortTag: SHORT_TOPIC_LABELS[t.id] || t.tag,
+  label: t.label,
+  emoji: t.emoji,
+  description: t.description,
+  count: 0,
+}))
+
+const DEFAULT_FILTERS: ExploreFilterState = {
+  scope: 'community',
+  minScore9: false,
+  hasPhoto: false,
+  milestonesOnly: false,
+  sort: 'recent',
+}
+
+type ExploreCacheEntry = {
+  data: ExploreSearchResponse
+  ts: number
+}
+
+// Модульный SWR-кэш: мгновенный рендер (0ms) при переключении вкладок и возврате на /explore
+const EXPLORE_RESPONSE_CACHE = new Map<string, ExploreCacheEntry>()
+
+function buildExploreCacheKey(params: {
+  viewerId: string | null
+  q: string
+  scope: ExploreUiScope
+  includeMineOnSearch: boolean
+  topic: string | null
+  minScore9: boolean
+  hasPhoto: boolean
+  milestonesOnly: boolean
+  sort: string
+  peopleFilter: ExplorePeopleFilter
+  limit: number
+}): string {
+  return JSON.stringify([
+    params.viewerId || 'anon',
+    params.q,
+    params.scope,
+    params.includeMineOnSearch,
+    params.topic || '',
+    params.minScore9,
+    params.hasPhoto,
+    params.milestonesOnly,
+    params.sort,
+    params.peopleFilter,
+    params.limit,
+  ])
+}
+
+function readRecentFromStorage(): string[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .slice(0, MAX_RECENT)
+  } catch {
+    return []
+  }
+}
+
+function writeRecentToStorage(items: string[]) {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_RECENT)))
+  } catch {}
+}
+
 export function ExploreView({
   days,
   onNavigate,
   onLightbox,
   onNotify,
   onSelectDay,
-  onEditDay,
-  onOpenFriends,
   soundEnabled = true,
 }: Props) {
   const {
     state,
     toggleExploreFollow,
     syncSocialGraphFromCloud,
+    startChatWithFriend,
     addExploreSearch,
     removeExploreSearch,
     clearExploreSearches,
   } = useOgonekStore()
 
-  const [query, setQuery] = useState('')
-  const [activeTag, setActiveTag] = useState<string | null>(null)
-  const [dbProfiles, setDbProfiles] = useState<ProfileRecord[]>([])
-  const [loading, setLoading] = useState(false)
+  const currentUid = state.auth?.activeAccountId ?? null
 
-  const recentSearches = state.exploreRecentSearches ?? []
+  // По умолчанию открыта вкладка «Люди»
+  const [tab, setTab] = useState<ExploreTab>('people')
+  const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [filters, setFilters] = useState<ExploreFilterState>(DEFAULT_FILTERS)
+  const [scopeExplicitlyPicked, setScopeExplicitlyPicked] = useState(false)
+  const [activeTopic, setActiveTopic] = useState<SmartTopicId | null>(null)
+  const [peopleFilter, setPeopleFilter] = useState<ExplorePeopleFilter>('all')
+  const [limit, setLimit] = useState(PAGE_SIZE)
+
+  const includeMineOnSearch = !scopeExplicitlyPicked && filters.scope === 'community'
+
+  const currentCacheKey = useMemo(
+    () =>
+      buildExploreCacheKey({
+        viewerId: currentUid,
+        q: debouncedQuery,
+        scope: filters.scope,
+        includeMineOnSearch,
+        topic: activeTopic,
+        minScore9: filters.minScore9,
+        hasPhoto: filters.hasPhoto,
+        milestonesOnly: filters.milestonesOnly,
+        sort: filters.sort,
+        peopleFilter,
+        limit,
+      }),
+    [
+      currentUid,
+      debouncedQuery,
+      filters,
+      includeMineOnSearch,
+      activeTopic,
+      peopleFilter,
+      limit,
+    ]
+  )
+
+  const initialCached = useMemo(() => {
+    const entry = EXPLORE_RESPONSE_CACHE.get(currentCacheKey)
+    if (entry && Date.now() - entry.ts < CACHE_TTL_MS * 5) {
+      return entry.data
+    }
+    return null
+    // Только при монтировании / смене аккаунта
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUid])
+
+  const [searchData, setSearchData] = useState<ExploreSearchResponse>(() =>
+    initialCached ?? {
+      topics: DEFAULT_TOPICS,
+      posts: [],
+      totalPosts: 0,
+      hasMore: false,
+      people: [],
+      totalPeople: 0,
+      counts: { people: 0, posts: 0, milestones: 0 },
+    }
+  )
+  const [hasLoaded, setHasLoaded] = useState<boolean>(() => Boolean(initialCached))
+  const [loading, setLoading] = useState<boolean>(() => !initialCached)
+  const [loadingMore, setLoadingMore] = useState(false)
+
+  const [selectedPostModal, setSelectedPostModal] = useState<ExplorePostItem | null>(null)
+  const [requestTarget, setRequestTarget] = useState<{
+    user: MessageRequestTargetUser
+    status: 'none' | 'pending' | 'accepted' | 'rejected'
+    isBlocked: boolean
+  } | null>(null)
+
+  const [localRecent, setLocalRecent] = useState<string[]>([])
+  useEffect(() => {
+    const stored = readRecentFromStorage()
+    if (stored.length > 0) {
+      setLocalRecent(stored)
+    } else if (Array.isArray(state.exploreRecentSearches) && state.exploreRecentSearches.length > 0) {
+      setLocalRecent(state.exploreRecentSearches.slice(0, MAX_RECENT))
+    }
+  }, [state.exploreRecentSearches])
+
+  const commitRecentSearch = useCallback(
+    (raw: string) => {
+      const clean = raw.trim()
+      if (!clean) return
+      addExploreSearch(clean)
+      setLocalRecent((prev) => {
+        const next = [clean, ...prev.filter((item) => item.toLowerCase() !== clean.toLowerCase())].slice(
+          0,
+          MAX_RECENT
+        )
+        writeRecentToStorage(next)
+        return next
+      })
+    },
+    [addExploreSearch]
+  )
+
+  const handleRemoveRecent = useCallback(
+    (target: string) => {
+      removeExploreSearch(target)
+      setLocalRecent((prev) => {
+        const next = prev.filter((item) => item !== target)
+        writeRecentToStorage(next)
+        return next
+      })
+    },
+    [removeExploreSearch]
+  )
+
+  const handleClearRecent = useCallback(() => {
+    clearExploreSearches()
+    setLocalRecent([])
+    writeRecentToStorage([])
+  }, [clearExploreSearches])
+
+  const requestSeqRef = useRef(0)
+  const tabRef = useRef(tab)
+  tabRef.current = tab
+  const daysRef = useRef(days)
+  daysRef.current = days
+  const profileRef = useRef(state.profile)
+  profileRef.current = state.profile
+
+  const msgRequests = useMessageRequests(currentUid)
+
   const followingIds = useMemo(
     () => Array.from(new Set([...(state.followingIds ?? []), ...(state.exploreFollowingIds ?? [])])),
     [state.followingIds, state.exploreFollowingIds]
   )
+  const friendIdsSet = useMemo(
+    () => new Set(Array.isArray(state.friendIds) ? state.friendIds : []),
+    [state.friendIds]
+  )
+  const blockedIdsSet = useMemo(
+    () =>
+      new Set([
+        ...(Array.isArray(state.blockedUserIds) ? state.blockedUserIds : []),
+        ...(Array.isArray(msgRequests?.blockedPeerIds) ? msgRequests.blockedPeerIds : []),
+      ]),
+    [state.blockedUserIds, msgRequests?.blockedPeerIds]
+  )
 
-  // Синхронизация графа подписок из Supabase при монтировании (SSOT: таблица `follows`)
+  // Дебаунс текстового ввода + умное авто-переключение @ник / #тема
   useEffect(() => {
-    const currentUid = state.auth?.activeAccountId
+    const trimmed = query.trim()
+    if (trimmed.startsWith('@') && tabRef.current !== 'people') {
+      setTab('people')
+    } else if (trimmed.startsWith('#') && tabRef.current !== 'posts') {
+      setTab('posts')
+    }
+
+    const timer = setTimeout(() => {
+      setDebouncedQuery(trimmed)
+    }, trimmed ? 220 : 0)
+    return () => clearTimeout(timer)
+  }, [query])
+
+  // Синхронизация графа подписок из Supabase при монтировании
+  useEffect(() => {
     if (!currentUid || currentUid.startsWith('anon-') || currentUid.startsWith('acct-guest')) return
     void syncSocialGraphFromCloud?.(currentUid)
-  }, [state.auth?.activeAccountId, syncSocialGraphFromCloud])
+  }, [currentUid, syncSocialGraphFromCloud])
+
+  // Загрузка данных с мгновенным SWR-кэшем (0ms при повторном входе и смене вкладок)
+  const fetchExplore = useCallback(async () => {
+    const seq = ++requestSeqRef.current
+    const cached = EXPLORE_RESPONSE_CACHE.get(currentCacheKey)
+    const isCacheFresh = Boolean(cached && Date.now() - cached.ts < CACHE_TTL_MS)
+
+    if (cached) {
+      setSearchData(cached.data)
+      setHasLoaded(true)
+      setLoading(false)
+      if (isCacheFresh && limit <= PAGE_SIZE) {
+        return
+      }
+    } else if (limit === PAGE_SIZE) {
+      setLoading((prev) => prev || !hasLoaded)
+    }
+
+    try {
+      const headers: Record<string, string> = {}
+      try {
+        const supabase = getSupabase()
+        if (supabase) {
+          const { data } = await supabase.auth.getSession()
+          const token = data?.session?.access_token
+          if (token) headers.Authorization = `Bearer ${token}`
+        }
+      } catch {}
+
+      const params = new URLSearchParams()
+      if (debouncedQuery) params.set('q', debouncedQuery)
+      params.set('scope', filters.scope)
+      if (includeMineOnSearch) params.set('includeMineOnSearch', '1')
+      if (activeTopic) params.set('topic', activeTopic)
+      if (filters.minScore9) params.set('minScore', '9')
+      if (filters.hasPhoto) params.set('hasPhoto', '1')
+      if (filters.milestonesOnly) params.set('milestonesOnly', '1')
+      params.set('sort', filters.sort)
+      params.set('peopleFilter', peopleFilter)
+      params.set('limit', String(limit))
+      params.set('offset', '0')
+
+      const res = await fetch(`/api/explore/search?${params.toString()}`, { headers })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = (await res.json()) as ExploreSearchResponse
+      if (requestSeqRef.current !== seq) return
+
+      const normalized: ExploreSearchResponse = {
+        topics: Array.isArray(json.topics) && json.topics.length > 0 ? json.topics : DEFAULT_TOPICS,
+        posts: Array.isArray(json.posts) ? json.posts : [],
+        totalPosts: Number(json.totalPosts || 0),
+        hasMore: Boolean(json.hasMore),
+        people: Array.isArray(json.people) ? json.people : [],
+        totalPeople: Number(json.totalPeople || 0),
+        counts: json.counts || { people: 0, posts: 0, milestones: 0 },
+      }
+
+      EXPLORE_RESPONSE_CACHE.set(currentCacheKey, { data: normalized, ts: Date.now() })
+      setSearchData(normalized)
+      setHasLoaded(true)
+
+      // Умное переключение на «Записи», если искали тему/слово без @ и люди не нашлись, а записи нашлись
+      if (
+        tabRef.current === 'people' &&
+        debouncedQuery &&
+        !debouncedQuery.startsWith('@') &&
+        normalized.people.length === 0 &&
+        normalized.posts.length > 0
+      ) {
+        setTab('posts')
+      }
+    } catch {
+      if (requestSeqRef.current !== seq) return
+      // Оффлайн-фолбэк по локальным дням пользователя
+      const safeDays = Array.isArray(daysRef.current) ? daysRef.current : []
+      const profileSnap = profileRef.current
+      const localPosts: ExplorePostItem[] = []
+      if (filters.scope === 'all' || filters.scope === 'mine' || (debouncedQuery && includeMineOnSearch)) {
+        for (const d of safeDays) {
+          if (!d) continue
+          const text = [
+            d.title,
+            ...(d.prides || []).map((p) => p.text),
+            ...(d.gratitudes || []).map((g) => getGratitudeText(g)),
+          ]
+            .filter(Boolean)
+            .join(' · ')
+          const m = scoreAndMatchPost({
+            text,
+            tags: d.tags,
+            rawQuery: debouncedQuery,
+            topicFilter: activeTopic,
+          })
+          if (!m.matched) continue
+          if (filters.milestonesOnly && !isMilestoneDay(d.id)) continue
+          const score = typeof d.aiScore === 'number' ? d.aiScore : typeof d.score === 'number' ? d.score : null
+          if (filters.minScore9 && (score === null || score < 9)) continue
+          const photos = Array.isArray(d.photos) ? d.photos : []
+          if (filters.hasPhoto && photos.length === 0) continue
+          const safeDate = d.dateISO || new Date().toISOString()
+
+          localPosts.push({
+            id: String(d.id),
+            dayUuid: d.cloudId || String(d.id),
+            dayNumber: d.id,
+            date: safeDate,
+            createdAt: safeDate,
+            visibility:
+              d.visibility === 'friends' ? 'friends' : d.visibility === 'private' ? 'private' : 'public',
+            score,
+            title: d.prides?.[0]?.text || d.title,
+            prides: (d.prides || []).map((p) => ({ text: p.text, scale: p.scale, overcome: p.overcome })),
+            gratitudes: (d.gratitudes || []).map((g) => ({ text: getGratitudeText(g) })),
+            photos,
+            tags: d.tags || [],
+            matchedTopics: m.matchedTopics,
+            matchedHighlights: m.matchedHighlights,
+            reactionsCount: 0,
+            isMilestone: isMilestoneDay(d.id),
+            milestoneLabel: getMilestoneLabel(d.id),
+            author: {
+              id: currentUid || 'me',
+              name: profileSnap.displayName || 'Ты',
+              username: profileSnap.username || 'user',
+              avatar: profileSnap.avatarImage || null,
+              avatarColor: profileSnap.avatarColor || '#d76737',
+              verified: Boolean(profileSnap.verified),
+              streak: safeDays.length,
+              isMe: true,
+              isMutualFriend: false,
+            },
+          })
+        }
+      }
+      setSearchData((prev) => ({
+        ...prev,
+        posts: localPosts.slice(0, limit),
+        totalPosts: localPosts.length,
+        hasMore: localPosts.length > limit,
+      }))
+      setHasLoaded(true)
+    } finally {
+      if (requestSeqRef.current === seq) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    currentCacheKey,
+    debouncedQuery,
+    filters,
+    includeMineOnSearch,
+    activeTopic,
+    peopleFilter,
+    limit,
+    currentUid,
+  ])
+
+  useEffect(() => {
+    void fetchExplore()
+  }, [fetchExplore])
 
   const handleToggleFollow = (targetUser: { id: string; username: string }) => {
     playClick(soundEnabled)
@@ -92,502 +491,629 @@ export function ExploreView({
     onNotify(nowFollowing ? `Вы читаете @${targetUser.username} ✓` : `Отписка от @${targetUser.username}`)
   }
 
-  // Извлечение РЕАЛЬНЫХ тегов из опубликованных дней
-  const realTags: ExploreTag[] = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const day of days) {
-      if (Array.isArray(day.tags)) {
-        for (const raw of day.tags) {
-          const clean = (raw || '').trim()
-          if (clean) {
-            const formatted = clean.startsWith('#') ? clean : `#${clean}`
-            counts.set(formatted, (counts.get(formatted) ?? 0) + 1)
-          }
-        }
-      }
-    }
-    return Array.from(counts.entries())
-      .map(([tag, count]) => ({ tag, count }))
-      .sort((a, b) => b.count - a.count)
-  }, [days])
-
-  // Загрузка реальных профилей из базы Supabase (при поиске или пустом запросе)
-  useEffect(() => {
-    let cancelled = false
-    const clean = query.trim().replace(/^@/, '')
-
-    const run = async () => {
-      setLoading(true)
-      try {
-        const list = clean
-          ? await searchProfiles(clean, state.profile.username)
-          : await getRecentProfiles(24, state.profile.username)
-        if (!cancelled) {
-          setDbProfiles(list)
-        }
-      } catch {
-        if (!cancelled) setDbProfiles([])
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-
-    const timer = setTimeout(run, clean ? 250 : 0)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [query, state.profile.username])
-
-  const hasQuery = query.trim().length > 0
-
-  // Теги, подходящие под запрос
-  const matchingTags = useMemo(() => {
-    const q = normalizeExploreQuery(query)
-    if (!q) return realTags
-    return realTags.filter((t) => normalizeExploreQuery(t.tag).includes(q))
-  }, [realTags, query])
-
-  // Записи дневника, подходящие под поиск или выбранный тег
-  const ownResults = useMemo(() => {
-    const q = normalizeExploreQuery(query)
-    if (q) {
-      return days
-        .filter((day) => {
-          if (normalizeExploreQuery(day.title).includes(q)) return true
-          if (day.tags?.some((t) => normalizeExploreQuery(t).includes(q))) return true
-          if (day.prides?.some((p) => normalizeExploreQuery(p.text).includes(q))) return true
-          if (
-            day.gratitudes?.some((g) =>
-              normalizeExploreQuery(typeof g === 'string' ? g : g.text).includes(q)
-            )
-          ) {
-            return true
-          }
-          return false
-        })
-        .slice(0, 20)
-    }
-
-    if (activeTag) {
-      const target = normalizeExploreQuery(activeTag)
-      return days.filter((d) =>
-        d.tags?.some((t) => normalizeExploreQuery(t) === target)
-      )
-    }
-
-    return []
-  }, [days, query, activeTag])
-
-  // Реальные пользователи из базы Supabase (скрытые пользователи не попадают в поиск и рекомендации)
-  const communityUsers = useMemo(() => {
-    return dbProfiles
-      .filter((p) => !p.is_hidden_from_search && !p.is_anonymous && p.who_can_find !== 'nobody')
-      .map((p) => ({
-      id: p.id,
-      name: p.display_name || `@${p.username}`,
-      username: p.username,
-      initials: getInitials(p.display_name, p.username),
-      avatarUrl: p.avatar_image || p.avatar_url || '',
-      avatarColor: p.avatar_color || '#FF5C00',
-      city: p.city || '',
-      streak: p.streak_count ?? p.streak ?? 0,
-      verified: Boolean(p.verified),
-      bio: p.bio || '',
-      followers: 0,
-      tags: [],
-      isMe: p.username === state.profile.username,
-    }))
-  }, [dbProfiles, state.profile.username])
-
-  const clearQuery = () => {
-    setQuery('')
-    setActiveTag(null)
-  }
-
-  const handlePickTag = (tag: string) => {
+  const openMessageOrRequest = (targetUser: ExplorePersonItem) => {
     playClick(soundEnabled)
-    if (activeTag === tag) {
-      setActiveTag(null)
-    } else {
-      setActiveTag(tag)
-      setQuery('')
+    const isMutual = friendIdsSet.has(targetUser.id) || targetUser.isMutualFriend
+    const reqInfo = resolvePeerMessageRequestStatus(msgRequests, targetUser.id, state.blockedUserIds)
+    const perm = canMessageUser({
+      viewerId: currentUid,
+      targetProfile: {
+        id: targetUser.id,
+        allow_messages_from: targetUser.allowMessagesFrom,
+      },
+      isMutualFriend: isMutual,
+      messageRequestStatus: reqInfo.status,
+      isBlocked: reqInfo.isBlocked,
+    })
+
+    if (perm.allowed) {
+      startChatWithFriend(targetUser.id, {
+        name: targetUser.displayName,
+        username: targetUser.username,
+        avatarUrl: targetUser.avatarUrl || undefined,
+        avatarColor: targetUser.avatarColor || undefined,
+        verified: targetUser.verified,
+      })
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('ogonek:navigate-view', {
+            detail: { view: 'messages', chatId: targetUser.id },
+          })
+        )
+      } else {
+        onNavigate('messages')
+      }
+      return
     }
+
+    if (perm.blocked) {
+      onNotify('Пользователь недоступен')
+      return
+    }
+
+    setRequestTarget({
+      user: {
+        id: targetUser.id,
+        name: targetUser.displayName,
+        username: targetUser.username,
+        avatarUrl: targetUser.avatarUrl || null,
+        avatarColor: targetUser.avatarColor || '#d76737',
+        verified: targetUser.verified,
+      },
+      status: reqInfo.status,
+      isBlocked: reqInfo.isBlocked,
+    })
   }
 
-  const totalFound = communityUsers.length + ownResults.length
+  const handlePickTopic = (topicId: SmartTopicId) => {
+    playClick(soundEnabled)
+    setActiveTopic((prev) => (prev === topicId ? null : topicId))
+    setTab('posts')
+    setLimit(PAGE_SIZE)
+  }
+
+  const handleChangeFilters = (patch: Partial<ExploreFilterState>) => {
+    if (patch.scope !== undefined) {
+      setScopeExplicitlyPicked(true)
+    }
+    setFilters((prev) => ({ ...prev, ...patch }))
+    setTab('posts')
+    setLimit(PAGE_SIZE)
+  }
+
+  const handleResetFilters = () => {
+    setFilters(DEFAULT_FILTERS)
+    setScopeExplicitlyPicked(false)
+    setActiveTopic(null)
+    setLimit(PAGE_SIZE)
+  }
+
+  const hasActiveFilters =
+    filters.scope !== 'community' ||
+    scopeExplicitlyPicked ||
+    filters.minScore9 ||
+    filters.hasPhoto ||
+    filters.milestonesOnly ||
+    filters.sort !== 'recent'
+
+  const visiblePeople = useMemo(
+    () => searchData.people.filter((u) => u && u.id && !blockedIdsSet.has(String(u.id))),
+    [searchData.people, blockedIdsSet]
+  )
 
   return (
-    <div className="view-explore min-h-screen pb-24 text-[var(--text)]">
-      {/* Header */}
-      <header className="sticky top-0 z-20 flex items-center gap-3 px-4 py-3 bg-[var(--bg)]/90 backdrop-blur-md border-b border-[var(--line)]">
+    <div className="view-explore w-full max-w-full min-h-screen overflow-x-hidden pb-28 bg-[#000000] text-white">
+      {/* Чистая минималистичная шапка */}
+      <header className="sticky top-0 z-20 flex items-center gap-3 px-4 py-3 bg-[#000000]/90 backdrop-blur-md border-b border-white/[0.08]">
         <button
           type="button"
-          className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors"
+          className="w-9 h-9 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0 cursor-pointer"
           onClick={() => onNavigate('home')}
-          aria-label="Вернуться на главную"
+          aria-label="Вернуться в ленту"
         >
           <ArrowLeft size={19} />
         </button>
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-[var(--text)]">
-            Поиск и участники
-          </h1>
-          <p className="text-[13px] text-[var(--muted)] font-normal">
-            Люди и сообщества, которые держат свой огонь каждый день
-          </p>
-        </div>
+        <h1 className="text-[18px] font-bold tracking-tight text-white">Поиск</h1>
       </header>
 
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-5 flex flex-col gap-6">
-        {/* Search Bar */}
+      <div className="max-w-2xl mx-auto px-4 sm:px-5 pt-4 flex flex-col gap-3.5 min-w-0">
+        {/* 1. Строка поиска + кнопка «Фильтры» */}
         <ExploreSearchBar
           value={query}
-          onChange={(val) => {
-            setQuery(val)
-            if (activeTag) setActiveTag(null)
-          }}
-          onCommit={addExploreSearch}
-          onPickTag={handlePickTag}
-          onPickCategory={() => {}}
-          onPickUser={(id) => onNavigate('profile', id)}
-          onPickPost={() => {}}
-          recentSearches={recentSearches}
-          onRemoveRecent={removeExploreSearch}
-          onClearRecent={clearExploreSearches}
+          onChange={setQuery}
+          onCommit={commitRecentSearch}
+          onPickTopic={handlePickTopic}
+          onPickUser={(id, isMe) => onNavigate('profile', isMe ? null : id)}
+          filters={filters}
+          onChangeFilters={handleChangeFilters}
+          onResetFilters={handleResetFilters}
+          hasActiveFilters={hasActiveFilters}
+          topics={searchData.topics}
+          suggestedUsers={visiblePeople}
+          recentSearches={localRecent}
+          onRemoveRecent={handleRemoveRecent}
+          onClearRecent={handleClearRecent}
           soundEnabled={soundEnabled}
         />
 
-        {/* Вкладки: Все | Люди (Шаг 06: переход к поиску пользователей) */}
-        <div className="flex items-center gap-2 border-b border-[var(--line)] pb-3" role="tablist" aria-label="Фильтры раздела поиска">
-          <button
-            type="button"
-            className="px-4 py-1.5 rounded-full text-xs font-bold bg-[var(--accent)] text-white shadow-sm"
-          >
-            Все
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenFriends?.('search')}
-            className="px-4 py-1.5 rounded-full text-xs font-bold bg-[var(--surface2)] hover:bg-[var(--line)] text-[var(--text)] border border-[var(--line)] transition-all flex items-center gap-1.5"
-            aria-label="Вкладка Люди"
-          >
-            <Users size={13} className="text-[var(--accent)]" />
-            <span>Люди</span>
-          </button>
+        {/* 2. Ровно 2 чистые вкладки: Люди | Записи (без мигания "0") */}
+        <div
+          className="grid grid-cols-2 p-1 rounded-full bg-[#0a0a0d] border border-white/[0.08]"
+          role="tablist"
+          aria-label="Разделы поиска"
+        >
+          {(
+            [
+              { id: 'people', label: 'Люди', count: visiblePeople.length },
+              { id: 'posts', label: 'Записи', count: searchData.totalPosts },
+            ] as Array<{ id: ExploreTab; label: string; count: number }>
+          ).map((item) => {
+            const isActive = tab === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                data-testid={`explore-tab-${item.id}`}
+                onClick={() => {
+                  playClick(soundEnabled)
+                  setTab(item.id)
+                }}
+                className={`min-h-[36px] rounded-full text-[13px] font-bold transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  isActive
+                    ? 'bg-[#d76737] text-black'
+                    : 'text-white/65 hover:text-white'
+                }`}
+              >
+                <span>{item.label}</span>
+                {hasLoaded && item.count > 0 && (
+                  <span
+                    className={`text-[11px] tabular-nums ${
+                      isActive ? 'text-black/75' : 'text-white/45'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            )
+          })}
         </div>
 
-        {/* Selected tag filter banner */}
-        {activeTag && (
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-sm">
-            <span className="flex items-center gap-2 font-bold text-[var(--text)]">
-              <Hash size={16} className="text-[var(--accent)]" />
-              Фильтр по тегу: <span className="text-[var(--accent)]">{activeTag}</span>
-              <span className="text-xs text-[var(--text-2)] font-normal">
-                ({ownResults.length} {ownResults.length === 1 ? 'запись' : 'записей'})
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setActiveTag(null)}
-              className="px-2.5 py-1 rounded-full text-xs font-bold text-[var(--text)] hover:bg-[var(--bg)] transition-colors inline-flex items-center gap-1"
-            >
-              <X size={13} />
-              Сбросить
-            </button>
+        {/* 3. Одна компактная горизонтальная строка тем (только на вкладке «Записи») */}
+        {tab === 'posts' && (
+          <div
+            data-testid="explore-topics-bar"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap flex-nowrap py-0.5 min-w-0"
+            aria-label="Темы сообщества"
+          >
+            {searchData.topics.map((topic) => {
+              const isActive = activeTopic === topic.id
+              const shortLabel = topic.shortTag || SHORT_TOPIC_LABELS[topic.id] || topic.tag
+              return (
+                <button
+                  key={topic.id}
+                  type="button"
+                  data-testid={`explore-topic-${topic.id}`}
+                  onClick={() => handlePickTopic(topic.id)}
+                  className={`px-3 py-1.5 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0 border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                    isActive
+                      ? 'bg-[#d76737] text-black border-[#d76737] font-bold'
+                      : 'bg-[#0a0a0d] text-white/75 border-white/[0.08] hover:border-white/20 hover:text-white'
+                  }`}
+                >
+                  <span>{shortLabel}</span>
+                  {hasLoaded && topic.count > 0 && (
+                    <span
+                      className={`text-[10px] tabular-nums ${
+                        isActive ? 'text-black/70' : 'text-white/40'
+                      }`}
+                    >
+                      {topic.count}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
           </div>
         )}
 
-        {/* Real Tags Cloud (от реальных дней) */}
-        {realTags.length > 0 && !hasQuery && (
-          <section className="flex flex-col gap-2.5" aria-label="Реальные теги из дней">
-            <div className="flex items-center justify-between text-xs font-bold text-[var(--text-2)] uppercase tracking-wider">
-              <span className="flex items-center gap-1.5">
-                <Hash size={13} /> Теги из опубликованных дней ({realTags.length})
+        {/* Вкладка «Люди» (по умолчанию) */}
+        {tab === 'people' && (
+          <section
+            data-testid="explore-people-section"
+            className="flex flex-col gap-3 pt-1 min-w-0"
+            aria-label="Участники Winlog"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white/50">
+                {debouncedQuery ? `Результаты по «${debouncedQuery}»` : 'Участники сообщества'}
               </span>
-            </div>
 
-            <div className="flex flex-wrap gap-2">
-              {realTags.map(({ tag, count }) => {
-                const isActive = activeTag === tag
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => handlePickTag(tag)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
-                      isActive
-                        ? 'bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)] shadow-sm'
-                        : 'bg-[var(--bg-elev)] hover:bg-[var(--bg-hover)] text-[var(--text)] border-[var(--border)]'
-                    }`}
-                  >
-                    <span>{tag}</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                        isActive ? 'bg-black/20 text-white' : 'bg-[var(--surface2)] text-[var(--text-2)]'
+              <div className="inline-flex items-center p-0.5 rounded-full bg-[#0a0a0d] border border-white/[0.08]">
+                {(
+                  [
+                    { id: 'all', label: 'Все' },
+                    { id: 'friends', label: 'Друзья' },
+                  ] as Array<{ id: ExplorePeopleFilter; label: string }>
+                ).map((pf) => {
+                  const active = peopleFilter === pf.id
+                  return (
+                    <button
+                      key={pf.id}
+                      type="button"
+                      onClick={() => {
+                        playClick(soundEnabled)
+                        setPeopleFilter(pf.id)
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                        active ? 'bg-[#d76737] text-black' : 'text-white/60 hover:text-white'
                       }`}
                     >
-                      {count}
-                    </span>
-                  </button>
-                )
-              })}
+                      {pf.label}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
+
+            {loading && !hasLoaded ? (
+              <div data-testid="explore-skeleton" className="flex flex-col gap-2">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-16 rounded-2xl bg-[#0a0a0d] border border-white/[0.08] animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : visiblePeople.length === 0 ? (
+              <div className="p-8 text-center rounded-2xl bg-[#0a0a0d] border border-white/[0.08]">
+                <Users size={24} className="mx-auto text-white/30 mb-2" />
+                <p className="font-bold text-sm text-white">Участники не найдены</p>
+                <p className="text-xs text-white/50 mt-1">
+                  {debouncedQuery
+                    ? `По запросу «${debouncedQuery}» никого не найдено`
+                    : 'Переключи фильтр на «Все» или попробуй поиск по нику'}
+                </p>
+              </div>
+            ) : (
+              <ul className="flex flex-col divide-y divide-white/[0.08] bg-[#0a0a0d] rounded-2xl border border-white/[0.08] overflow-hidden">
+                {visiblePeople.map((user) => {
+                  const isFollowing = followingIds.includes(user.id) || Boolean(user.isFollowing)
+                  return (
+                    <li
+                      key={user.id}
+                      className="px-3 sm:px-3.5 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3 hover:bg-white/[0.03] transition-colors min-w-0"
+                    >
+                      <button
+                        type="button"
+                        className="flex items-center gap-2.5 sm:gap-3 text-left min-w-0 flex-1 cursor-pointer"
+                        onClick={() => onNavigate('profile', user.isMe ? null : user.id)}
+                      >
+                        <CommunityAvatar
+                          user={{
+                            initials: getInitials(user.displayName, user.username),
+                            avatarColor: user.avatarColor || '#d76737',
+                            verified: user.verified,
+                            avatarUrl: user.avatarUrl || '',
+                            name: user.displayName,
+                            username: user.username,
+                          }}
+                          size={38}
+                          ring={isFollowing}
+                          showVerified={false}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-bold text-[13.5px] sm:text-[14px] text-white flex items-center gap-1 min-w-0">
+                            <span className="truncate">{user.displayName}</span>
+                            {user.verified && <VerifiedBadge size="xs" />}
+                            {user.isMe && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#d76737]/20 text-[#d76737] font-semibold shrink-0">
+                                ты
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-[11.5px] sm:text-xs text-white/50 truncate">
+                            @{user.username}
+                            {!user.isPrivate && user.city ? (
+                              <span className="hidden sm:inline"> · {user.city}</span>
+                            ) : null}
+                            {!user.isPrivate && !user.streakHidden && user.streak > 0
+                              ? ` · 🔥 ${user.streak}`
+                              : ''}
+                          </p>
+                        </div>
+                      </button>
+
+                      {!user.isMe && (() => {
+                        const isMutual = friendIdsSet.has(user.id) || user.isMutualFriend
+                        const reqInfo = resolvePeerMessageRequestStatus(
+                          msgRequests,
+                          user.id,
+                          state.blockedUserIds
+                        )
+                        const dmPerm = canMessageUser({
+                          viewerId: currentUid,
+                          targetProfile: {
+                            id: user.id,
+                            allow_messages_from: user.allowMessagesFrom,
+                          },
+                          isMutualFriend: isMutual,
+                          messageRequestStatus: reqInfo.status,
+                          isBlocked: reqInfo.isBlocked,
+                        })
+                        return (
+                          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openMessageOrRequest(user)}
+                              className={`min-h-[30px] sm:min-h-[32px] px-2.5 sm:px-3 rounded-full text-[11px] sm:text-xs font-bold transition-all cursor-pointer select-none whitespace-nowrap ${
+                                dmPerm.allowed
+                                  ? 'bg-[#d76737] text-black hover:bg-[#e0784b]'
+                                  : dmPerm.pending
+                                    ? 'border border-white/[0.14] bg-white/[0.04] text-white/65'
+                                    : 'border border-[#d76737]/45 text-[#f28b5e] hover:bg-[#d76737]/15'
+                              }`}
+                            >
+                              {dmPerm.allowed
+                                ? 'Написать'
+                                : dmPerm.pending
+                                  ? 'Отправлен'
+                                  : 'Запрос'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleFollow(user)}
+                              className={`min-h-[30px] sm:min-h-[32px] px-2.5 sm:px-3 rounded-full text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center flex-none select-none cursor-pointer whitespace-nowrap ${
+                                isFollowing
+                                  ? 'border border-white/[0.18] text-white hover:border-red-500 hover:text-red-400 hover:bg-red-500/10'
+                                  : 'bg-white text-black hover:bg-white/90'
+                              }`}
+                            >
+                              {isFollowing ? 'Читаю' : 'Читать'}
+                            </button>
+                          </div>
+                        )
+                      })()}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </section>
         )}
 
-        {/* Search Results Mode */}
-        {hasQuery && (
-          <div className="flex flex-col gap-5">
-            <div className="flex items-center justify-between text-xs text-[var(--muted)] pb-2 border-b border-[var(--line)]">
-              <span>
-                Результаты поиска по запросу «<b>{query.trim()}</b>»: найдено <b>{totalFound}</b>
-              </span>
-              <button
-                type="button"
-                className="font-bold text-[var(--accent)] hover:underline"
-                onClick={clearQuery}
-              >
-                Очистить
-              </button>
-            </div>
-
-            {totalFound === 0 && !loading && (
-              <div className="p-8 text-center rounded-2xl bg-[var(--bg-elev)] border border-[var(--line)]">
-                <p className="font-bold text-[15px] text-[var(--text)]">Участники не найдены</p>
-                <p className="text-[13px] text-[var(--muted)] font-normal mt-1">
-                  По запросу «{query.trim()}» участников не найдено.
-                </p>
+        {/* Вкладка «Записи» (строго 1 колонка, ультра-компактные карточки) */}
+        {tab === 'posts' && (
+          <section
+            data-testid="explore-posts-section"
+            className="flex flex-col gap-2.5 pt-1 min-w-0"
+            aria-label="Записи сообщества"
+          >
+            {loading && !hasLoaded ? (
+              <div data-testid="explore-posts-skeleton" className="flex flex-col gap-2.5">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-28 rounded-2xl bg-[#0a0a0d] border border-white/[0.08] animate-pulse"
+                  />
+                ))}
               </div>
-            )}
-
-            {/* Matching Real Tags */}
-            {matchingTags.length > 0 && (
-              <section className="flex flex-col gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-2)] flex items-center gap-1.5">
-                  <Hash size={13} /> Подходящие теги
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {matchingTags.map((t) => (
-                    <button
-                      key={t.tag}
-                      type="button"
-                      onClick={() => handlePickTag(t.tag)}
-                      className="px-3 py-1 rounded-full text-xs font-bold bg-[var(--bg-elev)] border border-[var(--line)] hover:border-[var(--accent)] text-[var(--text)] flex items-center gap-1.5"
-                    >
-                      <span>{t.tag}</span>
-                      <span className="text-[10px] text-[var(--muted)] font-normal">({t.count})</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Matching Users from Supabase */}
-            {communityUsers.length > 0 && (
-              <section className="flex flex-col gap-2" aria-label="Пользователи из базы данных">
-                <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-2)] flex items-center gap-1.5">
-                  <Users size={13} /> Пользователи ({communityUsers.length})
-                </span>
-                <ul className="flex flex-col divide-y divide-[var(--line)] bg-[var(--bg-elev)] rounded-2xl border border-[var(--line)] overflow-hidden">
-                  {communityUsers.map((user) => {
-                    const isFollowing = followingIds.includes(user.id)
-                    return (
-                      <li
-                        key={user.id}
-                        className="p-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-hover)] transition-colors"
-                      >
-                        <button
-                          type="button"
-                          className="flex items-center gap-3 text-left min-w-0 flex-1"
-                          onClick={() => {
-                            if (user.isMe) {
-                              onNavigate('profile', null)
-                            } else {
-                              onNavigate('profile', user.id)
-                            }
-                          }}
-                        >
-                          <CommunityAvatar user={user} size={42} ring={isFollowing} showVerified={false} />
-                          <div className="min-w-0">
-                            <p className="font-bold text-[14px] text-[var(--text)] flex items-center gap-1.5 min-w-0">
-                              <span className="truncate">{user.name}</span>
-                              {user.verified && <VerifiedBadge size="xs" />}
-                              {user.isMe && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold shrink-0">
-                                  ты
-                                </span>
-                              )}
-                            </p>
-                            <p className="text-[13px] text-[var(--muted)] font-normal truncate">
-                              @{user.username} {user.city ? `· ${user.city}` : ''} {user.streak > 0 ? `· 🔥 ${user.streak}` : ''}
-                            </p>
-                          </div>
-                        </button>
-
-                        {!user.isMe && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleFollow(user)}
-                            className={`min-h-[34px] px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1 flex-none select-none ${
-                              isFollowing
-                                ? 'border border-[#536471] text-white hover:border-red-500 hover:text-red-500 hover:bg-red-500/10'
-                                : 'bg-white text-black hover:bg-white/90'
-                            }`}
-                          >
-                            {isFollowing ? 'Читаю' : 'Читать'}
-                          </button>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              </section>
-            )}
-
-            {/* Matching Diary Days */}
-            {ownResults.length > 0 && (
-              <section className="flex flex-col gap-3">
-                <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-2)] flex items-center gap-1.5">
-                  <Flame size={13} className="text-[#ff6b35]" /> Записи летописи ({ownResults.length})
-                </span>
-                <div className="flex flex-col gap-4">
-                  {ownResults.map((day) => (
-                    <DayCard
-                      key={day.id}
-                      day={day}
-                      onLightbox={onLightbox}
-                      onNotify={onNotify}
-                      onEdit={onEditDay}
-                      onOpenProfile={(targetUid) => onNavigate('profile', targetUid ?? null)}
-                      soundEnabled={soundEnabled}
-                    />
-                  ))}
-                </div>
-              </section>
-            )}
-          </div>
-        )}
-
-        {/* Default View Mode (когда строка поиска пуста) */}
-        {!hasQuery && (
-          <div className="flex flex-col gap-6">
-            {/* Tag Filtered Results (если выбран конкретный тег) */}
-            {activeTag && ownResults.length > 0 && (
-              <section className="flex flex-col gap-3">
-                <div className="flex flex-col gap-4">
-                  {ownResults.map((day) => (
-                    <DayCard
-                      key={day.id}
-                      day={day}
-                      onLightbox={onLightbox}
-                      onNotify={onNotify}
-                      onEdit={onEditDay}
-                      onOpenProfile={(targetUid) => onNavigate('profile', targetUid ?? null)}
-                      soundEnabled={soundEnabled}
-                    />
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Real Registered Users List from Supabase */}
-            <section className="flex flex-col gap-3" aria-label="Участники Winlog">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-extrabold text-[var(--text)] flex items-center gap-2">
-                    <Users size={16} className="text-[var(--accent)]" />
-                    Зарегистрированные участники
-                  </h2>
-                  <p className="text-xs text-[var(--text-2)] mt-0.5">
-                    Люди и сообщества, которые держат свой огонь каждый день
-                  </p>
-                </div>
-                {communityUsers.length > 0 && (
-                  <span className="text-xs font-bold text-[var(--text-2)] px-2.5 py-1 rounded-full bg-[var(--bg-elev)] border border-[var(--border)]">
-                    {communityUsers.length} друзей
-                  </span>
+            ) : searchData.posts.length === 0 ? (
+              <div className="rounded-2xl bg-[#0a0a0d] border border-white/[0.08] p-8 text-center">
+                <Flame size={24} className="mx-auto text-white/30 mb-2" />
+                <p className="text-sm font-bold text-white">Записи не найдены</p>
+                <p className="text-xs text-white/50 mt-1">
+                  Попробуй другую тему или измени параметры в «Фильтрах»
+                </p>
+                {(hasActiveFilters || activeTopic || debouncedQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClick(soundEnabled)
+                      setQuery('')
+                      setDebouncedQuery('')
+                      handleResetFilters()
+                    }}
+                    className="mt-3 min-h-[34px] px-4 rounded-full bg-[#d76737] text-black text-xs font-bold cursor-pointer"
+                  >
+                    Сбросить фильтры
+                  </button>
                 )}
               </div>
-
-              {loading && communityUsers.length === 0 ? (
-                <div className="p-8 text-center rounded-3xl bg-[var(--bg-elev)] border border-[var(--border)] animate-pulse">
-                  <div className="w-8 h-8 rounded-full bg-[var(--border)] mx-auto mb-2" />
-                  <div className="h-4 w-32 bg-[var(--border)] rounded mx-auto mb-2" />
-                  <div className="h-3 w-48 bg-[var(--border)] rounded mx-auto" />
+            ) : (
+              <>
+                <div className="flex flex-col gap-2.5 min-w-0">
+                  {searchData.posts.map((post) => (
+                    <ExplorePostCard
+                      key={post.id}
+                      post={post}
+                      searchQuery={debouncedQuery}
+                      onOpenAuthor={(authorId, isMe) => onNavigate('profile', isMe ? null : authorId)}
+                      onOpenDayModal={(p) => setSelectedPostModal(p)}
+                      onSelectTopic={(tid) => handlePickTopic(tid)}
+                      onLightbox={onLightbox}
+                    />
+                  ))}
                 </div>
-              ) : communityUsers.length === 0 ? (
-                <div className="p-8 text-center rounded-3xl bg-[var(--bg-elev)] border border-[var(--border)]">
-                  <Users size={28} className="mx-auto text-[var(--text-3)] mb-2" />
-                  <p className="font-bold text-[15px] text-[var(--text)]">Пока нет других участников</p>
-                  <p className="text-xs text-[var(--text-2)] mt-1 max-w-sm mx-auto">
-                    Вы — один из первых пользователей! Поделитесь ссылкой на Winlog с друзьями, чтобы они зарегистрировались.
-                  </p>
-                </div>
-              ) : (
-                <ul className="flex flex-col divide-y divide-[var(--border)] bg-[var(--bg-elev)] rounded-3xl border border-[var(--border)] overflow-hidden">
-                  {communityUsers.map((user) => {
-                    const isFollowing = followingIds.includes(user.id)
-                    return (
-                      <li
-                        key={user.id}
-                        className="p-4 flex items-center justify-between gap-3 hover:bg-[var(--bg-hover)] transition-colors"
-                      >
-                        <button
-                          type="button"
-                          className="flex items-center gap-3 text-left min-w-0 flex-1"
-                          onClick={() => {
-                            if (user.isMe) {
-                              onNavigate('profile', null)
-                            } else {
-                              onNavigate('profile', user.id)
-                            }
-                          }}
-                        >
-                          <CommunityAvatar user={user} size={44} ring={isFollowing} showVerified={false} />
-                          <div className="min-w-0">
-                            <p className="font-bold text-[15px] text-[var(--text)] flex items-center gap-1.5 min-w-0">
-                              <span className="truncate">{user.name}</span>
-                              {user.verified && <VerifiedBadge size="sm" />}
-                              {user.isMe && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold shrink-0">
-                                  ты
-                                </span>
-                              )}
-                            </p>
-                            <p className="text-xs text-[var(--text-2)] truncate mt-0.5">
-                              @{user.username} {user.city ? `· ${user.city}` : ''} {user.streak > 0 ? `· 🔥 ${user.streak}` : ''}
-                            </p>
-                            {user.bio && (
-                              <p className="text-xs text-[var(--text)] line-clamp-1 mt-1 text-zinc-400">
-                                {user.bio}
-                              </p>
-                            )}
-                          </div>
-                        </button>
 
-                        {!user.isMe && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleFollow(user)}
-                            className={`min-h-[36px] px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1 flex-none select-none ${
-                              isFollowing
-                                ? 'border border-[#536471] text-white hover:border-red-500 hover:text-red-500 hover:bg-red-500/10'
-                                : 'bg-white text-black hover:bg-white/90 active:scale-95'
-                            }`}
-                          >
-                            {isFollowing ? 'Читаю' : 'Читать'}
-                          </button>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </section>
-          </div>
+                {searchData.hasMore && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      data-testid="explore-load-more-btn"
+                      onClick={() => {
+                        playClick(soundEnabled)
+                        setLoadingMore(true)
+                        setLimit((prev) => prev + PAGE_SIZE)
+                      }}
+                      className="min-h-[36px] px-5 rounded-full bg-[#0a0a0d] hover:bg-white/[0.06] border border-white/[0.08] text-xs font-bold text-white inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      {loadingMore && <Loader2 size={13} className="animate-spin text-[#d76737]" />}
+                      <span>Показать ещё</span>
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
         )}
       </div>
+
+      {/* Модалка полного просмотра дня при клике по компактной карточке */}
+      {selectedPostModal && (
+        <ModalShell
+          title={`День #${selectedPostModal.dayNumber}`}
+          onClose={() => setSelectedPostModal(null)}
+          modalClassName="!bg-[#060608] !border !border-white/[0.12] !rounded-2xl max-w-lg"
+        >
+          <div className="flex flex-col gap-4 pt-1">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => {
+                  const p = selectedPostModal
+                  setSelectedPostModal(null)
+                  onNavigate('profile', p.author.isMe ? null : p.author.id)
+                }}
+                className="flex items-center gap-2.5 text-left min-w-0 cursor-pointer group"
+              >
+                <UserAvatar
+                  avatarUrl={selectedPostModal.author.avatar}
+                  avatarColor={selectedPostModal.author.avatarColor}
+                  displayName={selectedPostModal.author.name}
+                  username={selectedPostModal.author.username}
+                  size={36}
+                  bordered={false}
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-white truncate group-hover:text-[#d76737] flex items-center gap-1">
+                    <span>{selectedPostModal.author.name}</span>
+                    {selectedPostModal.author.verified && <VerifiedBadge size="xs" />}
+                  </p>
+                  <p className="text-xs text-white/50 truncate">@{selectedPostModal.author.username}</p>
+                </div>
+              </button>
+
+              {selectedPostModal.score !== null && selectedPostModal.score > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#d76737]/15 border border-[#d76737]/40 text-[#d76737] text-xs font-bold tabular-nums shrink-0">
+                  <Star size={12} className="fill-[#d76737]" />
+                  <span>{selectedPostModal.score.toFixed(1)} / 10</span>
+                </span>
+              )}
+            </div>
+
+            {selectedPostModal.prides.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#d76737]">
+                  Гордости дня
+                </h4>
+                <div className="rounded-xl border border-white/[0.08] bg-[#0a0a0d] divide-y divide-white/[0.06]">
+                  {selectedPostModal.prides.map((p, idx) => (
+                    <div key={idx} className="px-3.5 py-2.5 flex items-start justify-between gap-3">
+                      <p className="text-sm text-white/95 leading-relaxed break-words flex-1">
+                        <span className="text-white/40 font-semibold mr-2">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <InlineMentionText
+                          text={p.text}
+                          onOpenProfile={(targetUid) => {
+                            setSelectedPostModal(null)
+                            onNavigate('profile', targetUid ?? null)
+                          }}
+                        />
+                      </p>
+                      {typeof p.scale === 'number' && p.scale > 0 && (
+                        <span className="text-xs font-bold text-[#d76737] shrink-0 tabular-nums">
+                          ★ {p.scale}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selectedPostModal.gratitudes.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-rose-400">
+                  Благодарности
+                </h4>
+                <div className="rounded-xl border border-white/[0.08] bg-[#0a0a0d] divide-y divide-white/[0.06]">
+                  {selectedPostModal.gratitudes.map((g, idx) => (
+                    <div key={idx} className="px-3.5 py-2.5 text-sm text-white/85 leading-relaxed break-words">
+                      <span className="text-white/40 font-semibold mr-2">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <InlineMentionText
+                        text={g.text}
+                        onOpenProfile={(targetUid) => {
+                          setSelectedPostModal(null)
+                          onNavigate('profile', targetUid ?? null)
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selectedPostModal.photos.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {selectedPostModal.photos.map((url, idx) => (
+                  <button
+                    key={`${url}-${idx}`}
+                    type="button"
+                    onClick={() => onLightbox(url)}
+                    className="aspect-square rounded-xl overflow-hidden border border-white/[0.1] bg-black cursor-pointer"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={url} alt="" className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
+              {selectedPostModal.author.isMe && onSelectDay && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const num = selectedPostModal.dayNumber
+                    setSelectedPostModal(null)
+                    onSelectDay(num)
+                  }}
+                  className="min-h-[36px] px-4 rounded-full bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.1] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Открыть в ленте</span>
+                  <ArrowUpRight size={13} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const p = selectedPostModal
+                  setSelectedPostModal(null)
+                  onNavigate('profile', p.author.isMe ? null : p.author.id)
+                }}
+                className="min-h-[36px] px-4 rounded-full bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.1] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <UserIcon size={13} />
+                <span>Профиль</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPostModal(null)}
+                className="min-h-[36px] px-4 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-xs font-bold cursor-pointer"
+              >
+                Закрыть
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
+
+      {/* Модалка запроса на переписку */}
+      <MessageRequestModal
+        isOpen={Boolean(requestTarget)}
+        targetUser={requestTarget?.user ?? null}
+        existingStatus={requestTarget?.status}
+        isBlocked={requestTarget?.isBlocked}
+        onClose={() => setRequestTarget(null)}
+        onOpenDirectChat={(uid) => {
+          startChatWithFriend(uid)
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('ogonek:navigate-view', { detail: { view: 'messages', chatId: uid } })
+            )
+          } else {
+            onNavigate('messages')
+          }
+        }}
+        onNotify={onNotify}
+        soundEnabled={soundEnabled}
+      />
     </div>
   )
 }

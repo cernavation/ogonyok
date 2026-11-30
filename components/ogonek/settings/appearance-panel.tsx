@@ -1,21 +1,17 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import React from 'react'
 import {
   Check,
-  LayoutGrid,
-  Moon,
   Palette,
-  Pipette,
   RotateCcw,
-  Sun,
-  SunDim,
+  Sparkles,
   Type,
   Volume2,
+  VolumeX,
 } from 'lucide-react'
 import {
   ACCENT_PRESETS,
-  FEED_DENSITY_PRESETS,
   FONT_SCALE_PRESETS,
   THEME_PRESETS,
 } from '@/lib/ogonek/appearance'
@@ -46,62 +42,10 @@ type Props = {
   onNotify: (msg: string) => void
 }
 
-const THEME_ICONS: Record<ThemeMode, typeof Moon> = {
-  'x-black': Moon,
-  'apple-light': Sun,
-  dim: SunDim,
-}
-
-function HexColorInput({
-  currentAccent,
-  onSetAccent,
-}: {
-  currentAccent: string
-  onSetAccent: (val: any) => void
-}) {
-  const [localHex, setLocalHex] = useState(currentAccent.startsWith('#') ? currentAccent : '')
-
-  useEffect(() => {
-    if (currentAccent.startsWith('#')) {
-      setLocalHex(currentAccent)
-    }
-  }, [currentAccent])
-
-  return (
-    <input
-      type="text"
-      value={localHex}
-      placeholder="#d76737"
-      onChange={(e) => {
-        const val = e.target.value
-        setLocalHex(val)
-        const clean = val.trim()
-        if (/^#[0-9a-fA-F]{6}$/.test(clean)) {
-          onSetAccent(clean)
-        }
-      }}
-      onBlur={() => {
-        const clean = localHex.trim()
-        if (/^#[0-9a-fA-F]{6}$/.test(clean)) {
-          onSetAccent(clean)
-        } else if (!clean) {
-          setLocalHex('')
-        } else if (currentAccent.startsWith('#')) {
-          setLocalHex(currentAccent)
-        }
-      }}
-      className="w-24 h-8 px-2.5 text-xs font-mono font-bold rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] outline-none focus:border-[var(--accent)]"
-      maxLength={7}
-      aria-label="HEX код акцента"
-    />
-  )
-}
-
 export function AppearancePanel({
   theme,
   accent,
   fontScale,
-  feedDensity = 'cozy',
   soundEnabled,
   subscriptionTier,
   subscriptionExpiresAt,
@@ -109,265 +53,238 @@ export function AppearancePanel({
   onSetTheme,
   onSetAccent,
   onSetFontScale,
-  onSetFeedDensity,
   onSetSoundEnabled,
   onResetAppearance,
   onNotify,
 }: Props) {
-  const isUltra = normalizeTier(subscriptionTier, subscriptionExpiresAt, subscriptionUsername) === 'ultra'
+  const effectiveTier = normalizeTier(
+    subscriptionTier,
+    subscriptionExpiresAt,
+    subscriptionUsername
+  )
+  const isUltra = effectiveTier === 'ultra'
 
   return (
-    <div className="flex flex-col gap-5 p-4 sm:p-5" aria-label="Настройки внешнего вида">
-      {/* ── 1. Тема оформления ───────────────────────────────────────────── */}
-      <div className="flex flex-col gap-3">
-        <div>
-          <h3 className="text-[15px] font-bold text-[var(--text)] flex items-center gap-2">
-            <Moon size={16} className="text-[var(--accent)]" /> Тема оформления
+    <div className="p-4 sm:p-5 flex flex-col gap-5">
+      {/* 1. Тема оформления */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <div className="mb-3">
+          <h3 className="text-[14px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+            <Palette size={15} className="text-[#d76737]" />
+            <span>Тема интерфейса</span>
           </h3>
-          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-            Тёмная X Black, Dim или светлая Apple Light
+          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+            Тёмная (AMOLED), Сумеречная (графит) или чистая Светлая.
           </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Тема оформления">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {THEME_PRESETS.map((t) => {
-            const Icon = THEME_ICONS[t.id]
             const active = theme === t.id
             return (
               <button
                 key={t.id}
                 type="button"
-                role="radio"
-                aria-checked={active}
                 onClick={() => {
-                  onSetTheme(t.id)
                   playClick(soundEnabled)
+                  onSetTheme(t.id)
+                  onNotify(`Тема: ${t.label}`)
                 }}
-                className={`flex flex-col items-center justify-center p-3 rounded-2xl border text-center transition-all ${
+                className={`flex flex-col gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${
                   active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)] shadow-sm'
-                    : 'border-[var(--border)] bg-[var(--bg-elev)] text-[var(--text-2)] hover:border-[var(--border-strong)]'
+                    ? 'border-[#d76737] bg-[#d76737]/10'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)]'
                 }`}
               >
-                <Icon size={20} className={active ? 'text-[var(--accent)]' : ''} />
-                <span className="text-[12px] font-bold mt-1.5">{t.label}</span>
-                <span className="text-[10px] text-[var(--text-3)]">{t.code}</span>
+                <div
+                  className="w-full h-11 rounded-lg border flex items-center justify-between px-2.5"
+                  style={{
+                    backgroundColor: t.preview.bg,
+                    borderColor: t.preview.line,
+                    color: t.preview.text,
+                  }}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full"
+                      style={{ backgroundColor: '#d76737' }}
+                    />
+                    <span className="text-[11px] font-bold">Aa</span>
+                  </div>
+                  <div
+                    className="h-3 w-10 rounded-full"
+                    style={{ backgroundColor: t.preview.surface }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-bold text-[var(--text-primary)] truncate">
+                      {t.label}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                      {t.hint}
+                    </div>
+                  </div>
+                  {active && (
+                    <span className="w-5 h-5 rounded-full bg-[#d76737] text-black flex items-center justify-center shrink-0">
+                      <Check size={12} strokeWidth={3} />
+                    </span>
+                  )}
+                </div>
               </button>
             )
           })}
         </div>
       </div>
 
-      {/* ── 2. Акцентный цвет (доступно только на Ultra) ─────────────── */}
-      {isUltra && (
-        <div className="flex flex-col gap-3 pt-3 border-t border-[var(--border)]">
-          <div>
-            <h3 className="text-[15px] font-bold text-[var(--text)] flex items-center gap-2">
-              <Palette size={16} className="text-[var(--accent)]" /> Акцентный цвет
-            </h3>
-            <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-              Главный цвет кнопок, бейджей и активных элементов интерфейса
-            </p>
-          </div>
-
-          {/* 6 Пресетов */}
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2" role="radiogroup" aria-label="Акцентный цвет">
-            {ACCENT_PRESETS.map((a) => {
-              const active = accent === a.id
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => {
-                    onSetAccent(a.id)
-                    playClick(soundEnabled)
-                  }}
-                  className={`flex flex-col items-center justify-center p-2.5 rounded-2xl border text-center transition-all ${
-                    active
-                      ? 'border-[var(--text)] bg-[var(--bg-elev)] shadow-sm'
-                      : 'border-[var(--border)] bg-[var(--bg-elev)]/50 hover:border-[var(--border-strong)]'
-                  }`}
-                >
-                  <span
-                    className="w-5 h-5 rounded-full shadow-sm mb-1"
-                    style={{ background: a.color }}
-                  />
-                  <span className="text-[12px] font-semibold text-[var(--text)] text-center w-full break-words">
-                    {a.label}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-
-          {/* Выбор своего цвета (Color Picker) */}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-[var(--bg-elev)]/60 border border-[var(--border)] mt-1">
-            <div className="flex items-center gap-2.5">
-              <div className="relative">
-                <input
-                  type="color"
-                  id="settings-custom-color-picker"
-                  value={accent.startsWith('#') ? accent : '#d76737'}
-                  onChange={(e) => {
-                    onSetAccent(e.target.value as any)
-                  }}
-                  className="w-9 h-9 rounded-full cursor-pointer opacity-0 absolute inset-0 z-10"
-                  aria-label="Выбрать свой цвет"
-                />
-                <div
-                  className="w-9 h-9 rounded-full border-2 border-white/20 shadow-sm flex items-center justify-center transition-transform hover:scale-105"
-                  style={{
-                    background: accent.startsWith('#') ? accent : 'var(--accent)',
-                  }}
-                >
-                  <Pipette size={14} className="text-black drop-shadow" />
-                </div>
-              </div>
-              <div>
-                <p className="text-[13px] font-bold text-[var(--text)] flex items-center gap-1.5">
-                  <span>Свой цвет (HEX)</span>
-                </p>
-                <p className="text-[12px] text-[var(--text-2)]">
-                  {accent.startsWith('#') ? accent.toUpperCase() : 'Выбери любой оттенок'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <HexColorInput
-                currentAccent={accent}
-                onSetAccent={(val) => {
-                  onSetAccent(val)
-                }}
-              />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── 3. Размер шрифта ────────────────────────────────────────────── */}
-      <div className="flex flex-col gap-3 pt-3 border-t border-[var(--border)]">
-        <div>
-          <h3 className="text-[15px] font-bold text-[var(--text)] flex items-center gap-2">
-            <Type size={16} className="text-[var(--accent)]" /> Размер шрифта
+      {/* 2. Размер текста записей, комментариев и чатов */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <div className="mb-3">
+          <h3 className="text-[14px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+            <Type size={15} className="text-[#d76737]" />
+            <span>Размер шрифта</span>
           </h3>
-          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-            Масштабирование текста и пропорций интерфейса
+          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+            Масштабирует текст записей, комментариев и сообщений без искажения бокового меню.
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Размер шрифта">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {FONT_SCALE_PRESETS.map((f) => {
             const active = fontScale === f.id
             return (
               <button
                 key={f.id}
                 type="button"
-                role="radio"
-                aria-checked={active}
                 onClick={() => {
+                  playClick(soundEnabled)
                   onSetFontScale(f.id)
-                  playClick(soundEnabled)
+                  onNotify(`Размер текста: ${f.label}`)
                 }}
-                className={`p-2.5 rounded-xl border text-center text-[13px] font-semibold transition-all ${
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                   active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--bg-elev)] text-[var(--text-2)]'
+                    ? 'bg-[#d76737] border-[#d76737] text-black'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                 }`}
               >
-                {f.label}
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[13px] font-bold">{f.label}</span>
+                  {active && <Check size={13} className="text-black shrink-0" strokeWidth={2.8} />}
+                </div>
+                <div
+                  className={`text-[11px] mt-0.5 ${
+                    active ? 'text-black/80 font-medium' : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {Math.round(f.scale * 100)}% текста
+                </div>
               </button>
             )
           })}
         </div>
       </div>
 
-      {/* ── 4. Плотность ленты ───────────────────────────────────────────── */}
-      <div className="flex flex-col gap-3 pt-3 border-t border-[var(--border)]">
-        <div>
-          <h3 className="text-[15px] font-bold text-[var(--text)] flex items-center gap-2">
-            <LayoutGrid size={16} className="text-[var(--accent)]" /> Плотность ленты
-          </h3>
-          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-            Отступы между записями в хронике и ленте друзей
-          </p>
-        </div>
+      {/* 3. Акцентный цвет — строго ТОЛЬКО при tier === 'ultra' */}
+      {isUltra && (
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+          <div className="mb-3">
+            <h3 className="text-[14px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <Sparkles size={15} className="text-[#d76737]" />
+              <span>Акцентный цвет</span>
+            </h3>
+            <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+              Доступно для владельцев Winlog Ultra.
+            </p>
+          </div>
 
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Плотность ленты">
-          {FEED_DENSITY_PRESETS.map((d) => {
-            const active = feedDensity === d.id
-            return (
-              <button
-                key={d.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => {
-                  onSetFeedDensity?.(d.id)
-                  playClick(soundEnabled)
-                }}
-                className={`p-2.5 rounded-xl border text-center transition-all ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--bg-elev)] text-[var(--text-2)]'
-                }`}
-              >
-                <p className="text-[12px] font-bold text-[var(--text)]">{d.label}</p>
-                <p className="text-[10px] text-[var(--text-3)] leading-tight break-words mt-0.5">{d.hint}</p>
-              </button>
-            )
-          })}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {ACCENT_PRESETS.map((a) => {
+              const active = accent === a.id
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => {
+                    playClick(soundEnabled)
+                    onSetAccent(a.id)
+                    onNotify(`Акцент: ${a.label}`)
+                  }}
+                  className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-all cursor-pointer ${
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-4 h-4 rounded-full shrink-0 border border-black/15"
+                      style={{ backgroundColor: a.color }}
+                    />
+                    <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                      {a.label}
+                    </span>
+                  </span>
+                  {active && <Check size={13} className="text-[var(--accent)] shrink-0" />}
+                </button>
+              )
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* ── 5. Тактильные звуки ─────────────────────────────────────────── */}
-      <div className="flex items-center justify-between pt-3 border-t border-[var(--border)]">
-        <div>
-          <h3 className="text-[15px] font-bold text-[var(--text)] flex items-center gap-2">
-            <Volume2 size={16} className="text-[var(--accent)]" /> Тактильный отклик
-          </h3>
-          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-            Звуковые щелчки при нажатии на кнопки и переключатели
-          </p>
+      {/* 4. Тактильный отклик (звуки) */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
+            {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </div>
+          <div className="min-w-0">
+            <div className="text-[14px] font-bold text-[var(--text-primary)]">
+              Тактильный отклик (звуки)
+            </div>
+            <div className="text-[12px] text-[var(--text-secondary)] truncate">
+              Мягкие звуковые сигналы при действиях в интерфейсе
+            </div>
+          </div>
         </div>
 
         <button
           type="button"
           role="switch"
           aria-checked={soundEnabled}
-          aria-label="Включить тактильный отклик"
+          aria-label="Тактильный отклик (звуки)"
           onClick={() => {
             const next = !soundEnabled
             onSetSoundEnabled(next)
-            if (next) playClick(true)
+            if (next) playSuccess(true)
+            onNotify(next ? 'Звуковой отклик включён' : 'Звуковой отклик отключён')
           }}
-          className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-0.5 shrink-0 ${
-            soundEnabled ? 'bg-[var(--accent)]' : 'bg-zinc-800'
+          className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-0.5 shrink-0 cursor-pointer ${
+            soundEnabled ? 'bg-[#d76737]' : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
           }`}
         >
           <span
-            className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
-              soundEnabled ? 'translate-x-5' : 'translate-x-0'
+            className={`w-5 h-5 rounded-full transition-transform ${
+              soundEnabled ? 'translate-x-5 bg-black' : 'translate-x-0 bg-[var(--text-secondary)]'
             }`}
           />
         </button>
       </div>
 
-      {/* ── Сброс внешнего вида ─────────────────────────────────────────── */}
-      <div className="pt-2 flex justify-end border-t border-[var(--border)]">
+      {/* Сброс оформления */}
+      <div className="flex justify-end">
         <button
           type="button"
           onClick={() => {
+            playClick(soundEnabled)
             onResetAppearance()
-            playSuccess(soundEnabled)
             onNotify('Внешний вид сброшен к стандартному')
           }}
-          className="px-4 py-2 rounded-full border border-[var(--border)] text-xs font-bold text-[var(--text-2)] hover:text-[var(--text)] hover:border-[var(--border-strong)] transition-colors flex items-center gap-1.5"
+          className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors px-3 py-1.5 rounded-full hover:bg-[var(--bg-hover)] cursor-pointer"
         >
           <RotateCcw size={13} />
-          <span>Сбросить оформление</span>
+          <span>Сбросить к стандартному</span>
         </button>
       </div>
     </div>

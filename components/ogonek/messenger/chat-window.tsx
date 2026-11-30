@@ -8,7 +8,6 @@ import {
   Flame,
   Info,
   MoreVertical,
-  Phone,
   Pin,
   PinOff,
   Search,
@@ -21,6 +20,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { FriendDetailModal } from '../friend-detail-modal'
 
 import { FRIEND_PROFILES, getFriend } from '@/lib/ogonek/friends'
+import { canMessageUser, resolveWhoCanSeeOnline } from '@/lib/ogonek/privacy'
+import {
+  resolvePeerMessageRequestStatus,
+  useMessageRequests,
+} from '@/lib/ogonek/message-requests-client'
+import { MessageRequestModal } from './message-request-modal'
+import { getCachedProfileSync, getProfile, type ProfileRecord } from '@/lib/supabase/api'
 import { usePresenceSnapshot, useUserPresenceStatus } from '@/lib/supabase/presence'
 import {
   chatDayKey,
@@ -226,9 +232,57 @@ export function ChatWindow({ friendId, onNotify, onBack, soundEnabled = true }: 
   const resolveChar = (emojiId: string) => resolveEmojiChar(emojiId, state.customEmojis)
 
   const presenceSnap = usePresenceSnapshot()
+  const currentUserId = state.auth?.activeAccountId || null
+  const isMutualFriend = Boolean(!isGroup && !isPridayChat(friendId) && (state.friendIds ?? []).includes(friendId))
+  const msgRequests = useMessageRequests(currentUserId)
+  const [requestModalOpen, setRequestModalOpen] = useState(false)
+  const [peerProfile, setPeerProfile] = useState<ProfileRecord | null>(() =>
+    !isGroup && !isPridayChat(friendId) ? getCachedProfileSync(friendId) : null
+  )
+  useEffect(() => {
+    if (isGroup || isPridayChat(friendId)) {
+      setPeerProfile(null)
+      return
+    }
+    let cancelled = false
+    const cached = getCachedProfileSync(friendId)
+    if (cached) setPeerProfile(cached)
+    void getProfile(friendId).then((prof) => {
+      if (!cancelled && prof) setPeerProfile(prof)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [friendId, isGroup])
+
+  const reqInfo = resolvePeerMessageRequestStatus(msgRequests, friendId, state.blockedUserIds)
+
+  const dmPermission = useMemo(() => {
+    if (isGroup || isPridayChat(friendId)) {
+      return {
+        allowed: true as const,
+        canRequest: false as const,
+        mode: 'direct' as const,
+        policy: 'everyone' as const,
+      }
+    }
+    return canMessageUser({
+      viewerId: currentUserId,
+      targetProfile: peerProfile,
+      isMutualFriend,
+      messageRequestStatus: reqInfo.status,
+      isBlocked: reqInfo.isBlocked,
+    })
+  }, [currentUserId, friendId, isGroup, isMutualFriend, peerProfile, reqInfo.status, reqInfo.isBlocked])
+
   const peerStatus = useUserPresenceStatus(
     !isGroup && !isPridayChat(friendId) ? friendId : null,
-    friend?.lastSeenAt ?? null
+    peerProfile?.last_seen_at ?? friend?.lastSeenAt ?? null,
+    {
+      viewerId: currentUserId,
+      isMutualFriend,
+      whoCanSeeOnline: resolveWhoCanSeeOnline(peerProfile),
+    }
   )
   const groupMemberIds = thread?.groupMeta?.memberIds ?? []
   const groupMemberCount = groupMemberIds.length > 0 ? groupMemberIds.length : 1
@@ -252,6 +306,10 @@ export function ChatWindow({ friendId, onNotify, onBack, soundEnabled = true }: 
       media?: ChatMessageMedia | null
     }
   ) => {
+    if (!dmPermission.allowed) {
+      onNotify(dmPermission.reason || 'Пользователь ограничил получение личных сообщений')
+      return
+    }
     const created = sendChatMessage(friendId, text, attachment, extra)
     if (created) {
       playSuccess(soundEnabled)
@@ -681,6 +739,25 @@ export function ChatWindow({ friendId, onNotify, onBack, soundEnabled = true }: 
           }}
           soundEnabled={soundEnabled}
         />
+      ) : !dmPermission.allowed ? (
+        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+          <span>
+            {dmPermission.blocked
+              ? 'Пользователь недоступен'
+              : dmPermission.pending
+              ? 'Запрос отправлен · ждём ответа'
+              : dmPermission.reason || 'У пользователя ограничены входящие сообщения — отправь запрос на переписку.'}
+          </span>
+          {!dmPermission.blocked && !dmPermission.pending && (
+            <button
+              type="button"
+              onClick={() => setRequestModalOpen(true)}
+              className="shrink-0 h-8 px-3.5 rounded-full bg-[#d76737] hover:bg-[#e17445] text-black font-bold text-xs cursor-pointer transition-colors"
+            >
+              Запрос на переписку
+            </button>
+          )}
+        </div>
       ) : (
         <ChatComposer
           friendName={title.split(/\s+/)[0] ?? title}
@@ -754,6 +831,27 @@ export function ChatWindow({ friendId, onNotify, onBack, soundEnabled = true }: 
           onClose={() => setGroupModalOpen(false)}
           soundEnabled={soundEnabled}
           onNotify={onNotify}
+        />
+      )}
+
+      {/* Модальное окно запроса на переписку */}
+      {!isGroup && !isPridayChat(friendId) && (
+        <MessageRequestModal
+          isOpen={requestModalOpen}
+          targetUser={{
+            id: friendId,
+            name: title,
+            username: peerProfile?.username || friend?.username || '',
+            avatarUrl: peerProfile?.avatar_image || peerProfile?.avatar_url || friend?.avatarUrl || null,
+            avatarColor: peerProfile?.avatar_color || friend?.avatarColor || '#d76737',
+            verified: Boolean(peerProfile?.verified ?? friend?.verified),
+          }}
+          existingStatus={reqInfo.status}
+          isBlocked={reqInfo.isBlocked}
+          onClose={() => setRequestModalOpen(false)}
+          onOpenDirectChat={() => setRequestModalOpen(false)}
+          onNotify={onNotify}
+          soundEnabled={soundEnabled}
         />
       )}
     </div>

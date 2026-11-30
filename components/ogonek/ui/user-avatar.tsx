@@ -39,7 +39,7 @@ export type UserAvatarProps = {
   onClick?: () => void
 }
 
-const DEFAULT_AVATAR_COLOR = '#FF5C00'
+const DEFAULT_AVATAR_COLOR = '#d76737'
 
 /**
  * Единый компонент аватара пользователя Priday.

@@ -303,7 +303,7 @@ function DayEntriesComponent({
                   <span className="text-[13px] leading-[22px] font-mono font-bold text-[var(--text-3)] flex-none w-5 text-right pt-0.5">
                     {p.num}
                   </span>
-                  <span className="flex-1 min-w-0 break-words text-[15px] leading-[22px] text-[var(--text)] tracking-[-0.015em]">
+                  <span className="flex-1 min-w-0 break-words winlog-post-text text-[var(--text-primary)] tracking-[-0.015em]">
                     <InlineMentionText text={p.text} />
                   </span>
 
@@ -439,7 +439,7 @@ function DayEntriesComponent({
                   <span className="text-[13px] leading-[22px] font-mono font-bold text-[#ff73ab]/80 flex-none w-5 text-right pt-0.5">
                     {num}
                   </span>
-                  <span className="flex-1 min-w-0 break-words text-[15px] leading-[22px] text-[var(--text)] tracking-[-0.015em]">
+                  <span className="flex-1 min-w-0 break-words winlog-post-text text-[var(--text-primary)] tracking-[-0.015em]">
                     <InlineMentionText text={text} />
                   </span>
 

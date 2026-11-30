@@ -19,6 +19,8 @@ export interface UserHubListeners {
   broadcasts: Map<string, Set<RealtimeEventHandler>>
 }
 
+let realtimeHubSeq = 0
+
 class UserRealtimeHub {
   private userId: string
   private channel: RealtimeChannel | null = null
@@ -40,10 +42,23 @@ class UserRealtimeHub {
     const supabase = getSupabase()
     if (!supabase || !this.userId) return
 
-    const channelName = `user_hub_${this.userId}`
-    this.channel = supabase.channel(channelName)
+    try {
+      if (typeof supabase.getChannels === 'function') {
+        const prefix = `realtime:user_hub_${this.userId}`
+        const stale = supabase
+          .getChannels()
+          .filter((c) => typeof c?.topic === 'string' && (c.topic === prefix || c.topic.startsWith(`${prefix}_`)))
+        for (const oldCh of stale) {
+          try {
+            void supabase.removeChannel(oldCh)
+          } catch {}
+        }
+      }
 
-    this.channel
+      const channelName = `user_hub_${this.userId}_${++realtimeHubSeq}`
+      this.channel = supabase.channel(channelName)
+
+      this.channel
       // 1. Входящие личные сообщения
       .on(
         'postgres_changes',
@@ -144,11 +159,14 @@ class UserRealtimeHub {
         }
       })
 
-    this.channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        this.isSubscribed = true
-      }
-    })
+      this.channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          this.isSubscribed = true
+        }
+      })
+    } catch (err) {
+      console.warn('[RealtimeHub] Failed to initialize channel:', err)
+    }
   }
 
   public onDirectMessage(handler: RealtimeEventHandler): () => void {

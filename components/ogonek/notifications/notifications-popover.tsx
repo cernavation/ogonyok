@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { getInitials } from '@/lib/ogonek/initials'
+import { buildChatUrl, buildFeedUrl } from '@/lib/ogonek/routes'
 import type { OgonekNotification } from '@/lib/ogonek/types'
 
 type Props = {
@@ -26,6 +27,7 @@ type Props = {
   onOpenFriends?: () => void
   onOpenChat?: (friendId: string) => void
   onNavigate?: (view: any) => void
+  badgeClassName?: string
 }
 
 function formatNotificationTime(isoStr: string): string {
@@ -58,6 +60,7 @@ export function NotificationsPopover({
   onOpenFriends,
   onOpenChat,
   onNavigate,
+  badgeClassName,
 }: Props) {
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -143,12 +146,12 @@ export function NotificationsPopover({
       const dayId = n.data?.dayId || n.data?.dayNumber
       const actorId = n.data?.actorId || null
       if (typeof window !== 'undefined' && dayId != null) {
-        const params = new URLSearchParams({
+        const feedUrl = buildFeedUrl({
           tab: targetTab,
-          highlightDay: String(dayId),
+          highlightDay: Number(dayId),
+          authorId: actorId,
         })
-        if (actorId) params.set('authorId', String(actorId))
-        window.history.pushState(null, '', `/app?${params.toString()}`)
+        window.history.pushState(null, '', feedUrl)
         onNavigate?.('home')
         setTimeout(() => {
           window.dispatchEvent(
@@ -164,6 +167,12 @@ export function NotificationsPopover({
       const peerId = n.data?.fromUserId || n.data?.friendId
       if (peerId && onOpenChat) {
         onOpenChat(peerId)
+      } else if (peerId && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('ogonek:navigate-view', {
+            detail: { view: 'messages', chatId: peerId, url: buildChatUrl(peerId) },
+          })
+        )
       } else {
         onNavigate?.('messages')
       }
@@ -187,7 +196,9 @@ export function NotificationsPopover({
         <Bell size={19} />
         {unreadCount > 0 && (
           <span
-            className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--accent,#FF6A1A)] text-white text-[10px] font-bold flex items-center justify-center shadow-sm pointer-events-none leading-none"
+            className={`absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center shadow-sm pointer-events-none leading-none ${
+              badgeClassName || 'bg-[var(--accent,#FF6A1A)] text-white'
+            }`}
             aria-label={`${unreadCount} непрочитанных уведомлений`}
           >
             {badgeText}
@@ -203,7 +214,7 @@ export function NotificationsPopover({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: -4 }}
             transition={{ duration: 0.15 }}
-            className="absolute right-0 top-full mt-2 w-[340px] sm:w-[380px] max-h-[480px] bg-[var(--surface,#16181c)]/98 backdrop-blur-xl border border-[var(--border,#2f3336)] shadow-2xl rounded-2xl z-50 flex flex-col overflow-hidden text-[var(--text)] select-none"
+            className="absolute right-0 top-full mt-2 w-[340px] sm:w-[380px] max-w-[calc(100vw-24px)] max-h-[480px] bg-[var(--surface,#16181c)]/98 backdrop-blur-xl border border-[var(--border,#2f3336)] shadow-2xl rounded-2xl z-50 flex flex-col overflow-hidden text-[var(--text)] select-none"
           >
             {/* Шапка поповера */}
             <div className="px-4 py-3 border-b border-[var(--line,#2f3336)] flex items-center justify-between shrink-0">

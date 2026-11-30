@@ -9,6 +9,10 @@
  */
 
 import {
+  extractCalendarDateKey,
+  formatLocalDateKey,
+} from './calendar-date'
+import {
   KPI_KIND_MAP,
   type KpiKindMeta,
 } from './kpi'
@@ -60,9 +64,10 @@ export function dayTime(day: Day): number {
 
 /** Ключ дня YYYY-MM-DD (локально) */
 export function dayKey(day: Day): string {
-  if (day.dateISO) return day.dateISO.slice(0, 10)
+  const extracted = extractCalendarDateKey(day.dateISO)
+  if (extracted) return extracted
   const d = new Date(dayTime(day))
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return formatLocalDateKey(d)
 }
 
 type RatingExtract = {
@@ -890,7 +895,7 @@ export function computeBestWeek(days: Day[]): BestWeekInfo {
     const monday = new Date(d)
     monday.setDate(d.getDate() - dayOfWeek)
     monday.setHours(0, 0, 0, 0)
-    const key = monday.toISOString().slice(0, 10)
+    const key = formatLocalDateKey(monday)
 
     const existing = weeksMap.get(key)
     if (existing) {

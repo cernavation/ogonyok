@@ -41,9 +41,13 @@ export function ShareCardModal({ day, authorMeta, onClose, onNotify }: ShareCard
 
   const handleCopyLink = async () => {
     try {
-      const url = typeof window !== 'undefined'
-        ? `${window.location.origin}#day-${day.id}`
-        : `https://winlog.life/#day-${day.id}`
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://winlog.life'
+      const tab = day.visibility === 'friends' || day.visibility === 'group' ? 'friends' : 'mine'
+      const path =
+        tab === 'friends'
+          ? `/feed/friends?highlightDay=${encodeURIComponent(String(day.id))}`
+          : `/feed?highlightDay=${encodeURIComponent(String(day.id))}`
+      const url = `${origin}${path}`
       if (typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(url)
         setLinkCopied(true)

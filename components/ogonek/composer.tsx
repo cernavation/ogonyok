@@ -1,6 +1,6 @@
 'use client'
 
-import { AtSign, BookmarkCheck, Briefcase, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Flame, Globe, GraduationCap, Heart, HelpCircle, ImagePlus, ListPlus, Loader2, Lock, Mic, Send, Shield, Sparkles, Star, Users, X } from 'lucide-react'
+import { AtSign, BookmarkCheck, Briefcase, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Flame, Globe, GraduationCap, Heart, HelpCircle, ImagePlus, ListPlus, Loader2, Lock, Mic, Moon, Plus, Send, Shield, Sparkles, Star, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -15,6 +15,11 @@ import {
   getLocalYesterdayDateKey,
   isFutureDateKey,
 } from '@/lib/ogonek/calendar-date'
+import {
+  findDayByDateKey,
+  getNightYesterdayHint,
+  resolveComposerDateConflict,
+} from '@/lib/ogonek/day-guards'
 import type { PrideEvaluation } from '@/lib/ogonek/evaluate-heuristic'
 import { getFriend } from '@/lib/ogonek/friends'
 import {
@@ -198,6 +203,163 @@ function getCachedComposerDraft(): ComposerDraft | null {
   }
 }
 
+type ComposerFormSnapshot = {
+  tab: Mode
+  extra: boolean
+  prides: string[]
+  gratitudes: string[]
+  preview: string | null
+  photoId: string | null
+  selectedFile: File | null
+  attachedTargets: AttachedPhotoTarget[]
+  evaluations: Record<number, PrideEvaluation>
+  ratingsAreDefault: boolean
+  dayVisibility: VisibilityLevel
+  dayGroupId: string | null
+  dayGroupName: string | undefined
+  prideVis: Record<number, VisibilityLevel>
+  prideGroupMap: Record<number, { id: string | null; name?: string }>
+  gratitudeVis: Record<number, VisibilityLevel>
+  gratitudeGroupMap: Record<number, { id: string | null; name?: string }>
+}
+
+function buildFormSnapshotFromDay(day: Day, defaultVis: VisibilityLevel): ComposerFormSnapshot {
+  const prides = Array.isArray(day.prides)
+    ? day.prides.map((p) => (p.text === '—' ? '' : p.text))
+    : []
+  while (prides.length < 6) prides.push('')
+
+  const gratitudes = Array.isArray(day.gratitudes)
+    ? day.gratitudes.map((g) => {
+        const text = typeof g === 'string' ? g : g.text
+        return text === '—' ? '' : text
+      })
+    : []
+  while (gratitudes.length < 6) gratitudes.push('')
+
+  const candidatePhoto = getDayPhotoCandidate(day)
+  const preview =
+    candidatePhoto &&
+    (candidatePhoto.startsWith('http') || candidatePhoto.startsWith('data:') || candidatePhoto.startsWith('blob:'))
+      ? candidatePhoto
+      : null
+
+  const attachedTargets: AttachedPhotoTarget[] =
+    day.attached_targets && Array.isArray(day.attached_targets)
+      ? day.attached_targets
+      : (day as any).attachedTargets && Array.isArray((day as any).attachedTargets)
+      ? (day as any).attachedTargets
+      : []
+
+  const evaluations: Record<number, PrideEvaluation> = {}
+  if (Array.isArray(day.prides)) {
+    day.prides.forEach((p, idx) => {
+      const sc =
+        typeof (p as any).score === 'number' && (p as any).score > 0
+          ? (p as any).score
+          : typeof p.scale === 'number' && p.scale > 0
+          ? p.scale
+          : 0
+      if (sc > 0) {
+        evaluations[idx] = {
+          scale: Math.max(1, Math.min(10, Math.round(sc))),
+          score: sc,
+          overcome: typeof p.overcome === 'number' ? p.overcome : 0,
+          tags: [],
+          verdict: 'Оригинальная оценка дня',
+        }
+      }
+    })
+  }
+
+  const filled = (day.prides || []).filter((p) => p.text && p.text !== '—')
+  const ratingsAreDefault = filled.length === 0 ? true : filled.every((p) => p.scale === 8 && p.overcome === 1)
+
+  const dayVisibility = day.visibility ? normalizeVisibility(day.visibility) : defaultVis
+  const prideVis: Record<number, VisibilityLevel> = {}
+  const prideGroupMap: Record<number, { id: string | null; name?: string }> = {}
+  ;(day.prides || []).forEach((p, idx) => {
+    prideVis[idx] = normalizeVisibility(p.visibility ?? day.visibility ?? defaultVis)
+    if (p.groupId) prideGroupMap[idx] = { id: p.groupId, name: p.groupName }
+  })
+
+  const gratitudeVis: Record<number, VisibilityLevel> = {}
+  const gratitudeGroupMap: Record<number, { id: string | null; name?: string }> = {}
+  ;(day.gratitudes || []).forEach((g, idx) => {
+    const vis = typeof g === 'object' && g.visibility ? g.visibility : day.visibility ?? defaultVis
+    gratitudeVis[idx] = normalizeVisibility(vis)
+    if (typeof g === 'object' && g.groupId) gratitudeGroupMap[idx] = { id: g.groupId, name: g.groupName }
+  })
+
+  return {
+    tab: 'pride',
+    extra: (day.prides?.length || 0) > 5 || (day.gratitudes?.length || 0) > 5,
+    prides,
+    gratitudes,
+    preview,
+    photoId: null,
+    selectedFile: null,
+    attachedTargets,
+    evaluations,
+    ratingsAreDefault,
+    dayVisibility,
+    dayGroupId: day.groupId ?? null,
+    dayGroupName: day.groupName,
+    prideVis: Object.keys(prideVis).length > 0 ? prideVis : { 0: defaultVis, 1: defaultVis, 2: defaultVis, 3: defaultVis, 4: defaultVis },
+    prideGroupMap,
+    gratitudeVis: Object.keys(gratitudeVis).length > 0 ? gratitudeVis : { 0: defaultVis, 1: defaultVis, 2: defaultVis, 3: defaultVis, 4: defaultVis },
+    gratitudeGroupMap,
+  }
+}
+
+function buildFormSnapshotFromDraft(
+  draft: ComposerDraft | null | undefined,
+  defaultVis: VisibilityLevel,
+  defaultGroupId: string | null = null,
+  defaultGroupTitle?: string
+): ComposerFormSnapshot {
+  const evaluations: Record<number, PrideEvaluation> = {}
+  if (draft?.evaluations) {
+    Object.entries(draft.evaluations).forEach(([k, ev]) => {
+      const idx = Number(k)
+      if (ev) {
+        evaluations[idx] = {
+          scale: ev.scale,
+          score: ev.score,
+          overcome: ev.overcome as OvercomeLevel,
+          verdict: ev.verdict || '',
+          tags: ev.tags || [],
+        }
+      }
+    })
+  }
+
+  return {
+    tab: draft?.tab || 'pride',
+    extra: draft?.extra || false,
+    prides: draft?.prides ? [...draft.prides] : ['', '', '', '', '', ''],
+    gratitudes: draft?.gratitudes ? [...draft.gratitudes] : ['', '', '', '', '', ''],
+    preview: draft?.photo || null,
+    photoId: null,
+    selectedFile: null,
+    attachedTargets:
+      draft?.attachedTargets && Array.isArray(draft.attachedTargets) ? draft.attachedTargets : [],
+    evaluations,
+    ratingsAreDefault: true,
+    dayVisibility: draft?.visibility ? normalizeVisibility(draft.visibility) : defaultVis,
+    dayGroupId: draft?.groupId ?? defaultGroupId,
+    dayGroupName: draft?.groupName ?? defaultGroupTitle,
+    prideVis: draft?.prideVisibilities
+      ? { ...draft.prideVisibilities }
+      : { 0: defaultVis, 1: defaultVis, 2: defaultVis, 3: defaultVis, 4: defaultVis },
+    prideGroupMap: {},
+    gratitudeVis: draft?.gratitudeVisibilities
+      ? { ...draft.gratitudeVisibilities }
+      : { 0: defaultVis, 1: defaultVis, 2: defaultVis, 3: defaultVis, 4: defaultVis },
+    gratitudeGroupMap: {},
+  }
+}
+
 export function Composer({
   initialDraft: passedInitialDraft,
   editingDay,
@@ -213,62 +375,66 @@ export function Composer({
 }: Props) {
   useBodyScrollLock(true)
 
+  // ── ЭТАП 9: приватность дня и каждой гордости отдельно ──────────────────
+  const { postMyStory, state: storeState } = useOgonekStore()
+  const myAvatarSrc = usePhotoUrl(storeState.profile.avatarImage)
+  const defaultVis: VisibilityLevel = storeState.privacy?.defaultDayVisibility || 'public'
+  const defaultGroupId: string | null =
+    defaultVis === 'group' ? (storeState.privacy?.defaultGroupId ?? null) : null
+  const defaultGroupTitle: string | undefined = defaultGroupId
+    ? storeState.chatThreads?.[defaultGroupId]?.groupMeta?.title
+    : undefined
+
+  const todayKey = getLocalTodayDateKey()
+  const yesterdayKey = getLocalYesterdayDateKey()
+
+  // Date picker for new days (editable by user, strictly clamped <= local today)
+  const [dateISO, setDateISO] = useState<string>(() => {
+    if (editingDay?.dateISO) return clampDateISOToToday(editingDay.dateISO)
+    if (nextDayDateISO) return clampDateISOToToday(nextDayDateISO)
+    return dateKeyToMiddayISO(getLocalTodayDateKey())
+  })
+
+  const selectedDateKey = useMemo(() => {
+    return extractCalendarDateKey(dateISO) || todayKey
+  }, [dateISO, todayKey])
+
   const initialDraft = useMemo(() => {
     return passedInitialDraft || (editingDay ? null : getCachedComposerDraft())
   }, [passedInitialDraft, editingDay])
 
-  const [tab, setTab] = useState<Mode>(() => initialDraft?.tab || 'pride')
-  const [extra, setExtra] = useState(() => {
-    if (editingDay) {
-      return (editingDay.prides?.length || 0) > 5 || (editingDay.gratitudes?.length || 0) > 5
-    }
-    return initialDraft?.extra || false
-  })
+  // Если выбранная дата уже содержит сохранённый день — автоматически переходим в режим редактирования
+  // и подгружаем существующие записи (защита от молчаливой перезаписи пустыми полями)
+  const activeEditingDay = useMemo(() => {
+    if (editingDay) return editingDay
+    return findDayByDateKey(storeState.days || [], selectedDateKey)
+  }, [editingDay, storeState.days, selectedDateKey])
+
+  const initialNewDaySnapshot = useMemo(
+    () => buildFormSnapshotFromDraft(initialDraft, defaultVis, defaultGroupId, defaultGroupTitle),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  )
+  const newDayBufferRef = useRef<ComposerFormSnapshot>(initialNewDaySnapshot)
+
+  const initialSourceDay = editingDay ?? findDayByDateKey(storeState.days || [], extractCalendarDateKey(dateISO) || todayKey)
+  const initialForm = initialSourceDay
+    ? buildFormSnapshotFromDay(initialSourceDay, defaultVis)
+    : initialNewDaySnapshot
+
+  const [tab, setTab] = useState<Mode>(() => initialForm.tab)
+  const [extra, setExtra] = useState(() => initialForm.extra)
   const [recording, setRecording] = useState<number | null>(null)
-  const [prides, setPrides] = useState<string[]>(() => {
-    if (editingDay && Array.isArray(editingDay.prides)) {
-      const texts = editingDay.prides.map((p) => (p.text === '—' ? '' : p.text))
-      while (texts.length < 6) texts.push('')
-      return texts
-    }
-    return initialDraft?.prides || ['', '', '', '', '', '']
-  })
-  const [gratitudes, setGratitudes] = useState<string[]>(() => {
-    if (editingDay && Array.isArray(editingDay.gratitudes)) {
-      const texts = editingDay.gratitudes.map((g) => {
-        const text = typeof g === 'string' ? g : g.text
-        return text === '—' ? '' : text
-      })
-      while (texts.length < 6) texts.push('')
-      return texts
-    }
-    return initialDraft?.gratitudes || ['', '', '', '', '', '']
-  })
-  const candidatePhoto = getDayPhotoCandidate(editingDay)
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [prides, setPrides] = useState<string[]>(() => initialForm.prides)
+  const [gratitudes, setGratitudes] = useState<string[]>(() => initialForm.gratitudes)
+  const candidatePhoto = getDayPhotoCandidate(activeEditingDay)
+  const [selectedFile, setSelectedFile] = useState<File | null>(() => initialForm.selectedFile)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const [preview, setPreview] = useState<string | null>(() => {
-    if (
-      candidatePhoto &&
-      (candidatePhoto.startsWith('http') || candidatePhoto.startsWith('data:') || candidatePhoto.startsWith('blob:'))
-    ) {
-      return candidatePhoto
-    }
-    return initialDraft?.photo || null
-  })
-  const [photoId, setPhotoId] = useState<string | null>(null)
-  const [attachedTargets, setAttachedTargets] = useState<AttachedPhotoTarget[]>(() => {
-    if (editingDay?.attached_targets && Array.isArray(editingDay.attached_targets)) {
-      return editingDay.attached_targets
-    }
-    if ((editingDay as any)?.attachedTargets && Array.isArray((editingDay as any).attachedTargets)) {
-      return (editingDay as any).attachedTargets
-    }
-    if (initialDraft?.attachedTargets && Array.isArray(initialDraft.attachedTargets)) {
-      return initialDraft.attachedTargets
-    }
-    return []
-  })
+  const [preview, setPreview] = useState<string | null>(() => initialForm.preview)
+  const previewRef = useRef<string | null>(preview)
+  const [didSubmitSuccess, setDidSubmitSuccess] = useState(false)
+  const [photoId, setPhotoId] = useState<string | null>(() => initialForm.photoId)
+  const [attachedTargets, setAttachedTargets] = useState<AttachedPhotoTarget[]>(() => initialForm.attachedTargets)
 
   const handleToggleTarget = (targetType: 'pride' | 'gratitude', index: number) => {
     playClick(soundEnabled)
@@ -305,111 +471,25 @@ export function Composer({
     }
   }, [candidatePhoto])
   const [isEvaluating, setIsEvaluating] = useState(false)
-  const [evaluations, setEvaluations] = useState<Record<number, PrideEvaluation>>(() => {
-    if (editingDay && Array.isArray(editingDay.prides)) {
-      const evMap: Record<number, PrideEvaluation> = {}
-      editingDay.prides.forEach((p, idx) => {
-        evMap[idx] = {
-          scale: typeof p.scale === 'number' ? p.scale : 7,
-          score: typeof (p as any).score === 'number' ? (p as any).score : (typeof p.scale === 'number' ? p.scale : 7),
-          overcome: typeof p.overcome === 'number' ? p.overcome : 0,
-          tags: [],
-          verdict: 'Оригинальная оценка дня',
-        }
-      })
-      return evMap
-    }
-    if (initialDraft?.evaluations) {
-      const evMap: Record<number, PrideEvaluation> = {}
-      Object.entries(initialDraft.evaluations).forEach(([k, ev]) => {
-        const idx = Number(k)
-        if (ev) {
-          evMap[idx] = {
-            scale: ev.scale,
-            score: ev.score,
-            overcome: ev.overcome as OvercomeLevel,
-            verdict: ev.verdict || '',
-            tags: ev.tags || [],
-          }
-        }
-      })
-      return evMap
-    }
-    return {}
-  })
+  const [evaluations, setEvaluations] = useState<Record<number, PrideEvaluation>>(() => initialForm.evaluations)
   const [isPublishing, setIsPublishing] = useState(false)
   // Whether pride ratings are still default/missing → need auto AI evaluation on publish
-  const [ratingsAreDefault, setRatingsAreDefault] = useState<boolean>(() => {
-    if (editingDay && Array.isArray(editingDay.prides)) {
-      const filled = editingDay.prides.filter((p) => p.text && p.text !== '—')
-      if (filled.length === 0) return true
-      return filled.every((p) => p.scale === 8 && p.overcome === 1)
-    }
-    return true
-  })
-
-  // ── ЭТАП 9: приватность дня и каждой гордости отдельно ──────────────────
-  const { postMyStory, state: storeState } = useOgonekStore()
-  const myAvatarSrc = usePhotoUrl(storeState.profile.avatarImage)
-  const defaultVis: VisibilityLevel = storeState.privacy?.defaultDayVisibility || 'private'
+  const [ratingsAreDefault, setRatingsAreDefault] = useState<boolean>(() => initialForm.ratingsAreDefault)
 
   /** Приватность всего дня */
-  const [dayVisibility, setDayVisibility] = useState<VisibilityLevel>(() => {
-    if (editingDay?.visibility) return normalizeVisibility(editingDay.visibility)
-    if (initialDraft?.visibility) return normalizeVisibility(initialDraft.visibility)
-    return defaultVis
-  })
-  const [dayGroupId, setDayGroupId] = useState<string | null>(editingDay?.groupId ?? initialDraft?.groupId ?? null)
-  const [dayGroupName, setDayGroupName] = useState<string | undefined>(editingDay?.groupName ?? initialDraft?.groupName)
+  const [dayVisibility, setDayVisibility] = useState<VisibilityLevel>(() => initialForm.dayVisibility)
+  const [dayGroupId, setDayGroupId] = useState<string | null>(() => initialForm.dayGroupId)
+  const [dayGroupName, setDayGroupName] = useState<string | undefined>(() => initialForm.dayGroupName)
 
   /** Приватность каждой гордости по её индексу в форме (0..5) */
-  const [prideVis, setPrideVis] = useState<Record<number, VisibilityLevel>>(() => {
-    if (editingDay && Array.isArray(editingDay.prides)) {
-      const map: Record<number, VisibilityLevel> = {}
-      editingDay.prides.forEach((p, idx) => {
-        map[idx] = normalizeVisibility(p.visibility ?? editingDay.visibility ?? defaultVis)
-      })
-      return map
-    }
-    if (initialDraft?.prideVisibilities) return initialDraft.prideVisibilities
-    return { 0: defaultVis, 1: defaultVis, 2: defaultVis, 3: defaultVis, 4: defaultVis }
-  })
+  const [prideVis, setPrideVis] = useState<Record<number, VisibilityLevel>>(() => initialForm.prideVis)
 
-  const [prideGroupMap, setPrideGroupMap] = useState<Record<number, { id: string | null; name?: string }>>(() => {
-    if (editingDay && Array.isArray(editingDay.prides)) {
-      const map: Record<number, { id: string | null; name?: string }> = {}
-      editingDay.prides.forEach((p, idx) => {
-        if (p.groupId) map[idx] = { id: p.groupId, name: p.groupName }
-      })
-      return map
-    }
-    return {}
-  })
+  const [prideGroupMap, setPrideGroupMap] = useState<Record<number, { id: string | null; name?: string }>>(() => initialForm.prideGroupMap)
 
   /** Приватность каждой благодарности по её индексу в форме (0..5) */
-  const [gratitudeVis, setGratitudeVis] = useState<Record<number, VisibilityLevel>>(() => {
-    if (editingDay && Array.isArray(editingDay.gratitudes)) {
-      const map: Record<number, VisibilityLevel> = {}
-      editingDay.gratitudes.forEach((g, idx) => {
-        const vis = typeof g === 'object' && g.visibility ? g.visibility : (editingDay.visibility ?? defaultVis)
-        map[idx] = normalizeVisibility(vis)
-      })
-      return map
-    }
-    if (initialDraft?.gratitudeVisibilities) return initialDraft.gratitudeVisibilities
-    return { 0: defaultVis, 1: defaultVis, 2: defaultVis, 3: defaultVis, 4: defaultVis }
-  })
+  const [gratitudeVis, setGratitudeVis] = useState<Record<number, VisibilityLevel>>(() => initialForm.gratitudeVis)
 
-  const [gratitudeGroupMap, setGratitudeGroupMap] = useState<Record<number, { id: string | null; name?: string }>>(() => {
-    if (editingDay && Array.isArray(editingDay.gratitudes)) {
-      const map: Record<number, { id: string | null; name?: string }> = {}
-      editingDay.gratitudes.forEach((g, idx) => {
-        if (typeof g === 'object' && g.groupId) map[idx] = { id: g.groupId, name: g.groupName }
-      })
-      return map
-    }
-    return {}
-  })
+  const [gratitudeGroupMap, setGratitudeGroupMap] = useState<Record<number, { id: string | null; name?: string }>>(() => initialForm.gratitudeGroupMap)
 
   const [audienceMenuOpen, setAudienceMenuOpen] = useState(false)
   const audienceBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -434,19 +514,28 @@ export function Composer({
   const [activePrompt, setActivePrompt] = useState<string | null>(null)
   const [hintIndex, setHintIndex] = useState(0)
 
-  const todayKey = getLocalTodayDateKey()
-  const yesterdayKey = getLocalYesterdayDateKey()
+  const userSelectedDateRef = useRef(false)
+  const loadedExistingDayIdRef = useRef<number | null>(initialSourceDay?.id ?? null)
 
-  // Date picker for new days (editable by user, strictly clamped <= local today)
-  const [dateISO, setDateISO] = useState<string>(() => {
-    if (editingDay?.dateISO) return clampDateISOToToday(editingDay.dateISO)
-    if (nextDayDateISO) return clampDateISOToToday(nextDayDateISO)
-    return dateKeyToMiddayISO(getLocalTodayDateKey())
-  })
-
-  const selectedDateKey = useMemo(() => {
-    return extractCalendarDateKey(dateISO) || todayKey
-  }, [dateISO, todayKey])
+  const applyFormSnapshot = (snap: ComposerFormSnapshot) => {
+    setExtra(snap.extra)
+    setPrides([...snap.prides])
+    setGratitudes([...snap.gratitudes])
+    setPreview(snap.preview)
+    previewRef.current = snap.preview
+    setPhotoId(snap.photoId)
+    setSelectedFile(snap.selectedFile)
+    setAttachedTargets([...snap.attachedTargets])
+    setEvaluations({ ...snap.evaluations })
+    setRatingsAreDefault(snap.ratingsAreDefault)
+    setDayVisibility(snap.dayVisibility)
+    setDayGroupId(snap.dayGroupId)
+    setDayGroupName(snap.dayGroupName)
+    setPrideVis({ ...snap.prideVis })
+    setPrideGroupMap({ ...snap.prideGroupMap })
+    setGratitudeVis({ ...snap.gratitudeVis })
+    setGratitudeGroupMap({ ...snap.gratitudeGroupMap })
+  }
 
   const [calendarMonth, setCalendarMonth] = useState<{ year: number; month: number }>(() => {
     const now = new Date()
@@ -461,6 +550,7 @@ export function Composer({
   const closedDayKeys = useMemo(() => {
     const set = new Set<string>()
     for (const entry of storeState.days || []) {
+      if (entry.status === 'missed') continue
       const k = extractCalendarDateKey(entry.dateISO)
       if (k && k <= todayKey) {
         set.add(k)
@@ -469,9 +559,69 @@ export function Composer({
     return set
   }, [storeState.days, todayKey])
 
+  const dateConflictInfo = useMemo(
+    () =>
+      resolveComposerDateConflict({
+        days: storeState.days || [],
+        selectedDateKey,
+        isExplicitEdit: Boolean(editingDay),
+      }),
+    [storeState.days, selectedDateKey, editingDay]
+  )
+
+  const nightHint = useMemo(
+    () =>
+      getNightYesterdayHint({
+        days: storeState.days || [],
+        selectedDateKey,
+        isExplicitEdit: Boolean(editingDay),
+      }),
+    [storeState.days, selectedDateKey, editingDay]
+  )
+
+  // Если облачные дни подгрузились после открытия модалки и на выбранной дате уже есть запись —
+  // автоматически переключаемся в безопасный режим редактирования, не затирая старый день.
+  useEffect(() => {
+    if (editingDay || didSubmitSuccess) return
+    if (activeEditingDay) {
+      if (loadedExistingDayIdRef.current !== activeEditingDay.id) {
+        if (
+          loadedExistingDayIdRef.current === null &&
+          (prides.some((p) => p.trim().length > 0) || gratitudes.some((g) => g.trim().length > 0))
+        ) {
+          newDayBufferRef.current = {
+            tab,
+            extra,
+            prides: [...prides],
+            gratitudes: [...gratitudes],
+            preview,
+            photoId,
+            selectedFile,
+            attachedTargets: [...attachedTargets],
+            evaluations: { ...evaluations },
+            ratingsAreDefault,
+            dayVisibility,
+            dayGroupId,
+            dayGroupName,
+            prideVis: { ...prideVis },
+            prideGroupMap: { ...prideGroupMap },
+            gratitudeVis: { ...gratitudeVis },
+            gratitudeGroupMap: { ...gratitudeGroupMap },
+          }
+        }
+        loadedExistingDayIdRef.current = activeEditingDay.id
+        applyFormSnapshot(buildFormSnapshotFromDay(activeEditingDay, defaultVis))
+      }
+    } else if (loadedExistingDayIdRef.current !== null) {
+      loadedExistingDayIdRef.current = null
+      applyFormSnapshot(newDayBufferRef.current)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingDay, activeEditingDay, didSubmitSuccess])
+
   // Sync nextDayDateISO if it changes after mount (hydration), clamped to <= today
   useEffect(() => {
-    if (!editingDay && nextDayDateISO && !initialDraft) {
+    if (!editingDay && !userSelectedDateRef.current && nextDayDateISO && !initialDraft) {
       setDateISO(clampDateISOToToday(nextDayDateISO))
     }
   }, [nextDayDateISO, editingDay, initialDraft])
@@ -538,9 +688,50 @@ export function Composer({
       onNotify?.('Нельзя выбрать будущую дату')
       return
     }
+    if (dateKey === selectedDateKey) {
+      setDateMenuOpen(false)
+      return
+    }
     playClick(soundEnabled)
+    userSelectedDateRef.current = true
+
+    // Если уходим со свободной даты — сохраняем введённый текст нового дня в буфер
+    if (!activeEditingDay) {
+      newDayBufferRef.current = {
+        tab,
+        extra,
+        prides: [...prides],
+        gratitudes: [...gratitudes],
+        preview,
+        photoId,
+        selectedFile,
+        attachedTargets: [...attachedTargets],
+        evaluations: { ...evaluations },
+        ratingsAreDefault,
+        dayVisibility,
+        dayGroupId,
+        dayGroupName,
+        prideVis: { ...prideVis },
+        prideGroupMap: { ...prideGroupMap },
+        gratitudeVis: { ...gratitudeVis },
+        gratitudeGroupMap: { ...gratitudeGroupMap },
+      }
+    }
+
+    const existingOnTarget = editingDay ? null : findDayByDateKey(storeState.days || [], dateKey)
     setDateISO(dateKeyToMiddayISO(dateKey))
     setDateMenuOpen(false)
+
+    if (existingOnTarget) {
+      loadedExistingDayIdRef.current = existingOnTarget.id
+      applyFormSnapshot(buildFormSnapshotFromDay(existingOnTarget, defaultVis))
+      setActiveSlot(0)
+      onNotify?.(`За ${formatShortDateRuFromKey(dateKey)} открыт День #${existingOnTarget.id} для редактирования`)
+    } else {
+      loadedExistingDayIdRef.current = null
+      applyFormSnapshot(newDayBufferRef.current)
+      setActiveSlot(0)
+    }
   }
 
   const [todayYearNum, todayMonthNum] = todayKey.split('-').map(Number)
@@ -601,8 +792,6 @@ export function Composer({
     }
   }, [audienceMenuOpen])
 
-  const previewRef = useRef<string | null>(preview)
-
   useEffect(() => {
     return () => {
       if (previewRef.current && previewRef.current.startsWith('blob:')) {
@@ -613,7 +802,7 @@ export function Composer({
 
   // Auto-save draft in real time (debounce 500ms + synchronous localStorage backup)
   useEffect(() => {
-    if (editingDay) return
+    if (activeEditingDay || didSubmitSuccess) return
     const hasAnyContent =
       prides.some((p) => p.trim().length > 0) ||
       gratitudes.some((g) => g.trim().length > 0) ||
@@ -644,7 +833,7 @@ export function Composer({
       }, 500)
       return () => clearTimeout(timer)
     }
-  }, [prides, gratitudes, preview, attachedTargets, tab, extra, onSaveDraft, editingDay, dayVisibility, prideVis, gratitudeVis, evaluations])
+  }, [prides, gratitudes, preview, attachedTargets, tab, extra, onSaveDraft, activeEditingDay, didSubmitSuccess, dayVisibility, prideVis, gratitudeVis, evaluations])
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -723,14 +912,50 @@ export function Composer({
   const filledGratitudes = gratitudes.filter((g) => g.trim().length > 0)
   const totalFilled = filledPrides.length + filledGratitudes.length
 
-  const userLevel = storeState.profile?.level || 3
+  const targetLevel = Math.max(
+    1,
+    Math.min(5, Number(storeState.profile?.difficultyLevel || storeState.profile?.level || 3))
+  )
+  const userLevel = targetLevel
+
+  const [manualExtraPrideSlots, setManualExtraPrideSlots] = useState(0)
+  const [manualExtraGratitudeSlots, setManualExtraGratitudeSlots] = useState(0)
+
+  const highestFilledPride = useMemo(() => {
+    let max = 0
+    for (let i = 0; i < 5; i++) {
+      if ((prides[i] || '').trim().length > 0) max = i + 1
+    }
+    return max
+  }, [prides])
+
+  const highestFilledGratitude = useMemo(() => {
+    let max = 0
+    for (let i = 0; i < 5; i++) {
+      if ((gratitudes[i] || '').trim().length > 0) max = i + 1
+    }
+    return max
+  }, [gratitudes])
+
+  const prideVisibleSlots = Math.min(
+    5,
+    Math.max(targetLevel, highestFilledPride, targetLevel + manualExtraPrideSlots)
+  )
+  const gratitudeVisibleSlots = Math.min(
+    5,
+    Math.max(targetLevel, highestFilledGratitude, targetLevel + manualExtraGratitudeSlots)
+  )
+  const currentVisibleSlots = tab === 'pride' ? prideVisibleSlots : gratitudeVisibleSlots
+  const currentFilledCount = tab === 'pride' ? filledPrides.length : filledGratitudes.length
 
   const userTier = normalizeTier(
     storeState.profile?.subscription_tier,
-    storeState.profile?.subscription_expires_at
+    storeState.profile?.subscription_expires_at || (storeState.profile as any)?.subscription_valid_until,
+    storeState.profile?.username
   )
   const tierLimits = getTierLimits(userTier)
-  const maxChars = tierLimits.maxCharsPerEntry
+  const hasAiEvaluation = tierLimits.aiEvaluationsPerDay > 0
+  const maxChars = Math.max(tierLimits.maxCharsPerEntry, 50000)
 
   const didRunInitialActionRef = useRef(false)
   useEffect(() => {
@@ -882,8 +1107,8 @@ export function Composer({
     prides.forEach((p, origIdx) => {
       if (p.trim().length === 0) return
       const ev = evalMap[origIdx]
-      if (ev) {
-        const sc = typeof ev.score === 'number' ? ev.score : ev.scale
+      if (ev && ((typeof ev.score === 'number' && ev.score > 0) || ev.scale > 0)) {
+        const sc = typeof ev.score === 'number' && ev.score > 0 ? ev.score : ev.scale
         ratings[filledIdx] = {
           scale: Math.max(1, Math.min(10, Math.round(sc))),
           score: sc,
@@ -976,16 +1201,16 @@ export function Composer({
       return
     }
     const selectedKey = extractCalendarDateKey(dateISO)
-    if (!editingDay && selectedKey && isFutureDateKey(selectedKey)) {
+    if (!activeEditingDay && selectedKey && isFutureDateKey(selectedKey)) {
       onNotify?.('Нельзя сохранить запись на будущую дату')
       setDateISO(dateKeyToMiddayISO(getLocalTodayDateKey()))
       return
     }
-    const publishEnabled = editingDay ? totalFilled > 0 && !hasOverlongItem : canPublish
+    const publishEnabled = activeEditingDay ? totalFilled > 0 && !hasOverlongItem : canPublish
     if (!publishEnabled || isPublishing || isEvaluating) return
 
-    // Интерактивная AI-церемония торжественной оценки дня
-    if (filledPrides.length > 0) {
+    // Интерактивная AI-церемония оценки запускается только на тарифах с ИИ-оценкой (Pro / Ultra)
+    if (hasAiEvaluation && filledPrides.length > 0) {
       setShowCeremonyModal(true)
       return
     }
@@ -994,17 +1219,18 @@ export function Composer({
     try {
       const finalPhotoUrl = await uploadPhotoIfSelected()
       const payload = buildPayload(evaluations, undefined, undefined, finalPhotoUrl)
-      const safeDateISO = editingDay
+      const safeDateISO = activeEditingDay
         ? undefined
         : dateKeyToMiddayISO(extractCalendarDateKey(dateISO) || getLocalTodayDateKey())
-      const res = await onSaved(payload, editingDay?.id, safeDateISO)
+      const res = await onSaved(payload, activeEditingDay?.id, safeDateISO)
       if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
         onNotify?.(`❌ ${res.error || 'Ошибка при сохранении в Supabase'}`)
         setIsPublishing(false)
         return
       }
+      setDidSubmitSuccess(true)
       playSuccess(soundEnabled)
-      if (!editingDay) {
+      if (!activeEditingDay) {
         try {
           localStorage.removeItem(DRAFT_STORAGE_KEY)
           localStorage.removeItem('ogonek.draft.composer')
@@ -1029,7 +1255,7 @@ export function Composer({
     setRatingsAreDefault(false)
 
     const selectedKey = extractCalendarDateKey(dateISO)
-    if (!editingDay && selectedKey && isFutureDateKey(selectedKey)) {
+    if (!activeEditingDay && selectedKey && isFutureDateKey(selectedKey)) {
       onNotify?.('Нельзя сохранить запись на будущую дату')
       setDateISO(dateKeyToMiddayISO(getLocalTodayDateKey()))
       return
@@ -1039,17 +1265,18 @@ export function Composer({
     try {
       const finalPhotoUrl = await uploadPhotoIfSelected()
       const payload = buildPayload(evalMap, avgScore, mentorWord, finalPhotoUrl)
-      const safeDateISO = editingDay
+      const safeDateISO = activeEditingDay
         ? undefined
         : dateKeyToMiddayISO(extractCalendarDateKey(dateISO) || getLocalTodayDateKey())
-      const res = await onSaved(payload, editingDay?.id, safeDateISO)
+      const res = await onSaved(payload, activeEditingDay?.id, safeDateISO)
       if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
         onNotify?.(`❌ ${res.error || 'Ошибка при сохранении в Supabase'}`)
         setIsPublishing(false)
         return
       }
+      setDidSubmitSuccess(true)
       playSuccess(soundEnabled)
-      if (!editingDay) {
+      if (!activeEditingDay) {
         try {
           localStorage.removeItem(DRAFT_STORAGE_KEY)
           localStorage.removeItem('ogonek.draft.composer')
@@ -1064,13 +1291,19 @@ export function Composer({
     }
   }
 
-  // Format date for the date input (yyyy-MM-dd)
-  const dateValue = dateISO ? dateISO.slice(0, 10) : new Date().toISOString().slice(0, 10)
+  // Format date for the date input (yyyy-MM-dd) strictly in local time
+  const dateValue = selectedDateKey
 
-  const displayDayId = editingDay?.id ?? nextDayId
+  const displayDayId = activeEditingDay?.id ?? nextDayId
 
   const [activeSlot, setActiveSlot] = useState(0)
   const [customPlaceholder, setCustomPlaceholder] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (activeSlot >= currentVisibleSlots) {
+      setActiveSlot(Math.max(0, currentVisibleSlots - 1))
+    }
+  }, [activeSlot, currentVisibleSlots])
 
   useEffect(() => {
     setCustomPlaceholder(null)
@@ -1081,6 +1314,26 @@ export function Composer({
   const isOverLimit = currentLength > maxChars
   const showCharCounter = charRatio > 0.7 || isOverLimit
   const isCharLimitDanger = isOverLimit || charRatio >= 0.95
+  const manualSlotRating =
+    evaluations[activeSlot] && evaluations[activeSlot].scale > 0
+      ? Math.max(1, Math.min(10, Math.round(evaluations[activeSlot].scale)))
+      : null
+
+  const handleSelectManualRating = (scoreVal: number) => {
+    playClick(soundEnabled)
+    setRatingsAreDefault(false)
+    setEvaluations((prev) => ({
+      ...prev,
+      [activeSlot]: {
+        scale: scoreVal,
+        score: scoreVal,
+        overcome: prev[activeSlot]?.overcome ?? (scoreVal >= 9 ? 2 : scoreVal >= 7 ? 1 : 0),
+        tags: prev[activeSlot]?.tags ?? [],
+        verdict: prev[activeSlot]?.verdict ?? 'Самооценка',
+      },
+    }))
+  }
+
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const cursorRef = useRef<number | null>(null)
   const pendingCursorPosRef = useRef<'start' | 'end' | null>(null)
@@ -1558,7 +1811,10 @@ export function Composer({
     playClick(soundEnabled)
     setTab(nextTab)
     const targetList = nextTab === 'gratitude' ? gratitudes : prides
-    const firstEmptyIdx = targetList.slice(0, 5).findIndex((item) => !item || item.trim().length === 0)
+    const nextLimit = nextTab === 'gratitude' ? gratitudeVisibleSlots : prideVisibleSlots
+    const firstEmptyIdx = targetList
+      .slice(0, nextLimit)
+      .findIndex((item) => !item || item.trim().length === 0)
     setActiveSlot(firstEmptyIdx >= 0 ? firstEmptyIdx : 0)
   }
 
@@ -1679,43 +1935,46 @@ export function Composer({
   }
 
   const storyDayLabel = (() => {
-    const iso = editingDay?.dateISO || dateISO
-    if (!iso) return undefined
-    const d = new Date(iso)
-    if (!Number.isFinite(d.getTime())) return undefined
-    return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+    const key = extractCalendarDateKey(activeEditingDay?.dateISO || dateISO)
+    if (key) {
+      const d = new Date(dateKeyToMiddayISO(key))
+      if (Number.isFinite(d.getTime())) {
+        return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+      }
+    }
+    return undefined
   })()
 
   return (
     <ModalShell
-      title={editingDay ? `Редактировать День #${editingDay.id}` : `Записать День #${displayDayId ?? '?'}`}
+      title={activeEditingDay ? `Редактировать День #${activeEditingDay.id}` : `Записать День #${displayDayId ?? '?'}`}
       onClose={onClose}
       hideHeader
       closeOnEscape={storyModalIndex === null && !dateMenuOpen && !audienceMenuOpen && !showPublicWarning && !mentionMenuOpen}
-      modalClassName="!w-full !max-w-[600px] !rounded-2xl !bg-[#060608] !border !border-white/[0.14]"
+      modalClassName="w-full! max-w-[min(100vw-20px,600px)]! sm:max-w-[600px]! overflow-x-hidden! box-border! p-2.5! min-[375px]:p-3.5! sm:p-[23px]! rounded-2xl! bg-[var(--bg-surface)]! border! border-[var(--border-subtle)]!"
     >
-      <div onClick={(e) => e.stopPropagation()} className="w-full">
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[100vw] overflow-x-hidden box-border">
       {/* ── X.COM CANONICAL COMPOSER ────────────────────────────────────────── */}
-      {/* 1. Хедер: крестик слева, «Записать» справа; сверху сегменты Гордость | Благодарность и прогресс-точки «3/5» */}
-      <div className="flex items-center justify-between pb-3 mb-2 border-b border-[var(--border)] gap-2">
+      {/* 1. Хедер: крестик слева, переключатель по центру, «Записать» справа (на мобиле 3 элемента без точек) */}
+      <div className="flex items-center justify-between pb-3 mb-2 border-b border-[var(--border)] gap-1 min-[360px]:gap-1.5 md:gap-2 w-full max-w-[100vw] overflow-x-hidden box-border">
         <button
           type="button"
           onClick={onClose}
           aria-label="Закрыть"
-          className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors min-h-[40px] min-w-[40px]"
+          className="w-8 h-8 min-w-[32px]! min-h-[32px]! min-[360px]:w-9 min-[360px]:h-9 min-[360px]:min-w-[36px]! min-[360px]:min-h-[36px]! md:w-10 md:h-10 md:min-w-[40px]! md:min-h-[40px]! -ml-1.5 md:-ml-1 rounded-full flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
         >
-          <X size={20} />
+          <X size={18} className="min-[360px]:w-5 min-[360px]:h-5" />
         </button>
 
-        {/* Сверху сегменты Гордость | Благодарность и прогресс-точки «3/5» */}
-        <div className="flex items-center gap-3">
-          <div className="flex rounded-full bg-[var(--bg-elev)] p-0.5 border border-[var(--border)]" role="tablist">
+        {/* По центру: компактный переключатель Гордость | Благодарность (+ прогресс-точки «3/5» на >= md) */}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center rounded-full bg-[var(--bg-elev)] p-0.5 border border-[var(--border)] min-w-0 max-w-full" role="tablist">
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'pride'}
               onClick={() => handleSwitchTab('pride')}
-              className={`px-3.5 py-1.5 rounded-full text-[13px] font-bold transition-all min-h-[34px] cursor-pointer ${
+              className={`px-1.5 min-[360px]:px-2 min-[390px]:px-2.5 md:px-3.5 py-1.5 rounded-full text-[10px] min-[360px]:text-[11px] min-[390px]:text-xs md:text-[13px] font-semibold md:font-bold transition-all min-h-[30px]! min-[360px]:min-h-[32px]! md:min-h-[34px]! whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'pride'
                   ? 'bg-[#d76737] text-black shadow-sm'
                   : 'text-[var(--text-2)] hover:text-[var(--text)]'
@@ -1729,7 +1988,7 @@ export function Composer({
               data-tour="composer-gratitude"
               aria-selected={tab === 'gratitude'}
               onClick={() => handleSwitchTab('gratitude')}
-              className={`px-3.5 py-1.5 rounded-full text-[13px] font-bold transition-all min-h-[34px] cursor-pointer ${
+              className={`px-1.5 min-[360px]:px-2 min-[390px]:px-2.5 md:px-3.5 py-1.5 rounded-full text-[10px] min-[360px]:text-[11px] min-[390px]:text-xs md:text-[13px] font-semibold md:font-bold transition-all min-h-[30px]! min-[360px]:min-h-[32px]! md:min-h-[34px]! whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'gratitude'
                   ? 'bg-[#d76737] text-black shadow-sm'
                   : 'text-[var(--text-2)] hover:text-[var(--text)]'
@@ -1740,65 +1999,77 @@ export function Composer({
           </div>
 
           <div
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-elev)] border border-[var(--border)]"
-            title={`Заполнено ${tab === 'pride' ? filledPrides.length : filledGratitudes.length} из 5`}
+            className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-elev)] border border-[var(--border)] shrink-0"
+            title={`Заполнено ${currentFilledCount} из ${targetLevel} по темпу`}
           >
-            {Array.from({ length: 5 }).map((_, idx) => {
-              const isFilled = tab === 'pride' ? idx < filledPrides.length : idx < filledGratitudes.length
+            {Array.from({ length: Math.max(targetLevel, currentFilledCount) }).map((_, idx) => {
+              const isFilled = idx < currentFilledCount
+              const isOver = idx >= targetLevel && isFilled
               return (
                 <div
                   key={idx}
                   className={`w-2 h-2 rounded-full transition-all ${
-                    isFilled ? 'bg-[#d76737] scale-110' : 'bg-[var(--text-3)]/30'
+                    isOver
+                      ? 'bg-[#ff8b5c] scale-110'
+                      : isFilled
+                        ? currentFilledCount >= targetLevel
+                          ? 'bg-emerald-400 scale-110'
+                          : 'bg-[#d76737] scale-110'
+                        : 'bg-[var(--text-3)]/30'
                   }`}
                 />
               )
             })}
-            <span className="text-[12px] font-mono font-bold text-[var(--text-2)] ml-0.5">
-              {tab === 'pride' ? filledPrides.length : filledGratitudes.length}/5
+            <span className="text-[12px] font-mono font-bold text-[var(--text-2)] ml-0.5 tabular-nums">
+              {currentFilledCount}/{targetLevel}
             </span>
           </div>
         </div>
 
-        {/* Кнопка «Записать» справа */}
+        {/* Кнопка «Записать» / «Сохранить изменения» справа */}
         <button
           type="button"
           id="composer-publish-btn"
           data-tour="composer-save"
           onClick={handlePublish}
-          disabled={isPublishing || (editingDay ? totalFilled === 0 || hasOverlongItem : !canPublish)}
+          disabled={isPublishing || (activeEditingDay ? totalFilled === 0 || hasOverlongItem : !canPublish)}
           title={
             hasOverlongItem
               ? `Длина записи превышает лимит тарифа (${maxChars} симв.)`
-              : !canPublish && !editingDay
-              ? `Заполните минимум ${userLevel} гордости`
+              : !canPublish && !activeEditingDay
+              ? `Заполните минимум ${targetLevel} ${targetLevel === 1 ? 'гордость' : targetLevel < 5 ? 'гордости' : 'гордостей'}`
+              : activeEditingDay
+              ? 'Сохранить изменения дня'
               : 'Опубликовать день'
           }
-          className="px-4 py-1.5 rounded-full text-[14px] font-bold min-h-[34px] bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black disabled:opacity-40 shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          className="bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black font-semibold md:font-bold text-[10.5px] min-[360px]:text-xs md:text-[14px] px-2 min-[360px]:px-3 min-[390px]:px-3.5 md:px-4 h-8 min-h-[32px]! min-[360px]:h-9 min-[360px]:min-h-[36px]! md:min-h-[34px]! rounded-full shrink-0 whitespace-nowrap disabled:opacity-40 shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
         >
           {isPublishing ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin text-black" />
-              <span>Запись…</span>
+              <span>{activeEditingDay ? 'Сохранение…' : 'Запись…'}</span>
             </>
+          ) : activeEditingDay ? (
+            'Сохранить изменения'
           ) : (
             'Записать'
           )}
         </button>
       </div>
 
-      {/* Переключатель слотов пунктов 1..5 */}
-      <div className="flex items-center justify-between gap-2 py-1 mb-1 flex-wrap">
+      {/* Переключатель слотов пунктов по темпу (targetLevel..5) + кнопка «+» для доп. слотов */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 py-1 mb-1 w-full max-w-[100vw] overflow-x-hidden box-border">
         <div
-          className="flex items-center gap-1.5"
+          className="flex flex-wrap items-center gap-1.5 w-full md:w-auto min-w-0"
           role="group"
           aria-label="Пункты записи"
           data-tour="composer-slots"
         >
-          {[0, 1, 2, 3, 4].map((slot) => {
+          {Array.from({ length: currentVisibleSlots }, (_, slot) => {
             const val = currentValues[slot] || ''
             const isFilled = val.trim().length > 0
             const isActive = activeSlot === slot
+            const isOptional = slot >= targetLevel
             const slotVis: VisibilityLevel =
               (tab === 'pride' ? prideVis[slot] : gratitudeVis[slot]) || dayVisibility || 'public'
             const isItemPrivate = slotVis === 'private'
@@ -1806,20 +2077,36 @@ export function Composer({
               <button
                 key={slot}
                 type="button"
+                data-slot-index={slot + 1}
                 onClick={() => {
                   playClick(soundEnabled)
                   setActiveSlot(slot)
                 }}
-                className={`relative w-8 h-8 rounded-full font-mono text-[13px] font-bold transition-all flex items-center justify-center min-h-[34px] min-w-[34px] cursor-pointer ${
+                className={`relative h-8 min-h-[32px]! md:min-h-[34px]! rounded-full font-mono text-xs md:text-[13px] font-bold transition-all flex items-center justify-center gap-1 shrink-0 cursor-pointer ${
+                  isOptional
+                    ? 'px-2.5 min-w-[54px]!'
+                    : 'w-8 min-w-[32px]! md:min-w-[34px]!'
+                } ${
                   isActive
                     ? 'bg-[#d76737] text-black shadow-sm ring-2 ring-[#d76737]/30'
                     : isFilled
                     ? 'bg-white/[0.08] text-white border border-white/25 hover:bg-white/[0.12]'
+                    : isOptional
+                    ? 'bg-white/[0.02] text-white/55 border border-dashed border-white/[0.16] hover:bg-white/[0.07]'
                     : 'bg-white/[0.03] text-white/50 border border-white/[0.09] hover:bg-white/[0.07]'
                 }`}
-                title={`Пункт ${slot + 1}${isFilled ? ': ' + val : ' (пусто)'}${isItemPrivate ? ' (🔒 лично)' : ''}`}
+                title={`Пункт ${slot + 1}${isOptional ? ' (доп. сверх темпа)' : ''}${isFilled ? ': ' + val : ' (пусто)'}${isItemPrivate ? ' (🔒 лично)' : ''}`}
               >
                 <span>{slot + 1}</span>
+                {isOptional && (
+                  <span
+                    className={`font-sans text-[10px] font-semibold tracking-tight leading-none ${
+                      isActive ? 'text-black/75' : 'text-white/45'
+                    }`}
+                  >
+                    доп.
+                  </span>
+                )}
                 {isItemPrivate && (
                   <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center text-zinc-300 text-[8px]">
                     🔒
@@ -1828,9 +2115,48 @@ export function Composer({
               </button>
             )
           })}
+
+          {targetLevel < 5 && currentVisibleSlots < 5 && (
+            <Tooltip
+              content={
+                tab === 'pride'
+                  ? 'Добавить доп. гордость до 5'
+                  : 'Добавить доп. благодарность до 5'
+              }
+            >
+              <button
+                type="button"
+                id="composer-add-slot-btn"
+                data-testid="composer-add-slot-btn"
+                onClick={() => {
+                  playClick(soundEnabled)
+                  const nextIdx = currentVisibleSlots
+                  if (tab === 'pride') {
+                    setManualExtraPrideSlots((prev) => Math.min(5 - targetLevel, prev + 1))
+                  } else {
+                    setManualExtraGratitudeSlots((prev) => Math.min(5 - targetLevel, prev + 1))
+                  }
+                  setActiveSlot(nextIdx)
+                }}
+                aria-label={
+                  tab === 'pride'
+                    ? 'Добавить доп. гордость до 5'
+                    : 'Добавить доп. благодарность до 5'
+                }
+                title={
+                  tab === 'pride'
+                    ? 'Добавить доп. гордость до 5'
+                    : 'Добавить доп. благодарность до 5'
+                }
+                className="w-8 h-8 min-w-[32px]! min-h-[32px]! md:min-h-[34px]! md:min-w-[34px]! rounded-full border border-dashed border-white/25 bg-white/[0.03] hover:bg-white/[0.09] hover:border-[#d76737]/70 text-white/70 hover:text-[#d76737] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              >
+                <Plus size={15} strokeWidth={2.4} />
+              </button>
+            </Tooltip>
+          )}
         </div>
 
-        <div className="relative flex items-center gap-2">
+        <div className="relative flex items-center gap-1.5 md:gap-2 flex-nowrap w-full md:w-auto min-w-0">
           {/* Компактная кнопка выбора даты дня (кастомный тёмный календарь в Portal) */}
           {!editingDay && (
             <button
@@ -1845,7 +2171,7 @@ export function Composer({
               aria-expanded={dateMenuOpen}
               aria-label="Выбрать дату дня"
               title="Дата записываемого дня"
-              className="relative h-8 px-2.5 rounded-full text-xs font-medium flex items-center gap-1.5 bg-white/[0.05] text-white/75 border border-white/[0.1] hover:border-white/25 hover:text-white transition-colors cursor-pointer"
+              className="relative h-8 min-h-[32px]! px-2.5 rounded-full text-xs font-medium flex items-center gap-1.5 bg-white/[0.05] text-white/75 border border-white/[0.1] hover:border-white/25 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <CalendarDays size={13} className="text-white/55 shrink-0" />
               <span>{formatShortDateRuFromKey(selectedDateKey)}</span>
@@ -1864,26 +2190,27 @@ export function Composer({
               setDateMenuOpen(false)
               setAudienceMenuOpen((prev) => !prev)
             }}
-            className="h-8 px-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors border bg-white/[0.06] text-white/85 border-white/[0.12] hover:bg-white/[0.1] hover:text-white cursor-pointer"
+            className="h-8 min-h-[32px]! px-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors border bg-white/[0.06] text-white/85 border-white/[0.12] hover:bg-white/[0.1] hover:text-white cursor-pointer whitespace-nowrap shrink-0 max-w-[135px] md:max-w-none"
             title="Выбрать аудиторию для этой записи"
             aria-expanded={audienceMenuOpen}
           >
-            {currentSlotVis === 'private' && <Lock size={12} className="text-white/55" />}
-            {currentSlotVis === 'friends' && <Users size={12} className="text-white/75" />}
-            {currentSlotVis === 'group' && <Users size={12} className="text-[#d76737]" />}
-            {currentSlotVis === 'public' && <Globe size={12} className="text-white/75" />}
-            <span>{currentSlotAudienceLabel}</span>
-            <ChevronDown size={11} className="opacity-70 ml-0.5" />
+            {currentSlotVis === 'private' && <Lock size={12} className="text-white/55 shrink-0" />}
+            {currentSlotVis === 'friends' && <Users size={12} className="text-white/75 shrink-0" />}
+            {currentSlotVis === 'group' && <Users size={12} className="text-[#d76737] shrink-0" />}
+            {currentSlotVis === 'public' && <Globe size={12} className="text-white/75 shrink-0" />}
+            <span className="truncate">{currentSlotAudienceLabel}</span>
+            <ChevronDown size={11} className="opacity-70 ml-0.5 shrink-0" />
           </button>
 
-          {/* Рядом компактная кнопка-ссылка: Применить ко всем */}
+          {/* Рядом компактная кнопка-ссылка: Ко всем (на мобиле) / Применить ко всем (десктоп) */}
           <button
             type="button"
             onClick={handleApplyToAll}
-            className="text-[11px] text-[#71767b] hover:text-white transition-colors whitespace-nowrap px-1 py-1 cursor-pointer"
+            className="whitespace-nowrap text-xs md:text-[11px] text-white/55 hover:text-white transition-colors ml-auto md:ml-0 shrink-0 min-h-[32px]! px-1 py-1 cursor-pointer"
             title={`Применить "${currentSlotAudienceLabel}" ко всем записям дня`}
           >
-            Применить ко всем
+            <span className="md:hidden">Ко всем</span>
+            <span className="hidden md:inline">Применить ко всем</span>
           </button>
         </div>
       </div>
@@ -2009,6 +2336,13 @@ export function Composer({
                     aria-label={cell.dateKey}
                     aria-pressed={cell.isSelected}
                     disabled={cell.isFuture}
+                    title={
+                      cell.isFuture
+                        ? 'Будущая дата недоступна'
+                        : cell.isClosed
+                        ? 'За этот день уже есть запись (откроется редактирование)'
+                        : 'Свободная дата для новой записи'
+                    }
                     onClick={() => {
                       if (!cell.isFuture) {
                         handleSelectDateKey(cell.dateKey)
@@ -2171,6 +2505,80 @@ export function Composer({
           document.body
         )}
 
+      {/* Плашка защиты от молчаливой перезаписи дня в стиле Pure Black */}
+      {!editingDay && !didSubmitSuccess && dateConflictInfo.hasConflict && dateConflictInfo.existingDay && (
+        <div
+          id="composer-existing-day-banner"
+          data-testid="composer-existing-day-banner"
+          className="mt-1.5 mb-1 rounded-xl border border-white/[0.14] bg-[#0a0a0d] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-[13px] font-bold text-white">
+              <Shield size={14} className="text-[#d76737] shrink-0" />
+              <span>
+                За {dateConflictInfo.selectedDateLabel} уже есть запись (День #{dateConflictInfo.existingDay.id})
+              </span>
+            </div>
+            <p className="text-[11px] text-white/60 mt-0.5 leading-snug">
+              Открыто редактирование, чтобы ничего не стёрлось. Можно дописать или выбрать свободную дату.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {dateConflictInfo.isYesterdayFree && selectedDateKey !== dateConflictInfo.yesterdayKey ? (
+              <button
+                type="button"
+                id="composer-switch-yesterday-btn"
+                data-testid="composer-switch-yesterday-btn"
+                onClick={() => handleSelectDateKey(dateConflictInfo.yesterdayKey)}
+                className="px-3 py-1.5 rounded-full text-xs font-bold bg-[#d76737] hover:bg-[#e0784b] text-black transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Записать за {dateConflictInfo.yesterdayLabel}
+              </button>
+            ) : (
+              <button
+                type="button"
+                id="composer-pick-free-date-btn"
+                data-testid="composer-pick-free-date-btn"
+                onClick={() => {
+                  playClick(soundEnabled)
+                  setAudienceMenuOpen(false)
+                  setDateMenuOpen(true)
+                }}
+                className="px-3 py-1.5 rounded-full text-xs font-bold bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.14] text-white transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Выбрать свободную дату
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Умная «ночная» подсказка (00:00–03:59 по локальному времени, если вчера ещё не записано) */}
+      {!editingDay && !didSubmitSuccess && !dateConflictInfo.hasConflict && nightHint.show && (
+        <div
+          id="composer-night-hint-banner"
+          data-testid="composer-night-hint-banner"
+          className="mt-1.5 mb-1 rounded-xl border border-[#d76737]/30 bg-[#09090b] px-3.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 text-xs text-white/85 min-w-0">
+            <Moon size={14} className="text-[#d76737] shrink-0" />
+            <span>Поздно закрываешь день?</span>
+          </div>
+          <button
+            type="button"
+            id="composer-night-switch-yesterday-btn"
+            data-testid="composer-night-switch-yesterday-btn"
+            onClick={() => {
+              handleSelectDateKey(nightHint.yesterdayKey)
+              onNotify?.(`Дата переключена на вчера (${nightHint.yesterdayLabel})`)
+            }}
+            className="px-3 py-1.5 rounded-full text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.14] text-white transition-colors whitespace-nowrap self-start sm:self-auto cursor-pointer"
+          >
+            Переключить на вчера ({nightHint.yesterdayLabel})
+          </button>
+        </div>
+      )}
+
       {/* 2. Большое поле 20px без рамки */}
       <textarea
         key={`${tab}-${activeSlot}`}
@@ -2249,10 +2657,11 @@ export function Composer({
             return
           }
 
-          // 2. Tab / Shift+Tab между слотами 1..5
+          // 2. Tab / Shift+Tab между доступными слотами
           if (e.key === 'Tab') {
             e.preventDefault()
-            const next = e.shiftKey ? (activeSlot + 4) % 5 : (activeSlot + 1) % 5
+            const count = Math.max(1, currentVisibleSlots)
+            const next = e.shiftKey ? (activeSlot + count - 1) % count : (activeSlot + 1) % count
             setActiveSlot(next)
             return
           }
@@ -2273,7 +2682,7 @@ export function Composer({
             const isAtEnd =
               e.currentTarget.selectionStart === activeValue.length &&
               e.currentTarget.selectionEnd === activeValue.length
-            if (isAtEnd && activeSlot < 4) {
+            if (isAtEnd && activeSlot < currentVisibleSlots - 1) {
               e.preventDefault()
               pendingCursorPosRef.current = 'start'
               setActiveSlot(activeSlot + 1)
@@ -2282,7 +2691,7 @@ export function Composer({
           }
 
           // 5. Enter без Shift в заполненном поле -> следующий слот
-          if (e.key === 'Enter' && !e.shiftKey && activeValue.trim().length > 0 && activeSlot < 4) {
+          if (e.key === 'Enter' && !e.shiftKey && activeValue.trim().length > 0 && activeSlot < currentVisibleSlots - 1) {
             e.preventDefault()
             setActiveSlot(activeSlot + 1)
             return
@@ -2294,7 +2703,7 @@ export function Composer({
             ? 'Что получилось? Чем гордишься сегодня?'
             : 'За что благодарен сегодня?')
         }
-        className="w-full bg-transparent text-[20px] leading-[28px] text-[var(--text)] placeholder:text-[var(--text-3)] border-0 outline-none resize-none p-0 focus:ring-0 my-3 min-h-[190px] sm:min-h-[210px]"
+        className="w-full bg-transparent text-[20px] leading-[28px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] border-0 outline-none resize-none px-1.5 py-1 focus:ring-0 my-3 min-h-[190px] sm:min-h-[210px]"
         aria-label={`Пункт ${activeSlot + 1}`}
       />
 
@@ -2343,6 +2752,52 @@ export function Composer({
         </div>
       )}
 
+      {/* Компактная ручная шкала оценки 1–10 для Базового тарифа (без ИИ-оценки) */}
+      {tab === 'pride' && !hasAiEvaluation && (
+        <div
+          id="composer-manual-rating"
+          className="mb-3 rounded-xl border border-white/[0.08] bg-white/[0.02] px-2.5 py-2"
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="text-[12px] font-medium text-white/65">
+              Оцени гордость:
+            </span>
+            <span
+              className={`text-[12px] font-bold font-mono tabular-nums ${
+                manualSlotRating !== null ? 'text-[#d76737]' : 'text-white/40'
+              }`}
+            >
+              {manualSlotRating !== null ? `${manualSlotRating} / 10` : '— / 10'}
+            </span>
+          </div>
+          <div
+            className="grid grid-cols-10 gap-1 w-full"
+            role="radiogroup"
+            aria-label={`Самооценка гордости ${activeSlot + 1} от 1 до 10`}
+          >
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((val) => {
+              const isSelected = manualSlotRating === val
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  onClick={() => handleSelectManualRating(val)}
+                  className={`h-7 sm:h-8 min-w-0 rounded-lg text-[12px] font-mono transition-all flex items-center justify-center cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#d76737] text-black font-bold border border-[#d76737]'
+                      : 'bg-white/[0.04] hover:bg-white/[0.09] text-white/75 border border-white/[0.08]'
+                  }`}
+                >
+                  {val}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Превью фото, если прикреплено */}
       {preview && (
         <div className="relative w-full my-3 rounded-2xl overflow-hidden bg-black/60 border border-[#2f3336]">
@@ -2375,7 +2830,7 @@ export function Composer({
                   🔥 Гордости:
                 </span>
                 <div className="flex items-center gap-1.5" role="group" aria-label="Привязка к гордостям">
-                  {[1, 2, 3, 4, 5].map((num) => {
+                  {Array.from({ length: prideVisibleSlots }, (_, i) => i + 1).map((num) => {
                     const active = isTargetActive('pride', num)
                     return (
                       <button
@@ -2403,7 +2858,7 @@ export function Composer({
                   ❤️ Благ-сти:
                 </span>
                 <div className="flex items-center gap-1.5" role="group" aria-label="Привязка к благодарностям">
-                  {[1, 2, 3, 4, 5].map((num) => {
+                  {Array.from({ length: gratitudeVisibleSlots }, (_, i) => i + 1).map((num) => {
                     const active = isTargetActive('gratitude', num)
                     return (
                       <button
@@ -2453,7 +2908,7 @@ export function Composer({
       )}
 
       {/* 3. Нижняя панель: слева только фото, справа компактная ?-подсказка и 1/5 */}
-      <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border)]">
+      <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border)] w-full max-w-[100vw] overflow-x-hidden box-border">
         <div className="flex items-center gap-1.5" role="group" aria-label="Инструменты записи">
           {/* Фото / Медиа */}
           <label
@@ -2470,7 +2925,7 @@ export function Composer({
                 onNotify?.('Прикрепление фото доступно на тарифе Премиум (на Базовом — 0 фото/день)')
               }
             }}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+            className="w-9 h-9 min-w-[36px]! min-h-[36px]! rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
             title="Прикрепить фото дня"
             aria-label="Прикрепить фото дня"
           >
@@ -2505,8 +2960,8 @@ export function Composer({
           </Tooltip>
         </div>
 
-        {/* Справа компактная подсказка ? + счётчик 1/5 */}
-        <div className="flex items-center gap-2">
+        {/* Справа компактная подсказка ? + статус темпа */}
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
           <Tooltip content="Как записывать гордости">
             <button
               type="button"
@@ -2518,7 +2973,7 @@ export function Composer({
               }}
               aria-expanded={showHelpGuide}
               aria-label="Как записывать гордости"
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-7 h-7 min-w-[28px]! min-h-[28px]! rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                 showHelpGuide
                   ? 'bg-white/[0.12] text-white'
                   : 'text-white/45 hover:text-white hover:bg-white/[0.06]'
@@ -2527,8 +2982,21 @@ export function Composer({
               <HelpCircle className="w-4 h-4" />
             </button>
           </Tooltip>
-          <span className="text-[13px] font-bold text-white/70 font-mono tabular-nums">
-            {activeSlot + 1}/5
+          <span
+            data-testid="composer-pace-status"
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] sm:text-xs font-semibold font-mono tabular-nums whitespace-nowrap border ${
+              currentFilledCount > targetLevel
+                ? 'bg-[#d76737]/15 text-[#ff8b5c] border-[#d76737]/35'
+                : currentFilledCount >= targetLevel
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                  : 'bg-white/[0.04] text-white/65 border-white/[0.1]'
+            }`}
+          >
+            {currentFilledCount < targetLevel
+              ? `${currentFilledCount} / ${targetLevel} по темпу`
+              : currentFilledCount === targetLevel
+                ? `${currentFilledCount} / ${targetLevel} · темп выполнен`
+                : `${currentFilledCount} / ${targetLevel} · сверх темпа`}
           </span>
         </div>
       </div>
@@ -2540,7 +3008,7 @@ export function Composer({
             prideText={prides[storyModalIndex] ?? ''}
             prideIndex={storyModalIndex}
             scale={evaluations[storyModalIndex]?.scale}
-            dayId={editingDay?.id ?? null}
+            dayId={activeEditingDay?.id ?? null}
             dayLabel={storyDayLabel}
             displayName={storeState.profile.displayName}
             username={storeState.profile.username}
@@ -2563,7 +3031,7 @@ export function Composer({
             isOpen={showCeremonyModal}
             prides={filledPrides}
             gratitudes={filledGratitudes}
-            dayNumber={displayDayId ?? 1}
+            dayNumber={activeEditingDay?.id ?? displayDayId ?? 1}
             soundEnabled={soundEnabled}
             onClose={() => setShowCeremonyModal(false)}
             onAccept={handleCeremonyComplete}

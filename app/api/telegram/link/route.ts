@@ -1,21 +1,56 @@
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase/server'
+import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
 import crypto from 'crypto'
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json().catch(() => ({}))) as { userId?: string }
-    const userId = body.userId
-
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'Требуется идентификатор пользователя' }, { status: 400 })
+    const ip = getClientIp(request)
+    const rate = await checkRateLimit(`telegram-link:${ip}`, 20, 60)
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { success: false, error: 'Слишком много запросов. Попробуйте через минуту.' },
+        { status: 429 }
+      )
     }
 
-    const botUsername = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '') || 'OgonekDiaryBot'
-    const code = 'ogk_' + crypto.randomBytes(4).toString('hex')
+    const body = (await request.json().catch(() => ({}))) as { userId?: string }
+    const userId = (body.userId || '').trim()
+
+    if (!userId || !UUID_REGEX.test(userId)) {
+      return NextResponse.json(
+        { success: false, error: 'Требуется корректный идентификатор профиля' },
+        { status: 400 }
+      )
+    }
+
+    const botUsername = (
+      process.env.TELEGRAM_BOT_USERNAME ||
+      process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME ||
+      'winlog_life_bot'
+    )
+      .replace(/^@/, '')
+      .trim()
+
+    const code = 'wlg_' + crypto.randomBytes(8).toString('hex')
 
     const supabase = getServerSupabase()
     if (supabase) {
+      const { data: profileRow } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('id', userId)
+        .maybeSingle()
+
+      if (!profileRow) {
+        return NextResponse.json(
+          { success: false, error: 'Профиль не найден' },
+          { status: 404 }
+        )
+      }
+
       await supabase.from('telegram_links').insert({
         user_id: userId,
         code,
@@ -30,7 +65,10 @@ export async function POST(request: Request) {
       link,
       botUsername,
     })
-  } catch (err) {
-    return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
+  } catch {
+    return NextResponse.json(
+      { success: false, error: 'Не удалось сформировать ссылку подключения Telegram' },
+      { status: 500 }
+    )
   }
 }

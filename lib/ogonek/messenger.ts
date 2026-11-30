@@ -57,7 +57,7 @@ export {
 export const MY_CHAT_ID = 'me'
 
 /** Сколько символов влезает в одно сообщение */
-export const CHAT_MESSAGE_LIMIT = 1200
+export const CHAT_MESSAGE_LIMIT = 32768
 
 /* ────────────────────────────────────────────────────────────────────────
    Быстрые ответы и реакции
@@ -1186,22 +1186,37 @@ export function makeChatMessage(input: {
   labels?: string[]
   deletedForAll?: boolean
   media?: ChatMessageMedia | null
+  mediaUrl?: string | null
+  attachments?: ChatMessageMedia[] | null
   linkPreview?: ChatLinkPreview | null
   call_meta?: { durationSeconds?: number; isVideo?: boolean; status?: string } | null
   actorMeta?: ChatMessage['actorMeta']
 }): ChatMessage {
   const text = (input.text ?? '').trim().slice(0, CHAT_MESSAGE_LIMIT)
-  const linkUrl = !input.linkPreview && !input.attachment && !input.media ? extractUrl(text) : null
+  const normalizedMedia: ChatMessageMedia | null =
+    input.media ??
+    (input.mediaUrl
+      ? { type: 'image', url: input.mediaUrl, name: 'Фото' }
+      : Array.isArray(input.attachments) && input.attachments.length > 0
+        ? input.attachments[0]
+        : null)
+  const normalizedAttachments =
+    Array.isArray(input.attachments) && input.attachments.length > 0
+      ? input.attachments
+      : normalizedMedia
+        ? [normalizedMedia]
+        : null
+  const linkUrl = !input.linkPreview && !input.attachment && !normalizedMedia ? extractUrl(text) : null
   const linkPreview = input.linkPreview ?? (linkUrl ? buildLinkPreview(linkUrl) : null)
 
   let derivedType: ChatMessageType = input.type ?? 'text'
   if (input.system) derivedType = 'system'
   else if (input.poll) derivedType = 'poll'
-  else if (input.media?.type === 'image') derivedType = 'image'
-  else if (input.media?.type === 'video') derivedType = 'video'
-  else if (input.media?.type === 'audio') derivedType = 'voice'
-  else if (input.media?.type === 'file') derivedType = 'file'
-  else if (input.media?.type === 'sticker') derivedType = 'sticker'
+  else if (normalizedMedia?.type === 'image') derivedType = 'image'
+  else if (normalizedMedia?.type === 'video') derivedType = 'video'
+  else if (normalizedMedia?.type === 'audio') derivedType = 'voice'
+  else if (normalizedMedia?.type === 'file') derivedType = 'file'
+  else if (normalizedMedia?.type === 'sticker') derivedType = 'sticker'
   else if (input.attachment?.kind === 'pride' || input.attachment?.kind === 'day') derivedType = 'pride_card'
 
   return {
@@ -1226,7 +1241,9 @@ export function makeChatMessage(input: {
     deletedForAll: input.deletedForAll ?? false,
     status: input.status ?? (input.authorId === 'me' ? 'sent' : 'read'),
     pinned: input.pinned ?? false,
-    media: input.media ?? null,
+    media: normalizedMedia,
+    mediaUrl: input.mediaUrl ?? normalizedMedia?.url ?? null,
+    attachments: normalizedAttachments,
     linkPreview,
     call_meta: input.call_meta ?? null,
     actorMeta: input.actorMeta ?? null,
@@ -1300,9 +1317,18 @@ function sanitizeChatMessages(value: unknown, _validFriendIds?: Set<string>): Ch
     const m = raw as Partial<ChatMessage>
     const text = typeof m.text === 'string' ? m.text.trim().slice(0, CHAT_MESSAGE_LIMIT) : ''
     const attachment = sanitizeChatAttachment(m.attachment)
-    const media = m.media && typeof m.media === 'object' ? (m.media as any) : null
+    const rawMediaUrl = typeof (m as any).mediaUrl === 'string' && (m as any).mediaUrl.trim() ? (m as any).mediaUrl.trim() : null
+    const rawAttachments = Array.isArray((m as any).attachments)
+      ? (m as any).attachments.filter((att: any) => att && typeof att === 'object' && typeof att.url === 'string' && att.url.trim())
+      : []
+    const media =
+      m.media && typeof m.media === 'object' && typeof (m.media as any).url === 'string' && (m.media as any).url.trim()
+        ? (m.media as any)
+        : rawMediaUrl
+          ? { type: 'image', url: rawMediaUrl, name: 'Фото' }
+          : rawAttachments[0] ?? null
     const poll = m.poll && typeof m.poll === 'object' ? (m.poll as any) : null
-    if (!text && !attachment && !media && !poll) continue
+    if (!text && !attachment && !media && rawAttachments.length === 0 && !poll) continue
 
     const id = typeof m.id === 'string' && m.id ? m.id.slice(0, 80) : `msg-${result.length}`
     if (seen.has(id)) continue
@@ -1342,6 +1368,8 @@ function sanitizeChatMessages(value: unknown, _validFriendIds?: Set<string>): Ch
       status: m.status === 'sending' || m.status === 'sent' || m.status === 'read' ? m.status : 'read',
       pinned: Boolean(m.pinned),
       media,
+      mediaUrl: rawMediaUrl || media?.url || null,
+      attachments: rawAttachments.length > 0 ? rawAttachments : media ? [media] : null,
       linkPreview: m.linkPreview && typeof m.linkPreview === 'object' ? (m.linkPreview as any) : null,
       actorMeta: (m as any).actorMeta && typeof (m as any).actorMeta === 'object' ? (m as any).actorMeta : null,
     })

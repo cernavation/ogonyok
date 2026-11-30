@@ -149,8 +149,18 @@ export function ChatMessageBubble({
   } | null>(null)
   const pickerBtnRef = useRef<HTMLButtonElement | null>(null)
   const menuBtnRef = useRef<HTMLButtonElement | null>(null)
+  const activeMenuAnchorRef = useRef<HTMLButtonElement | null>(null)
   const dropdownRef = useRef<HTMLDivElement | null>(null)
   const reduce = useReducedMotion()
+
+  const handleToggleBubbleMenu = (el: HTMLButtonElement) => {
+    if (!menuOpen) {
+      updateMenuPosition(undefined, el)
+      setMenuOpen(true)
+    } else {
+      setMenuOpen(false)
+    }
+  }
 
   const { state: storeState } = useOgonekStore()
   const friend = !isMine ? getFriend(message.authorId) : null
@@ -171,18 +181,20 @@ export function ChatMessageBubble({
     ? Boolean(storeState.profile.verified)
     : Boolean(liveAuthor?.verified ?? friend?.verified)
 
+  const safeReactions = Array.isArray(message.reactions) ? message.reactions : []
   const reactions = useMemo(() => {
     const map = new Map<string, { count: number; mine: boolean }>()
-    for (const r of message.reactions) {
+    for (const r of safeReactions) {
+      if (!r || !r.emojiId) continue
       const entry = map.get(r.emojiId) ?? { count: 0, mine: false }
       entry.count += 1
       if (r.by === 'me') entry.mine = true
       map.set(r.emojiId, entry)
     }
     return Array.from(map.entries()).map(([emojiId, value]) => ({ emojiId, ...value }))
-  }, [message.reactions])
+  }, [safeReactions])
 
-  const myReactionIds = message.reactions.filter((r) => r.by === 'me').map((r) => r.emojiId)
+  const myReactionIds = safeReactions.filter((r) => r?.by === 'me').map((r) => r.emojiId)
 
   const handleCopy = async () => {
     if (!message.text) return
@@ -207,12 +219,14 @@ export function ChatMessageBubble({
     return 'ru'
   }
 
-  const updateMenuPosition = (measuredHeight?: number) => {
-    if (typeof window === 'undefined' || !menuBtnRef.current) return
-    const rect = menuBtnRef.current.getBoundingClientRect()
+  const updateMenuPosition = (measuredHeight?: number, explicitAnchor?: HTMLButtonElement | null) => {
+    const anchorEl = explicitAnchor ?? activeMenuAnchorRef.current ?? menuBtnRef.current
+    if (typeof window === 'undefined' || !anchorEl) return
+    if (explicitAnchor) activeMenuAnchorRef.current = explicitAnchor
+    const rect = anchorEl.getBoundingClientRect()
     const vw = window.innerWidth
     const vh = window.innerHeight
-    const menuWidth = 208
+    const menuWidth = Math.min(208, Math.max(160, vw - 24))
     const estHeight = measuredHeight ?? 232
     const HEADER_SAFE_TOP = 76
     const freeAbove = rect.top - HEADER_SAFE_TOP
@@ -223,8 +237,8 @@ export function ChatMessageBubble({
       ? Math.max(HEADER_SAFE_TOP, Math.min(rect.bottom + 6, vh - estHeight - 12))
       : Math.max(HEADER_SAFE_TOP, rect.top - estHeight - 6)
     const left = Math.max(
-      8,
-      Math.min(isMine ? rect.right - menuWidth : rect.left, vw - menuWidth - 10)
+      12,
+      Math.min(isMine ? rect.right - menuWidth : rect.left, vw - menuWidth - 12)
     )
     setMenuPosition({
       left,
@@ -346,7 +360,7 @@ export function ChatMessageBubble({
     if (!targetId || typeof window === 'undefined') return
     window.dispatchEvent(
       new CustomEvent('ogonek:navigate-view', {
-        detail: { view: 'profile', userId: targetId },
+        detail: { view: 'profile', userId: targetId, username: clean },
       })
     )
   }
@@ -368,7 +382,7 @@ export function ChatMessageBubble({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className={`inline underline break-all ${
+                className={`inline underline break-all [overflow-wrap:anywhere] ${
                   isMine
                     ? 'text-[#ff9c73] decoration-[#ff9c73]/60 hover:decoration-[#ff9c73]'
                     : 'text-[#ff7a45] decoration-[#ff7a45]/60 hover:decoration-[#ff7a45]'
@@ -431,9 +445,53 @@ export function ChatMessageBubble({
     ? STICKER_PACK.find((s) => s.id === message.media?.url)
     : null
 
+  const imageItems = useMemo(() => {
+    const raw: Array<{ url: string; name?: string }> = []
+    if (message.media?.type === 'image' && message.media.url) {
+      raw.push({ url: message.media.url, name: message.media.name })
+    }
+    if (Array.isArray(message.attachments)) {
+      for (const item of message.attachments) {
+        if (!item || !item.url) continue
+        const looksLikeImage =
+          item.type === 'image' ||
+          /\.(png|jpe?g|webp|gif|avif|svg)(\?|#|$)/i.test(item.url)
+        if (looksLikeImage) {
+          raw.push({ url: item.url, name: item.name })
+        }
+      }
+    }
+    if (typeof message.mediaUrl === 'string' && message.mediaUrl.trim()) {
+      const url = message.mediaUrl.trim()
+      const isNonImageMedia =
+        message.media?.type === 'video' ||
+        message.media?.type === 'audio' ||
+        message.media?.type === 'file'
+      if (!isNonImageMedia || /\.(png|jpe?g|webp|gif|avif)(\?|#|$)/i.test(url)) {
+        raw.push({
+          url,
+          name:
+            message.media?.name ||
+            (isOfficialBroadcast ? 'Фотография к объявлению' : 'Фотография'),
+        })
+      }
+    }
+    const seen = new Set<string>()
+    return raw.filter((item) => {
+      const safe = safeImageSrc(item.url)
+      if (!safe || seen.has(safe)) return false
+      seen.add(safe)
+      return true
+    })
+  }, [isOfficialBroadcast, message.attachments, message.media, message.mediaUrl])
+
+  const primaryImage = imageItems[0] ?? null
+  const hasAnyImage = imageItems.length > 0
+
   const isEmojiOnly =
     !isSticker &&
     !message.media &&
+    !hasAnyImage &&
     !message.attachment &&
     !message.poll &&
     !message.replyTo &&
@@ -445,12 +503,15 @@ export function ChatMessageBubble({
     !message.text?.trim() &&
     !isSticker &&
     !message.media &&
+    !hasAnyImage &&
     !message.poll &&
     !message.replyTo &&
     !message.forwardFrom &&
     (!message.labels || message.labels.length === 0)
 
-  const cachedValidTranslation = Object.values(message.translations || {}).find(
+  const cachedValidTranslation = Object.values(
+    message.translations && typeof message.translations === 'object' ? message.translations : {}
+  ).find(
     (v) =>
       typeof v === 'string' &&
       v.trim().length > 0 &&
@@ -458,7 +519,23 @@ export function ChatMessageBubble({
       !v.startsWith('[Translated')
   )
   const translatedText = translationMeta?.text || cachedValidTranslation || undefined
-  const hasMedia = Boolean(message.media?.type === 'image' || message.media?.type === 'video')
+  const isGifMedia =
+    Boolean(primaryImage) &&
+    imageItems.length === 1 &&
+    (primaryImage.name === 'GIF-анимация' ||
+      /\.gif(\?|$|#)/i.test(primaryImage.url || '') ||
+      /giphy\.com|tenor\.com|klipy\.com|\/api\/giphy/i.test(primaryImage.url || ''))
+  const isStandaloneGif =
+    isGifMedia &&
+    !message.text?.trim() &&
+    !message.replyTo &&
+    !message.forwardFrom &&
+    !message.attachment &&
+    !message.poll &&
+    (!message.labels || message.labels.length === 0)
+  const hasMedia = Boolean(hasAnyImage || message.media?.type === 'image' || message.media?.type === 'video')
+  const hasLongCaption = (message.text?.trim().length ?? 0) > 140
+  const useWideMediaBubble = isOfficialBroadcast || hasLongCaption
   const isVoiceOnlyPlaceholder =
     message.media?.type === 'audio' &&
     (!message.text || /^(🎤\s*)?голосовое(\s*сообщение)?$/i.test(message.text.trim()))
@@ -535,11 +612,35 @@ export function ChatMessageBubble({
           </button>
         )}
 
-        <div className={`relative ${hasMedia ? 'max-w-[420px] w-full' : 'max-w-[85%] sm:max-w-[72%]'} flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
-          {/* Панель быстрых действий на hover */}
+        {/* Кнопка «⋯» слева от своих пузырей на мобиле (< md) */}
+        {!isSelectionMode && isMine && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              handleToggleBubbleMenu(e.currentTarget)
+            }}
+            className="md:hidden shrink-0 self-center flex items-center justify-center w-8 text-white/30 hover:text-white/80 active:text-white transition-colors"
+            title="Меню сообщения"
+            aria-label="Меню сообщения"
+          >
+            <MoreHorizontal size={16} />
+          </button>
+        )}
+
+        <div
+          className={`relative min-w-0 flex flex-col ${
+            isGifMedia
+              ? `w-fit max-w-[236px] ${isMine ? 'items-end' : 'items-start'}`
+              : hasMedia && !useWideMediaBubble
+                ? `w-fit max-w-[280px] sm:max-w-[380px] ${isMine ? 'items-end' : 'items-start'}`
+                : `max-w-[82%] sm:max-w-[72%] ${isMine ? 'items-end' : 'items-start'}`
+          }`}
+        >
+          {/* Панель быстрых действий на hover (только десктоп >= md, на мобиле — компактная «⋯» и контекстное меню) */}
           {!isSelectionMode && (
             <div
-              className={`absolute top-0 z-20 flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-1.5 py-1 opacity-0 shadow-xl backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 ${
+              className={`hidden md:flex absolute top-0 z-20 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-elev)] px-1.5 py-1 opacity-0 shadow-xl backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 ${
                 isMine ? 'right-full mr-2' : 'left-full ml-2'
               }`}
             >
@@ -570,7 +671,7 @@ export function ChatMessageBubble({
                   <Reply size={15} />
                 </button>
               )}
-              {isMine && onEdit && !isSticker && (
+              {isMine && onEdit && !isSticker && (!isGifMedia || Boolean(message.text?.trim())) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -602,9 +703,9 @@ export function ChatMessageBubble({
                 <button
                   ref={menuBtnRef}
                   type="button"
-                  onClick={() => {
+                  onClick={(e) => {
                     if (!menuOpen) {
-                      updateMenuPosition()
+                      updateMenuPosition(undefined, e.currentTarget)
                       setMenuOpen(true)
                     } else {
                       setMenuOpen(false)
@@ -635,12 +736,48 @@ export function ChatMessageBubble({
                                 left: `${menuPosition.left}px`,
                                 top: `${menuPosition.top}px`,
                                 minWidth: '200px',
+                                maxWidth: 'calc(100vw - 24px)',
                                 maxHeight: `${menuPosition.maxHeight}px`,
                               }
                             : undefined
                         }
-                        className="fixed z-[9999] min-w-[200px] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#0a0a0c]/95 backdrop-blur-xl p-1.5 shadow-[0_18px_50px_rgba(0,0,0,0.9)] text-[13px] font-medium text-white/85 animate-in fade-in zoom-in-95 duration-100 select-none"
+                        className="fixed z-[9999] min-w-[200px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-white/[0.16] bg-[#121317] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] text-[13px] font-medium text-white/90 select-none"
                       >
+                        <div className="md:hidden flex items-center justify-between gap-1 px-1.5 py-1.5 mb-1 border-b border-white/[0.08]">
+                          {(['fire', 'heart', 'clap', '100', 'rocket'] as const).map((eid) => (
+                            <button
+                              key={eid}
+                              type="button"
+                              onClick={() => {
+                                playClick(soundEnabled)
+                                onToggleReaction(eid)
+                                setMenuOpen(false)
+                              }}
+                              className={`w-8 h-8 rounded-full flex items-center justify-center text-base transition-transform active:scale-90 ${
+                                myReactionIds.includes(eid)
+                                  ? 'bg-[#d76737]/25 ring-1 ring-[#d76737]'
+                                  : 'hover:bg-white/[0.08]'
+                              }`}
+                              aria-label={`Реакция ${eid}`}
+                            >
+                              {resolveChar(eid)}
+                            </button>
+                          ))}
+                        </div>
+                        {onReply && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClick(soundEnabled)
+                              onReply(message)
+                              setMenuOpen(false)
+                            }}
+                            className="md:hidden flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
+                          >
+                            <Reply className="w-4 h-4 text-white/55 shrink-0" />
+                            <span>Ответить</span>
+                          </button>
+                        )}
                         {message.text && (
                           <button
                             type="button"
@@ -831,12 +968,90 @@ export function ChatMessageBubble({
                 )}
               </div>
             </div>
+          ) : isStandaloneGif ? (
+            /* Компактная квадратная GIF-ка: 200x200 на мобиле, 230x230 на десктопе */
+            <div
+              onDoubleClick={() => onToggleReaction('fire')}
+              data-testid="chat-gif-card"
+              className={`flex flex-col my-0.5 select-none w-fit max-w-[236px] ${
+                isMine ? 'ml-auto items-end' : 'mr-auto items-start'
+              }`}
+            >
+              {isGroup && !isMine && showAuthorHeader && (
+                <div className="mb-1 px-1 text-[12px] font-bold tracking-wide text-[var(--text)] dark:text-[var(--accent)]">
+                  {authorName}
+                </div>
+              )}
+              <div
+                className={`relative w-[200px] h-[200px] sm:w-[230px] sm:h-[230px] rounded-2xl overflow-hidden shadow-sm border ${
+                  isMine
+                    ? 'border-[#d76737]/40 bg-[#140d0a]'
+                    : 'border-[var(--border)] bg-[var(--bg-elev)]'
+                }`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={
+                    gifProxyFallback
+                      ? `/api/giphy?img=${encodeURIComponent(message.media!.url)}`
+                      : safeImageSrc(message.media!.url)
+                  }
+                  alt={message.media?.name || 'GIF-анимация'}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover cursor-pointer hover:opacity-95 transition-opacity block"
+                  onError={() => {
+                    if (!gifProxyFallback && /giphy\.com|tenor\.com|klipy\.com/i.test(message.media?.url || '')) {
+                      setGifProxyFallback(true)
+                    }
+                  }}
+                  onClick={() =>
+                    setLightboxUrl(
+                      gifProxyFallback
+                        ? `/api/giphy?img=${encodeURIComponent(message.media!.url)}`
+                        : message.media!.url
+                    )
+                  }
+                />
+                <span className="pointer-events-none absolute top-2 left-2 rounded-md bg-black/65 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/90">
+                  GIF
+                </span>
+                <div className="pointer-events-none absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded-full bg-black/70 backdrop-blur-sm px-2 py-0.5 text-[11px] text-white/90 [font-variant-numeric:tabular-nums] leading-none">
+                  {message.silent && <BellOff size={10} className="opacity-80" />}
+                  {message.pinned && <Pin size={10} className="rotate-45 text-[#ffd700]" />}
+                  <span suppressHydrationWarning>{formatChatTime(message.createdAtISO)}</span>
+                  {isMine && (
+                    <span className="shrink-0 inline-flex items-center gap-0.5">
+                      {message.status === 'sending' ? (
+                        <Clock size={11} className="opacity-80 animate-spin" />
+                      ) : message.read || message.status === 'read' || (message.readBy && message.readBy.length > 0) ? (
+                        <>
+                          <CheckCheck size={13} className="text-[#d76737]" />
+                          {isGroup && message.readBy && message.readBy.length > 0 && (
+                            <span className="text-[10px] font-bold text-[#d76737]">
+                              {message.readBy.length}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <Check size={12} className="opacity-85" />
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
           ) : (
             /* Пузырь сообщения: радиус 20px, хвост 6px */
             <div
               onDoubleClick={() => onToggleReaction('fire')}
-              className={`relative overflow-hidden px-4 py-2.5 text-[14px] leading-relaxed shadow-sm transition-all select-text ${
-                hasMedia ? 'max-w-[420px] w-full' : ''
+              className={`relative min-w-0 overflow-hidden text-[14px] leading-relaxed shadow-sm transition-all select-text ${
+                hasAnyImage && !isGifMedia && !message.text?.trim() ? 'px-2.5 pt-2.5 pb-2' : 'px-4 py-2.5'
+              } ${
+                isGifMedia
+                  ? `w-fit max-w-[236px] p-2 ${isMine ? 'ml-auto' : 'mr-auto'}`
+                  : hasMedia && !useWideMediaBubble
+                    ? 'w-fit max-w-[280px] sm:max-w-[380px]'
+                    : 'max-w-full'
               } ${
                 isMine
                   ? 'rounded-[20px] rounded-br-[6px] bg-[#241611] border border-[#d76737]/35 text-white/95'
@@ -890,7 +1105,7 @@ export function ChatMessageBubble({
 
               {/* Карточка-вложение Priday (гордость, благодарность, день) */}
               {message.attachment && (
-                <div className="mb-2 w-full min-w-[220px]">
+                <div className="mb-2 w-full min-w-0 sm:min-w-[220px] max-w-full overflow-hidden">
                   <ChatAttachmentCard
                     attachment={message.attachment}
                     onClick={() => {
@@ -902,31 +1117,64 @@ export function ChatMessageBubble({
               )}
 
               {/* Фотография / GIF */}
-              {message.media?.type === 'image' && (
-                <div className="mb-2 overflow-hidden rounded-xl">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={
-                      gifProxyFallback
-                        ? `/api/giphy?img=${encodeURIComponent(message.media.url)}`
-                        : safeImageSrc(message.media.url)
-                    }
-                    alt={message.media.name || 'Фотография'}
-                    referrerPolicy="no-referrer"
-                    className="max-h-80 w-full object-cover rounded-xl cursor-pointer hover:opacity-95 transition-opacity"
-                    onError={() => {
-                      if (!gifProxyFallback && /giphy\.com|tenor\.com|klipy\.com/i.test(message.media?.url || '')) {
-                        setGifProxyFallback(true)
-                      }
-                    }}
-                    onClick={() =>
-                      setLightboxUrl(
+              {hasAnyImage && (
+                <div
+                  className={
+                    isGifMedia
+                      ? 'mb-1.5 w-[200px] h-[200px] sm:w-[216px] sm:h-[216px] max-w-full overflow-hidden rounded-2xl'
+                      : `${message.text?.trim() ? 'mb-2' : 'mb-1'} flex flex-col gap-2 ${
+                          useWideMediaBubble ? 'w-full max-w-[440px]' : 'w-full min-w-[160px]'
+                        }`
+                  }
+                >
+                  {isGifMedia && primaryImage ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={
                         gifProxyFallback
-                          ? `/api/giphy?img=${encodeURIComponent(message.media!.url)}`
-                          : message.media!.url
+                          ? `/api/giphy?img=${encodeURIComponent(primaryImage.url)}`
+                          : safeImageSrc(primaryImage.url)
+                      }
+                      alt={primaryImage.name || 'GIF-анимация'}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover rounded-2xl cursor-pointer hover:opacity-95 transition-opacity block"
+                      onError={() => {
+                        if (!gifProxyFallback && /giphy\.com|tenor\.com|klipy\.com/i.test(primaryImage.url || '')) {
+                          setGifProxyFallback(true)
+                        }
+                      }}
+                      onClick={() =>
+                        setLightboxUrl(
+                          gifProxyFallback
+                            ? `/api/giphy?img=${encodeURIComponent(primaryImage.url)}`
+                            : primaryImage.url
+                        )
+                      }
+                    />
+                  ) : (
+                    imageItems.map((imgItem, imgIdx) => {
+                      const resolvedSrc = safeImageSrc(imgItem.url)
+                      if (!resolvedSrc) return null
+                      return (
+                        <div
+                          key={`${resolvedSrc}-${imgIdx}`}
+                          className="overflow-hidden rounded-xl border border-white/[0.08] bg-black/35"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={resolvedSrc}
+                            alt={imgItem.name || (isOfficialBroadcast ? 'Изображение объявления' : 'Фотография')}
+                            referrerPolicy="no-referrer"
+                            data-testid={
+                              isOfficialBroadcast ? 'official-broadcast-image' : 'chat-message-image'
+                            }
+                            className="max-h-[380px] w-full rounded-xl object-contain cursor-pointer hover:opacity-95 transition-opacity block"
+                            onClick={() => setLightboxUrl(resolvedSrc)}
+                          />
+                        </div>
                       )
-                    }
-                  />
+                    })
+                  )}
                 </div>
               )}
 
@@ -943,7 +1191,7 @@ export function ChatMessageBubble({
 
               {/* Голосовое сообщение с кнопкой «Расшифровать» */}
               {message.media?.type === 'audio' && (
-                <div className="min-w-[220px] mb-1.5">
+                <div className="min-w-0 w-full sm:min-w-[220px] max-w-full mb-1.5">
                   <ChatVoicePlayer
                     media={message.media}
                     isMine={isMine}
@@ -999,7 +1247,7 @@ export function ChatMessageBubble({
 
               {/* Опрос в чате */}
               {message.poll && (
-                <div className="mb-2 w-full min-w-[240px] rounded-xl bg-black/15 p-3 border border-white/10 space-y-2">
+                <div className="mb-2 w-full min-w-0 sm:min-w-[240px] max-w-full rounded-xl bg-black/15 p-3 border border-white/10 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-bold text-sm leading-snug">{message.poll.question}</p>
                     {message.poll.isAnonymous && (
@@ -1080,8 +1328,8 @@ export function ChatMessageBubble({
 
               {/* Текст сообщения (или перевод) */}
               {message.text && !isVoiceOnlyPlaceholder && (
-                <div className={`whitespace-pre-wrap break-words ${hasMedia ? 'pt-1.5 pb-0.5' : ''}`}>
-                  <p>{renderHighlightedText(showTranslated && translatedText ? translatedText : message.text)}</p>
+                <div className={`winlog-chat-text min-w-0 max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${hasMedia ? 'pt-1.5 pb-0.5' : ''}`}>
+                  <p className="min-w-0 max-w-full break-words [overflow-wrap:anywhere]">{renderHighlightedText(showTranslated && translatedText ? translatedText : message.text)}</p>
 
                   {/* Индикатор активного перевода */}
                   {translating && (
@@ -1119,31 +1367,31 @@ export function ChatMessageBubble({
                     href={message.linkPreview.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-2 flex flex-col rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs transition-opacity hover:opacity-90"
+                    className="mt-2 flex flex-col min-w-0 max-w-full overflow-hidden rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs transition-opacity hover:opacity-90"
                   >
-                    <div className="flex items-center justify-between font-bold text-[var(--text)] dark:text-[var(--accent)] text-[11px] mb-0.5">
-                      <span>{message.linkPreview.siteName}</span>
-                      <ExternalLink size={12} />
+                    <div className="flex items-center justify-between gap-2 font-bold text-[var(--text)] dark:text-[var(--accent)] text-[11px] mb-0.5 min-w-0">
+                      <span className="truncate">{message.linkPreview.siteName}</span>
+                      <ExternalLink size={12} className="shrink-0" />
                     </div>
-                    <p className="font-bold text-xs mb-0.5">{message.linkPreview.title}</p>
+                    <p className="font-bold text-xs mb-0.5 break-words [overflow-wrap:anywhere]">{message.linkPreview.title}</p>
                     {message.linkPreview.description && (
-                      <p className="line-clamp-2 text-[11px] opacity-80">
+                      <p className="line-clamp-2 text-[11px] opacity-80 break-words [overflow-wrap:anywhere]">
                         {message.linkPreview.description}
                       </p>
                     )}
                   </a>
                 ) : (
-                  <div className="mt-2 flex flex-col rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs select-text">
-                    <div className="flex items-center justify-between font-bold text-[var(--text)] text-[11px] mb-0.5 opacity-60">
-                      <span>{message.linkPreview.siteName || 'Ссылка'}</span>
+                  <div className="mt-2 flex flex-col min-w-0 max-w-full overflow-hidden rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs select-text">
+                    <div className="flex items-center justify-between font-bold text-[var(--text)] text-[11px] mb-0.5 opacity-60 min-w-0">
+                      <span className="truncate">{message.linkPreview.siteName || 'Ссылка'}</span>
                     </div>
-                    <p className="font-bold text-xs mb-0.5">{message.linkPreview.title}</p>
+                    <p className="font-bold text-xs mb-0.5 break-words [overflow-wrap:anywhere]">{message.linkPreview.title}</p>
                     {message.linkPreview.description && (
-                      <p className="line-clamp-2 text-[11px] opacity-80">
+                      <p className="line-clamp-2 text-[11px] opacity-80 break-words [overflow-wrap:anywhere]">
                         {message.linkPreview.description}
                       </p>
                     )}
-                    <span className="text-[10px] text-muted-foreground mt-1 break-all">{message.linkPreview.url}</span>
+                    <span className="text-[10px] text-muted-foreground mt-1 break-all [overflow-wrap:anywhere]">{message.linkPreview.url}</span>
                   </div>
                 )
               )}
@@ -1218,6 +1466,22 @@ export function ChatMessageBubble({
             </div>
           )}
         </div>
+
+        {/* Кнопка «⋯» справа от входящих пузырей на мобиле (< md) */}
+        {!isSelectionMode && !isMine && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              handleToggleBubbleMenu(e.currentTarget)
+            }}
+            className="md:hidden shrink-0 self-center flex items-center justify-center w-8 text-white/30 hover:text-white/80 active:text-white transition-colors"
+            title="Меню сообщения"
+            aria-label="Меню сообщения"
+          >
+            <MoreHorizontal size={16} />
+          </button>
+        )}
       </motion.div>
 
       {/* Лайтбокс фото */}

@@ -91,26 +91,28 @@ describe('Этап 2 из 2: Системный чат Priday, Приватно�
     assert.ok(storeSrc.includes('if (!friendId || isPridayChat(friendId)) return false'), 'deleteChatThread запрещает удаление чата Priday')
   })
 
-  it('2. Настройки приватности: Скрытая личность, allowMessagesFrom, allowGroupInvitesFrom', () => {
+  it('2. Настройки приватности: открытый поиск, allowMessagesFrom, allowGroupInvitesFrom', () => {
     assert.equal(DEFAULT_PRIVACY.isHiddenFromSearch, false)
+    assert.equal(DEFAULT_PRIVACY.whoCanFind, 'everyone')
     assert.equal(DEFAULT_PRIVACY.allowMessagesFrom, 'everyone')
     assert.equal(DEFAULT_PRIVACY.allowGroupInvitesFrom, 'friends')
 
-    const hidden = sanitizePrivacySettings({
+    const customPrivacy = sanitizePrivacySettings({
       isHiddenFromSearch: true,
       allowMessagesFrom: 'friends',
       allowGroupInvitesFrom: 'nobody',
     })
-    assert.equal(hidden.isHiddenFromSearch, true)
-    assert.equal(hidden.whoCanFind, 'nobody')
-    assert.equal(hidden.searchableByUsername, false)
-    assert.equal(hidden.allowMessagesFrom, 'friends')
-    assert.equal(hidden.whoCanMessage, 'friends')
-    assert.equal(hidden.allowGroupInvitesFrom, 'nobody')
+    assert.equal(customPrivacy.isHiddenFromSearch, false)
+    assert.equal(customPrivacy.whoCanFind, 'everyone')
+    assert.equal(customPrivacy.searchableByUsername, true)
+    assert.equal(customPrivacy.allowMessagesFrom, 'friends')
+    assert.equal(customPrivacy.whoCanMessage, 'friends')
+    assert.equal(customPrivacy.allowGroupInvitesFrom, 'nobody')
 
-    assert.equal(isProfileHiddenFromSearch({ is_hidden_from_search: true }), true)
-    assert.equal(isProfileHiddenFromSearch({ privacy: { isHiddenFromSearch: true } }), true)
-    assert.equal(isProfileHiddenFromSearch({ who_can_find: 'nobody' }), true)
+    // Этап 2: глобальный поиск открыт (блокируется только через public.blocks)
+    assert.equal(isProfileHiddenFromSearch({ is_hidden_from_search: true }), false)
+    assert.equal(isProfileHiddenFromSearch({ privacy: { isHiddenFromSearch: true } }), false)
+    assert.equal(isProfileHiddenFromSearch({ who_can_find: 'nobody' }), false)
     assert.equal(isProfileHiddenFromSearch({ is_hidden_from_search: false, who_can_find: 'everyone' }), false)
 
     assert.equal(resolveAllowMessagesFrom({ allow_messages_from: 'friends' }), 'friends')
@@ -118,22 +120,35 @@ describe('Этап 2 из 2: Системный чат Priday, Приватно�
     assert.equal(resolveAllowGroupInvitesFrom({ allow_group_invites_from: 'nobody' }), 'nobody')
   })
 
-  it('3. Проверка прав ЛС (canMessageUser) и приглашений в группы (canInviteUserToGroup)', () => {
+  it('3. Проверка прав ЛС (canMessageUser с запросами на переписку) и приглашений в группы (canInviteUserToGroup)', () => {
     const targetFriendsOnly = { id: 'u2', allow_messages_from: 'friends', allow_group_invites_from: 'friends' }
-    assert.equal(
-      canMessageUser({ viewerId: 'u1', targetProfile: targetFriendsOnly, isMutualFriend: false }).allowed,
-      false
-    )
+    const noFriendRes = canMessageUser({ viewerId: 'u1', targetProfile: targetFriendsOnly, isMutualFriend: false })
+    assert.equal(noFriendRes.allowed, false)
+    assert.equal(noFriendRes.canRequest, true)
     assert.equal(
       canMessageUser({ viewerId: 'u1', targetProfile: targetFriendsOnly, isMutualFriend: true }).allowed,
       true
     )
 
+    // «Только по запросу» (nobody): взаимные друзья или одобренный запрос могут писать свободно
     const targetNobody = { id: 'u3', allow_messages_from: 'nobody', allow_group_invites_from: 'nobody' }
+    const nobodyNonFriend = canMessageUser({ viewerId: 'u1', targetProfile: targetNobody, isMutualFriend: false })
+    assert.equal(nobodyNonFriend.allowed, false)
+    assert.equal(nobodyNonFriend.canRequest, true)
     assert.equal(
       canMessageUser({ viewerId: 'u1', targetProfile: targetNobody, isMutualFriend: true }).allowed,
-      false
+      true
     )
+    assert.equal(
+      canMessageUser({ viewerId: 'u1', targetProfile: targetNobody, isMutualFriend: false, messageRequestStatus: 'accepted' }).allowed,
+      true
+    )
+
+    // Чёрный список блокирует всё
+    const blockedRes = canMessageUser({ viewerId: 'u1', targetProfile: targetFriendsOnly, isMutualFriend: true, isBlocked: true })
+    assert.equal(blockedRes.allowed, false)
+    assert.equal(blockedRes.canRequest, false)
+    assert.equal(blockedRes.blocked, true)
 
     // Группы: только взаимные друзья И allow_group_invites_from !== 'nobody'
     assert.equal(
@@ -160,6 +175,6 @@ describe('Этап 2 из 2: Системный чат Priday, Приватно�
 
     const profileViewSrc = readRepoFile('components/ogonek/views/profile-view.tsx')
     assert.ok(profileViewSrc.includes('canMessageUser'), 'ProfileView проверяет право на ЛС')
-    assert.ok(profileViewSrc.includes('<span>Написать</span>'), 'На чужом профиле есть кнопка Написать')
+    assert.ok(profileViewSrc.includes('Написать'), 'На чужом профиле есть кнопка Написать / Запрос на переписку')
   })
 })

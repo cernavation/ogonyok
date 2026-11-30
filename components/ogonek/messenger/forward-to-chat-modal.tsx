@@ -26,6 +26,7 @@ type Props = {
   initialFriendIds?: string[]
   /** Дополнительный текст к пересылке */
   initialNote?: string
+  backdropClassName?: string
 }
 
 /**
@@ -41,6 +42,7 @@ export function ForwardToChatModal({
   soundEnabled = true,
   initialFriendIds = [],
   initialNote = '',
+  backdropClassName = '',
 }: Props) {
   const { state, forwardToChat, sendChatMessage } = useOgonekStore()
   // Если карточку пересылают из уже открытого чата — этот друг выбран заранее,
@@ -175,7 +177,7 @@ export function ForwardToChatModal({
 
   return createPortal(
     <motion.div
-      className="modal-backdrop"
+      className={`modal-backdrop ${backdropClassName}`}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -251,7 +253,7 @@ export function ForwardToChatModal({
                     {friendSet.has(friend.id) && <em className="forward-row__tag">друг</em>}
                   </span>
                   <span className="forward-row__sub" style={{ color: status.color }}>
-                    {status.shortLabel} · {hasThread ? `${thread.messages.length} сообщ.` : 'нет переписки'}
+                    {status.shortLabel} · {hasThread ? `${(Array.isArray(thread?.messages) ? thread.messages : []).length} сообщ.` : 'нет переписки'}
                   </span>
                 </span>
                 <span className={`forward-check ${checked ? 'is-on' : ''}`} aria-hidden="true">
@@ -268,7 +270,7 @@ export function ForwardToChatModal({
           onChange={(e) => setNote(e.target.value)}
           placeholder="Добавить подпись к карточке (необязательно)…"
           rows={2}
-          maxLength={400}
+          maxLength={32768}
           aria-label="Подпись к карточке"
         />
 

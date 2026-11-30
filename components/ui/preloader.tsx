@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useRef } from "react"
 import dynamic from "next/dynamic"
 import { getFastAuthHint } from "@/lib/ogonek/client-session"
+import { isAppPathname } from "@/lib/ogonek/routes"
 
 // Dynamic import with ssr: false ensures WebGL canvas initializes strictly on client
 const GlassRevealPriday = dynamic(
@@ -10,64 +11,39 @@ const GlassRevealPriday = dynamic(
   { ssr: false }
 )
 
-const HEAVY_ASSETS = [
-  "/media/landing/mainvideo.mp4",
+const LIGHTWEIGHT_PRELOAD_ASSETS = [
   "/media/landing/mode-sport.jpg",
   "/media/landing/together.jpg",
   "/media/landing/ritual.jpg",
-  "/media/landing/mode-work.jpg",
-  "/media/landing/mode-family.jpg",
-  "/media/landing/mode-sport-2.jpg",
-  "/media/landing/mode-creative-2.jpg",
 ]
 
-function preloadImage(src: string): Promise<void> {
+function preloadImageWithTimeout(src: string, timeoutMs = 800): Promise<void> {
   return new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => resolve()
-    img.onerror = () => resolve() // Don't hang on network error
-    img.src = src
-  })
-}
-
-function preloadVideo(src: string, timeoutMs = 6000): Promise<void> {
-  return new Promise((resolve) => {
-    if (typeof document === "undefined") {
-      resolve()
-      return
-    }
-    const video = document.createElement("video")
-    video.preload = "auto"
-    video.muted = true
-    video.playsInline = true
     let settled = false
-
     const done = () => {
       if (!settled) {
         settled = true
-        video.oncanplay = null
-        video.onloadeddata = null
-        video.onerror = null
-        video.src = ""
-        video.load()
         resolve()
       }
     }
-
-    video.oncanplay = done
-    video.onloadeddata = done
-    video.onerror = done
-    video.src = src
-    video.load()
-
-    setTimeout(done, timeoutMs) // Safety timeout prevents infinite loading on slow 3G
+    const timer = setTimeout(done, timeoutMs)
+    const img = new Image()
+    img.onload = () => {
+      clearTimeout(timer)
+      done()
+    }
+    img.onerror = () => {
+      clearTimeout(timer)
+      done()
+    }
+    img.src = src
   })
 }
 
 export function Preloader() {
   const [mounted, setMounted] = useState(false)
   const [isExiting, setIsExiting] = useState(false)
-  const [progress, setProgress] = useState(10)
+  const [progress, setProgress] = useState(18)
   const timerStarted = useRef(false)
 
   useEffect(() => {
@@ -76,16 +52,13 @@ export function Preloader() {
     // Never show preloader inside the app, login, register, or if already shown in this session
     const path = window.location.pathname
     const isAppRoute =
-      path.startsWith('/app') ||
-      path.startsWith('/feed') ||
-      path.startsWith('/chats') ||
+      isAppPathname(path) ||
       path.startsWith('/login') ||
       path.startsWith('/register') ||
-      path.startsWith('/auth')
+      path.startsWith('/auth') ||
+      path.startsWith('/invite')
 
     const alreadyPreloaded = sessionStorage.getItem('priday_preloaded') === '1'
-
-    // Check if user is signed in
     const isUserLoggedIn = getFastAuthHint().signedIn
 
     if (
@@ -98,55 +71,61 @@ export function Preloader() {
       return
     }
 
-    // Only if first visit to public landing page, mount preloader
     setMounted(true)
 
     if (timerStarted.current) return
     timerStarted.current = true
 
-    // Lock body scroll while preloader is active
     const originalOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
 
-    const MIN_TIME = 600 // Быстрый и плавный показ 600 мс
+    const MIN_VISIBLE_MS = 380
+    const MAX_VISIBLE_MS = 950
+    let dismissed = false
     let loadedCount = 0
-    const totalCount = HEAVY_ASSETS.length
+    const totalCount = LIGHTWEIGHT_PRELOAD_ASSETS.length
 
     const updateProgress = () => {
-      loadedCount++
-      const assetRatio = loadedCount / totalCount
-      setProgress((prev) => Math.max(prev, Math.round(assetRatio * 85)))
+      loadedCount += 1
+      const ratio = loadedCount / totalCount
+      setProgress((prev) => Math.max(prev, Math.round(25 + ratio * 65)))
     }
 
-    // Preload heavy assets with max 1.5s timeout
-    const assetPromises = HEAVY_ASSETS.map((asset) => {
-      if (asset.endsWith(".mp4") || asset.endsWith(".webm")) {
-        return preloadVideo(asset, 1500).then(updateProgress)
-      } else {
-        return preloadImage(asset).then(updateProgress)
-      }
-    })
-
-    const minTimePromise = new Promise((resolve) => setTimeout(resolve, MIN_TIME))
-
     const dismiss = () => {
+      if (dismissed) return
+      dismissed = true
       setProgress(100)
       try {
         sessionStorage.setItem('priday_preloaded', '1')
       } catch {}
+      setIsExiting(true)
+      document.body.style.overflow = originalOverflow
       setTimeout(() => {
-        setIsExiting(true)
-        document.body.style.overflow = originalOverflow
-
-        setTimeout(() => {
-          setMounted(false)
-        }, 300)
-      }, 100)
+        setMounted(false)
+      }, 240)
     }
 
-    Promise.all([Promise.all(assetPromises), minTimePromise]).then(dismiss).catch(dismiss)
+    // Жёсткий потолок длительности прелоадера: <= ~1.2с вместе с выходом
+    const hardDeadlineTimer = setTimeout(dismiss, MAX_VISIBLE_MS)
+
+    const domReadyPromise =
+      document.readyState === "complete" || document.readyState === "interactive"
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            window.addEventListener("DOMContentLoaded", () => resolve(), { once: true })
+          })
+
+    const minTimerPromise = new Promise<void>((resolve) => setTimeout(resolve, MIN_VISIBLE_MS))
+    const assetsPromise = Promise.all(
+      LIGHTWEIGHT_PRELOAD_ASSETS.map((src) => preloadImageWithTimeout(src, 700).then(updateProgress))
+    )
+
+    Promise.all([domReadyPromise, minTimerPromise, assetsPromise])
+      .then(dismiss)
+      .catch(dismiss)
 
     return () => {
+      clearTimeout(hardDeadlineTimer)
       document.body.style.overflow = originalOverflow
     }
   }, [])
@@ -158,34 +137,39 @@ export function Preloader() {
       role="status"
       aria-live="polite"
       aria-label="Загрузка Winlog"
-      className={`fixed inset-0 z-[99999] bg-[#000000] flex flex-col items-center justify-center select-none overflow-hidden transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      data-testid="winlog-preloader"
+      className={`fixed inset-0 z-[99999] bg-[#060608] flex flex-col items-center justify-center select-none overflow-hidden transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         isExiting
-          ? "opacity-0 pointer-events-none scale-[1.02] filter blur-[2px]"
-          : "opacity-100 pointer-events-auto scale-100 filter-none"
+          ? "opacity-0 pointer-events-none scale-[1.01]"
+          : "opacity-100 pointer-events-auto scale-100"
       }`}
     >
-      {/* Center LiquidGlass Animation */}
-      <div className="relative w-[280px] h-[280px] sm:w-[320px] sm:h-[320px] flex items-center justify-center">
-        <GlassRevealPriday className="w-full h-full" loop={false} />
+      {/* Center LiquidGlass / Terracotta Glow (#d76737) */}
+      <div className="relative w-[240px] h-[240px] sm:w-[280px] sm:h-[280px] flex items-center justify-center">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-6 rounded-full opacity-40 blur-3xl"
+          style={{ background: "radial-gradient(circle, rgba(215,103,55,0.28) 0%, rgba(215,103,55,0) 72%)" }}
+        />
+        <GlassRevealPriday className="w-full h-full relative z-10" loop={false} />
       </div>
 
-      {/* Brand Title & Subtle Progress Indicator */}
-      <div className="flex flex-col items-center gap-3 mt-6 relative z-10">
+      {/* Brand Title & Subtle Progress Indicator (#d76737) */}
+      <div className="flex flex-col items-center gap-2.5 mt-4 relative z-10">
         <div className="flex items-center gap-2">
           <span className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-white/95">
             Winlog
           </span>
-          <span className="w-1.5 h-1.5 rounded-full bg-[#d76737] animate-ping" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#d76737] animate-pulse" />
         </div>
 
         <p className="text-[11px] sm:text-[12px] text-[#86868b] tracking-wider uppercase font-medium">
           Твой личный дневник силы
         </p>
 
-        {/* Minimal Apple-style progress track */}
-        <div className="w-40 sm:w-48 h-[2px] bg-white/[0.08] rounded-full overflow-hidden mt-3 relative">
+        <div className="w-40 sm:w-48 h-[2px] bg-[#d76737]/20 rounded-full overflow-hidden mt-2 relative">
           <div
-            className="h-full bg-[#d76737] rounded-full transition-all duration-300 ease-out"
+            className="h-full bg-[#d76737] rounded-full transition-all duration-200 ease-out"
             style={{ width: `${progress}%` }}
           />
         </div>

@@ -1,7 +1,7 @@
 import type { Comment } from './types'
 
-/** Максимальная длина одного комментария (синхронизировано с SQL comments_insert <= 2000) */
-export const MAX_COMMENT_LENGTH = 2000
+/** Максимальная длина одного комментария (до 32 768 символов) */
+export const MAX_COMMENT_LENGTH = 32768
 
 /** Быстрые эмодзи-реакции на комментарии */
 export const COMMENT_QUICK_REACTIONS = ['🔥', '❤️', '😂', '👏', '💯', '😮'] as const

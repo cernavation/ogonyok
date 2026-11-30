@@ -17,8 +17,13 @@ import { createPortal } from 'react-dom'
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import { getFriend, type FriendProfile } from '@/lib/ogonek/friends'
 import { getInitials } from '@/lib/ogonek/initials'
-import { canMessageUser } from '@/lib/ogonek/privacy'
+import { canMessageUser, resolveWhoCanSeeOnline } from '@/lib/ogonek/privacy'
+import {
+  resolvePeerMessageRequestStatus,
+  useMessageRequests,
+} from '@/lib/ogonek/message-requests-client'
 import { blockUserApi } from '@/lib/ogonek/social'
+import { MessageRequestModal } from './messenger/message-request-modal'
 import { useBodyScrollLock } from '@/lib/ogonek/use-body-scroll-lock'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import {
@@ -156,26 +161,34 @@ export function FriendDetailModal({
   const isFollowing = followingIds.includes(friendId) || isFriend
   const presenceStatus = useUserPresenceStatus(
     friendId,
-    liveRecord?.last_seen_at ?? fallbackFriend?.lastSeenAt ?? null
+    liveRecord?.last_seen_at ?? fallbackFriend?.lastSeenAt ?? null,
+    {
+      viewerId,
+      isMutualFriend: isFriend,
+      whoCanSeeOnline: resolveWhoCanSeeOnline(liveRecord),
+    }
   )
+  const showStreak = liveRecord?.privacy?.showStreakPublicly !== false
   const isOnline = presenceStatus.isOnline
 
   const statusText = isFriend ? 'Друзья ✓' : isFollowing ? 'Вы подписаны' : 'Не в друзьях'
+  const msgRequests = useMessageRequests(viewerId)
+  const reqInfo = resolvePeerMessageRequestStatus(msgRequests, friendId, state.blockedUserIds)
+  const [requestModalOpen, setRequestModalOpen] = useState(false)
+
   const dmPerm = useMemo(() => {
     return canMessageUser({
       viewerId,
       targetProfile: liveRecord,
       isMutualFriend: isFriend,
+      messageRequestStatus: reqInfo.status,
+      isBlocked: reqInfo.isBlocked,
     })
-  }, [viewerId, liveRecord, isFriend])
+  }, [viewerId, liveRecord, isFriend, reqInfo.status, reqInfo.isBlocked])
 
   if (typeof document === 'undefined') return null
 
-  const handleMessage = () => {
-    if (!dmPerm.allowed) {
-      onNotify(dmPerm.reason || 'Пользователь ограничил получение личных сообщений')
-      return
-    }
+  const openChatThread = () => {
     playClick(soundEnabled)
     setActiveChatFriend(friendId)
     onClose()
@@ -188,6 +201,19 @@ export function FriendDetailModal({
         })
       )
     }
+  }
+
+  const handleMessage = () => {
+    if (dmPerm.blocked) {
+      onNotify('Пользователь недоступен')
+      return
+    }
+    if (!dmPerm.allowed) {
+      playClick(soundEnabled)
+      setRequestModalOpen(true)
+      return
+    }
+    openChatThread()
   }
 
   const handleOpenProfile = () => {
@@ -360,29 +386,29 @@ export function FriendDetailModal({
             )}
 
             {/* Строка из 3 чистых метрик в стиле X.com с тонкими разделителями */}
-            <div className="grid grid-cols-3 rounded-2xl bg-white/[0.02] border border-white/[0.1] divide-x divide-white/[0.1]">
+            <div className="grid grid-cols-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)]">
               <div className="px-3 py-2.5 text-center">
-                <div className="text-[14px] font-extrabold text-[var(--text,#fff)] inline-flex items-center justify-center gap-1">
-                  <Flame size={13} className="text-[#ff5a1f] fill-[#ff5a1f]" />
-                  <span>{friend.streak} дн.</span>
+                <div className="text-[14px] font-extrabold text-[var(--text-primary)] inline-flex items-center justify-center gap-1">
+                  <Flame size={13} className="text-[#d76737] fill-[#d76737]" />
+                  <span>{showStreak ? `${friend.streak} дн.` : 'Скрыт'}</span>
                 </div>
-                <div className="text-[11px] text-[var(--muted,#71767b)] mt-0.5">Стрик</div>
+                <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">Стрик</div>
               </div>
 
               <div className="px-3 py-2.5 text-center">
-                <div className="text-[13px] font-bold text-emerald-400 inline-flex items-center justify-center gap-1 truncate max-w-full">
+                <div className="text-[13px] font-bold text-emerald-500 inline-flex items-center justify-center gap-1 truncate max-w-full">
                   {isFriend && <Check size={12} />}
                   <span className="truncate">{isFriend ? 'Друзья' : statusText}</span>
                 </div>
-                <div className="text-[11px] text-[var(--muted,#71767b)] mt-0.5">Статус</div>
+                <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">Статус</div>
               </div>
 
               <div className="px-3 py-2.5 text-center">
-                <div className="text-[14px] font-extrabold text-[var(--text,#fff)] inline-flex items-center justify-center gap-1">
-                  <Users size={13} className="text-[var(--muted,#71767b)]" />
+                <div className="text-[14px] font-extrabold text-[var(--text-primary)] inline-flex items-center justify-center gap-1">
+                  <Users size={13} className="text-[var(--text-secondary)]" />
                   <span>{mutualCount === null ? '…' : mutualCount}</span>
                 </div>
-                <div className="text-[11px] text-[var(--muted,#71767b)] mt-0.5">Общие</div>
+                <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">Общие</div>
               </div>
             </div>
 
@@ -390,23 +416,33 @@ export function FriendDetailModal({
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
-                aria-disabled={!dmPerm.allowed}
-                title={!dmPerm.allowed ? dmPerm.reason : undefined}
+                aria-disabled={dmPerm.blocked || dmPerm.pending}
+                title={dmPerm.reason}
                 onClick={handleMessage}
                 className={`h-11 px-4 rounded-full text-[13px] font-bold flex items-center justify-center gap-2 transition-all ${
-                  dmPerm.allowed
-                    ? 'bg-[#ff5a1f] hover:opacity-90 text-white active:scale-[0.98] cursor-pointer'
-                    : 'bg-white/[0.04] border border-white/[0.1] text-[var(--text-3)] opacity-60 cursor-not-allowed'
+                  dmPerm.blocked
+                    ? 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] opacity-60 cursor-not-allowed'
+                    : dmPerm.pending
+                    ? 'bg-white/[0.06] border border-white/[0.14] text-white/75 cursor-pointer'
+                    : 'bg-[#d76737] hover:opacity-90 text-black active:scale-[0.98] cursor-pointer'
                 }`}
               >
                 <MessageCircle size={15} />
-                <span>{dmPerm.allowed ? 'Написать' : 'ЛС закрыты'}</span>
+                <span className="truncate">
+                  {dmPerm.blocked
+                    ? 'Недоступен'
+                    : dmPerm.pending
+                    ? 'Запрос отправлен'
+                    : dmPerm.allowed
+                    ? 'Написать'
+                    : 'Запрос на переписку'}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={handleOpenProfile}
-                className="h-11 px-4 rounded-full bg-black hover:bg-white/[0.06] border border-white/[0.18] text-[var(--text,#fff)] text-[13px] font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer"
+                className="h-11 px-4 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[13px] font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer"
               >
                 <ExternalLink size={15} />
                 <span>Открыть профиль</span>
@@ -415,6 +451,26 @@ export function FriendDetailModal({
           </div>
         )}
       </div>
+
+      {friend && (
+        <MessageRequestModal
+          isOpen={requestModalOpen}
+          targetUser={{
+            id: friend.id,
+            name: friend.name,
+            username: friend.username,
+            avatarUrl: friend.avatarUrl,
+            avatarColor: friend.avatarColor,
+            verified: friend.verified,
+          }}
+          existingStatus={reqInfo.status}
+          isBlocked={reqInfo.isBlocked}
+          onClose={() => setRequestModalOpen(false)}
+          onOpenDirectChat={() => openChatThread()}
+          onNotify={onNotify}
+          soundEnabled={soundEnabled}
+        />
+      )}
     </div>,
     document.body
   )
