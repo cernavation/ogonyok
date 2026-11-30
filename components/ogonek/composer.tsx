@@ -2058,9 +2058,9 @@ export function Composer({
       </div>
 
       {/* Переключатель слотов пунктов по темпу (targetLevel..5) + кнопка «+» для доп. слотов */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 py-1 mb-1 w-full max-w-[100vw] overflow-x-hidden box-border">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 py-1 mb-1 w-full max-w-full box-border">
         <div
-          className="flex flex-wrap items-center gap-1.5 w-full md:w-auto min-w-0"
+          className="flex flex-nowrap items-center gap-1 min-[375px]:gap-1.5 shrink-0"
           role="group"
           aria-label="Пункты записи"
           data-tour="composer-slots"
@@ -2084,7 +2084,7 @@ export function Composer({
                 }}
                 className={`relative h-8 min-h-[32px]! md:min-h-[34px]! rounded-full font-mono text-xs md:text-[13px] font-bold transition-all flex items-center justify-center gap-1 shrink-0 cursor-pointer ${
                   isOptional
-                    ? 'px-2.5 min-w-[54px]!'
+                    ? 'px-2 min-w-[48px]!'
                     : 'w-8 min-w-[32px]! md:min-w-[34px]!'
                 } ${
                   isActive
@@ -2156,7 +2156,7 @@ export function Composer({
           )}
         </div>
 
-        <div className="relative flex items-center gap-1.5 md:gap-2 flex-nowrap w-full md:w-auto min-w-0">
+        <div className="relative flex flex-nowrap items-center gap-1.5 w-full sm:w-auto shrink-0">
           {/* Компактная кнопка выбора даты дня (кастомный тёмный календарь в Portal) */}
           {!editingDay && (
             <button
@@ -2171,7 +2171,7 @@ export function Composer({
               aria-expanded={dateMenuOpen}
               aria-label="Выбрать дату дня"
               title="Дата записываемого дня"
-              className="relative h-8 min-h-[32px]! px-2.5 rounded-full text-xs font-medium flex items-center gap-1.5 bg-white/[0.05] text-white/75 border border-white/[0.1] hover:border-white/25 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="relative h-8 min-h-[32px]! px-2 rounded-full text-xs font-medium flex items-center gap-1 bg-white/[0.05] text-white/75 border border-white/[0.1] hover:border-white/25 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <CalendarDays size={13} className="text-white/55 shrink-0" />
               <span>{formatShortDateRuFromKey(selectedDateKey)}</span>
@@ -2190,27 +2190,27 @@ export function Composer({
               setDateMenuOpen(false)
               setAudienceMenuOpen((prev) => !prev)
             }}
-            className="h-8 min-h-[32px]! px-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors border bg-white/[0.06] text-white/85 border-white/[0.12] hover:bg-white/[0.1] hover:text-white cursor-pointer whitespace-nowrap shrink-0 max-w-[135px] md:max-w-none"
-            title="Выбрать аудиторию для этой записи"
+            className="h-8 min-h-[32px]! px-2 rounded-full text-xs font-semibold flex items-center gap-1 transition-colors border bg-white/[0.06] text-white/85 border-white/[0.12] hover:bg-white/[0.1] hover:text-white cursor-pointer whitespace-nowrap shrink-0 max-w-[110px]"
+            title={`Аудитория: ${currentSlotAudienceLabel}`}
             aria-expanded={audienceMenuOpen}
           >
             {currentSlotVis === 'private' && <Lock size={12} className="text-white/55 shrink-0" />}
             {currentSlotVis === 'friends' && <Users size={12} className="text-white/75 shrink-0" />}
             {currentSlotVis === 'group' && <Users size={12} className="text-[#d76737] shrink-0" />}
             {currentSlotVis === 'public' && <Globe size={12} className="text-white/75 shrink-0" />}
-            <span className="truncate">{currentSlotAudienceLabel}</span>
-            <ChevronDown size={11} className="opacity-70 ml-0.5 shrink-0" />
+            <span className="truncate min-w-0">{currentSlotAudienceLabel}</span>
+            <ChevronDown size={11} className="opacity-70 shrink-0" />
           </button>
 
-          {/* Рядом компактная кнопка-ссылка: Ко всем (на мобиле) / Применить ко всем (десктоп) */}
+          {/* Компактная кнопка-ссылка «Ко всем» */}
           <button
             type="button"
             onClick={handleApplyToAll}
-            className="whitespace-nowrap text-xs md:text-[11px] text-white/55 hover:text-white transition-colors ml-auto md:ml-0 shrink-0 min-h-[32px]! px-1 py-1 cursor-pointer"
-            title={`Применить "${currentSlotAudienceLabel}" ко всем записям дня`}
+            className="whitespace-nowrap text-[11px] font-medium text-white/55 hover:text-white transition-colors ml-auto sm:ml-0 shrink-0 min-h-[32px]! px-1.5 py-1 cursor-pointer"
+            title="Применить ко всем"
+            aria-label={`Применить «${currentSlotAudienceLabel}» ко всем записям дня`}
           >
-            <span className="md:hidden">Ко всем</span>
-            <span className="hidden md:inline">Применить ко всем</span>
+            Ко всем
           </button>
         </div>
       </div>
