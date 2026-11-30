@@ -1,5 +1,5 @@
 export { CommunityAvatar } from './community-avatar'
-export { ExploreSearchBar, QUICK_SEARCH_SCENARIOS, type QuickScenario } from './explore-search-bar'
+export { ExploreSearchBar, type ExploreFilterState } from './explore-search-bar'
 export { ExplorePostCard, HighlightedText } from './explore-post-card'
 export { ExploreCategoryRail } from './explore-category-rail'
 export { TodayHighlights } from './today-highlights'

@@ -21,13 +21,25 @@ import { FALLBACK_SEED_PROFILES } from '@/lib/supabase/api'
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export type ExploreTab = 'all' | 'people' | 'posts' | 'milestones'
+export type ExploreTab = 'people' | 'posts'
 export type ExploreSort = 'recent' | 'top'
-export type ExplorePeopleFilter = 'all' | 'friends' | 'streak'
+export type ExplorePeopleFilter = 'all' | 'friends'
+export type ExploreUiScope = 'community' | ExploreScope
+
+export const SHORT_TOPIC_LABELS: Record<SmartTopicId, string> = {
+  sport: '#Спорт',
+  business: '#Бизнес',
+  education: '#Учёба',
+  health: '#Здоровье',
+  coding: '#Код',
+  family: '#Семья',
+  creativity: '#Творчество',
+}
 
 export type ExploreTopicSummary = {
   id: SmartTopicId
   tag: string
+  shortTag: string
   label: string
   emoji: string
   description: string
@@ -76,11 +88,10 @@ export type ExploreSearchResponse = {
   topics: ExploreTopicSummary[]
   posts: ExplorePostItem[]
   totalPosts: number
+  hasMore: boolean
   people: ExplorePersonItem[]
   totalPeople: number
-  highlights: ExplorePostItem[]
   counts: {
-    all: number
     people: number
     posts: number
     milestones: number
@@ -131,7 +142,8 @@ export async function runExploreSearch(params: {
   viewerId: string | null
   q?: string
   tab?: ExploreTab
-  scope?: ExploreScope
+  scope?: ExploreUiScope
+  includeMineOnSearch?: boolean
   topic?: string | null
   minScore?: number | null
   hasPhoto?: boolean
@@ -143,26 +155,31 @@ export async function runExploreSearch(params: {
 }): Promise<ExploreSearchResponse> {
   const viewerId = params.viewerId && UUID_REGEX.test(params.viewerId) ? params.viewerId : null
   const q = (params.q || '').trim()
-  const tab: ExploreTab =
-    params.tab === 'people' || params.tab === 'posts' || params.tab === 'milestones'
-      ? params.tab
-      : 'all'
-  const scope: ExploreScope =
-    params.scope === 'friends' || params.scope === 'public' || params.scope === 'mine'
+  const scope: ExploreUiScope =
+    params.scope === 'all' ||
+    params.scope === 'friends' ||
+    params.scope === 'public' ||
+    params.scope === 'mine'
       ? params.scope
-      : 'all'
+      : 'community'
+  const includeMineOnSearch = Boolean(params.includeMineOnSearch)
+  const effectiveIncludeMine =
+    scope === 'mine' ||
+    scope === 'all' ||
+    (scope === 'community' && q.length > 0 && includeMineOnSearch)
+  const privacyScope: ExploreScope =
+    scope === 'community' ? (effectiveIncludeMine ? 'all' : 'all') : scope
+
   const topicFilter = params.topic?.trim() || null
-  const minScore = typeof params.minScore === 'number' && Number.isFinite(params.minScore) && params.minScore > 0
-    ? params.minScore
-    : null
+  const minScore =
+    typeof params.minScore === 'number' && Number.isFinite(params.minScore) && params.minScore > 0
+      ? params.minScore
+      : null
   const hasPhoto = Boolean(params.hasPhoto)
-  const milestonesOnly = Boolean(params.milestonesOnly) || tab === 'milestones'
+  const milestonesOnly = Boolean(params.milestonesOnly)
   const sort: ExploreSort = params.sort === 'top' ? 'top' : 'recent'
-  const peopleFilter: ExplorePeopleFilter =
-    params.peopleFilter === 'friends' || params.peopleFilter === 'streak'
-      ? params.peopleFilter
-      : 'all'
-  const limit = Math.min(Math.max(params.limit ?? 24, 1), 60)
+  const peopleFilter: ExplorePeopleFilter = params.peopleFilter === 'friends' ? 'friends' : 'all'
+  const limit = Math.min(Math.max(params.limit ?? 12, 1), 36)
   const offset = Math.max(params.offset ?? 0, 0)
 
   const supabase = getServerSupabase()
@@ -171,6 +188,7 @@ export async function runExploreSearch(params: {
     const emptyTopics: ExploreTopicSummary[] = SMART_TOPICS.map((t) => ({
       id: t.id,
       tag: t.tag,
+      shortTag: SHORT_TOPIC_LABELS[t.id] || t.tag,
       label: t.label,
       emoji: t.emoji,
       description: t.description,
@@ -212,146 +230,17 @@ export async function runExploreSearch(params: {
       topics: emptyTopics,
       posts: [],
       totalPosts: 0,
+      hasMore: false,
       people: fallbackPeople,
       totalPeople: fallbackPeople.length,
-      highlights: [],
-      counts: { all: fallbackPeople.length, people: fallbackPeople.length, posts: 0, milestones: 0 },
+      counts: { people: fallbackPeople.length, posts: 0, milestones: 0 },
     }
   }
 
-  // 1. Загружаем социальный граф текущего пользователя (подписки, друзья, блокировки)
-  const followingSet = new Set<string>()
-  const followersSet = new Set<string>()
-  const mutualFriendSet = new Set<string>()
-  const blockedSet = new Set<string>()
-  const friendshipsMap: Record<string, { status: string; isRequester: boolean }> = {}
-
-  if (viewerId) {
-    const [followingRes, followersRes, legacyFriendsRes, myBlocksRes, blockedMeRes] =
-      await Promise.all([
-        supabase.from('follows').select('following_id').eq('follower_id', viewerId),
-        supabase.from('follows').select('follower_id').eq('following_id', viewerId),
-        supabase
-          .from('friendships')
-          .select('user_id, friend_id, status')
-          .or(`user_id.eq.${viewerId},friend_id.eq.${viewerId}`),
-        supabase.from('blocks').select('blocked_id').eq('blocker_id', viewerId),
-        supabase.from('blocks').select('blocker_id').eq('blocked_id', viewerId),
-      ])
-
-    for (const r of followingRes.data || []) {
-      if (r.following_id) followingSet.add(String(r.following_id))
-    }
-    for (const r of followersRes.data || []) {
-      if (r.follower_id) followersSet.add(String(r.follower_id))
-    }
-    for (const fid of followersSet) {
-      if (fid !== viewerId && followingSet.has(fid)) {
-        mutualFriendSet.add(fid)
-      }
-    }
-    for (const f of (legacyFriendsRes.data || []) as Array<{ user_id?: string | null; friend_id?: string | null; status?: string | null }>) {
-      const otherId: string = String(f.user_id === viewerId ? (f.friend_id || '') : (f.user_id || ''))
-      if (!otherId || otherId === viewerId) continue
-      friendshipsMap[otherId] = {
-        status: String(f.status || ''),
-        isRequester: f.user_id === viewerId,
-      }
-      if (String(f.status || '').toLowerCase() === 'accepted') {
-        mutualFriendSet.add(otherId)
-      }
-    }
-    for (const b of myBlocksRes.data || []) {
-      if (b.blocked_id) blockedSet.add(String(b.blocked_id))
-    }
-    for (const b of blockedMeRes.data || []) {
-      if (b.blocker_id) blockedSet.add(String(b.blocker_id))
-    }
-  }
-
-  for (const bid of blockedSet) {
-    mutualFriendSet.delete(bid)
-  }
-  const mutualFriendIds = Array.from(mutualFriendSet)
-
-  // 2. Безопасная выборка дней строго в рамках прав доступа
   const DAY_COLUMNS =
     'id, client_id, day_number, user_id, date_iso, day_date, title, tags, photos, status, visibility, ai_score, created_at'
 
-  const dayQueries: Array<Promise<{ data: any[] | null; error: any }>> = []
-
-  if (scope === 'mine') {
-    if (viewerId) {
-      dayQueries.push(
-        supabase
-          .from('days')
-          .select(DAY_COLUMNS)
-          .eq('user_id', viewerId)
-          .neq('status', 'missed')
-          .order('created_at', { ascending: false })
-          .limit(350) as unknown as Promise<{ data: any[] | null; error: any }>
-      )
-    }
-  } else if (scope === 'public') {
-    dayQueries.push(
-      supabase
-        .from('days')
-        .select(DAY_COLUMNS)
-        .eq('visibility', 'public')
-        .neq('status', 'missed')
-        .order('created_at', { ascending: false })
-        .limit(250) as unknown as Promise<{ data: any[] | null; error: any }>
-    )
-  } else if (scope === 'friends') {
-    if (mutualFriendIds.length > 0) {
-      dayQueries.push(
-        supabase
-          .from('days')
-          .select(DAY_COLUMNS)
-          .in('user_id', mutualFriendIds)
-          .in('visibility', ['public', 'friends'])
-          .neq('status', 'missed')
-          .order('created_at', { ascending: false })
-          .limit(200) as unknown as Promise<{ data: any[] | null; error: any }>
-      )
-    }
-  } else {
-    // scope === 'all': публичные + друзья + свои
-    dayQueries.push(
-      supabase
-        .from('days')
-        .select(DAY_COLUMNS)
-        .eq('visibility', 'public')
-        .neq('status', 'missed')
-        .order('created_at', { ascending: false })
-        .limit(250) as unknown as Promise<{ data: any[] | null; error: any }>
-    )
-    if (mutualFriendIds.length > 0) {
-      dayQueries.push(
-        supabase
-          .from('days')
-          .select(DAY_COLUMNS)
-          .in('user_id', mutualFriendIds)
-          .eq('visibility', 'friends')
-          .neq('status', 'missed')
-          .order('created_at', { ascending: false })
-          .limit(150) as unknown as Promise<{ data: any[] | null; error: any }>
-      )
-    }
-    if (viewerId) {
-      dayQueries.push(
-        supabase
-          .from('days')
-          .select(DAY_COLUMNS)
-          .eq('user_id', viewerId)
-          .neq('status', 'missed')
-          .order('created_at', { ascending: false })
-          .limit(250) as unknown as Promise<{ data: any[] | null; error: any }>
-      )
-    }
-  }
-
-  // Параллельно ищем участников сообщества
+  // 1. ОДИН параллельный Round-Trip: граф пользователя + профили + публичные (и опционально свои) дни
   const { clean, spaceless, words } = normalizeSearchQuery(q)
   let peopleQuery = supabase.from('profiles').select('*')
   if (clean) {
@@ -367,58 +256,178 @@ export async function runExploreSearch(params: {
     }
   }
 
-  const [dayResults, peopleRes] = await Promise.all([
-    Promise.all(dayQueries),
-    peopleQuery.order('streak_count', { ascending: false }).order('updated_at', { ascending: false }).limit(60),
+  const shouldFetchPublic = scope === 'community' || scope === 'all' || scope === 'public'
+  const shouldFetchMine = Boolean(viewerId && effectiveIncludeMine)
+  const dayLimit = q ? 140 : 120
+
+  const [
+    followingRes,
+    followersRes,
+    legacyFriendsRes,
+    myBlocksRes,
+    blockedMeRes,
+    peopleRes,
+    publicDaysRes,
+    ownDaysRes,
+  ] = await Promise.all([
+    viewerId
+      ? supabase.from('follows').select('following_id').eq('follower_id', viewerId)
+      : Promise.resolve({ data: [] as any[] }),
+    viewerId
+      ? supabase.from('follows').select('follower_id').eq('following_id', viewerId)
+      : Promise.resolve({ data: [] as any[] }),
+    viewerId
+      ? supabase
+          .from('friendships')
+          .select('user_id, friend_id, status')
+          .or(`user_id.eq.${viewerId},friend_id.eq.${viewerId}`)
+      : Promise.resolve({ data: [] as any[] }),
+    viewerId
+      ? supabase.from('blocks').select('blocked_id').eq('blocker_id', viewerId)
+      : Promise.resolve({ data: [] as any[] }),
+    viewerId
+      ? supabase.from('blocks').select('blocker_id').eq('blocked_id', viewerId)
+      : Promise.resolve({ data: [] as any[] }),
+    peopleQuery
+      .order('streak_count', { ascending: false })
+      .order('updated_at', { ascending: false })
+      .limit(45),
+    shouldFetchPublic
+      ? supabase
+          .from('days')
+          .select(DAY_COLUMNS)
+          .eq('visibility', 'public')
+          .neq('status', 'missed')
+          .order('created_at', { ascending: false })
+          .limit(dayLimit)
+      : Promise.resolve({ data: [] as any[] }),
+    shouldFetchMine
+      ? supabase
+          .from('days')
+          .select(DAY_COLUMNS)
+          .eq('user_id', viewerId!)
+          .neq('status', 'missed')
+          .order('created_at', { ascending: false })
+          .limit(dayLimit)
+      : Promise.resolve({ data: [] as any[] }),
   ])
 
-  // Склейка, дедупликация и строгий прогон через canViewerSeeExploreDay
-  const rawDaysById = new Map<string, any>()
-  for (const res of dayResults) {
-    for (const d of res.data || []) {
-      if (!d?.id || !d?.user_id) continue
-      const allowed = canViewerSeeExploreDay({
-        dayUserId: String(d.user_id),
-        dayVisibility: String(d.visibility || 'private'),
-        viewerId,
-        scope,
-        mutualFriendIds: mutualFriendSet,
-        blockedIds: blockedSet,
-      })
-      if (!allowed) continue
-      rawDaysById.set(String(d.id), d)
+  const followingSet = new Set<string>()
+  const followersSet = new Set<string>()
+  const mutualFriendSet = new Set<string>()
+  const blockedSet = new Set<string>()
+  const friendshipsMap: Record<string, { status: string; isRequester: boolean }> = {}
+
+  for (const r of followingRes.data || []) {
+    if (r.following_id) followingSet.add(String(r.following_id))
+  }
+  for (const r of followersRes.data || []) {
+    if (r.follower_id) followersSet.add(String(r.follower_id))
+  }
+  for (const fid of followersSet) {
+    if (fid !== viewerId && followingSet.has(fid)) {
+      mutualFriendSet.add(fid)
     }
+  }
+  for (const f of (legacyFriendsRes.data || []) as Array<{
+    user_id?: string | null
+    friend_id?: string | null
+    status?: string | null
+  }>) {
+    const otherId: string = String(f.user_id === viewerId ? f.friend_id || '' : f.user_id || '')
+    if (!otherId || otherId === viewerId) continue
+    friendshipsMap[otherId] = {
+      status: String(f.status || ''),
+      isRequester: f.user_id === viewerId,
+    }
+    if (String(f.status || '').toLowerCase() === 'accepted') {
+      mutualFriendSet.add(otherId)
+    }
+  }
+  for (const b of myBlocksRes.data || []) {
+    if (b.blocked_id) blockedSet.add(String(b.blocked_id))
+  }
+  for (const b of blockedMeRes.data || []) {
+    if (b.blocker_id) blockedSet.add(String(b.blocker_id))
+  }
+  for (const bid of blockedSet) {
+    mutualFriendSet.delete(bid)
+  }
+  const mutualFriendIds = Array.from(mutualFriendSet)
+
+  // 2. Дни друзей (только если у пользователя реально есть взаимные друзья и scope позволяет)
+  let friendsDaysData: any[] = []
+  if (
+    mutualFriendIds.length > 0 &&
+    (scope === 'community' || scope === 'all' || scope === 'friends')
+  ) {
+    const allowedVis = scope === 'friends' ? ['public', 'friends'] : ['friends']
+    const { data: fDays } = await supabase
+      .from('days')
+      .select(DAY_COLUMNS)
+      .in('user_id', mutualFriendIds)
+      .in('visibility', allowedVis)
+      .neq('status', 'missed')
+      .order('created_at', { ascending: false })
+      .limit(80)
+    friendsDaysData = Array.isArray(fDays) ? fDays : []
+  }
+
+  // Строгий прогон дней через canViewerSeeExploreDay + правило исключения своих для режима "Сообщество"
+  const rawDaysById = new Map<string, any>()
+  for (const d of [
+    ...(publicDaysRes.data || []),
+    ...friendsDaysData,
+    ...(ownDaysRes.data || []),
+  ]) {
+    if (!d?.id || !d?.user_id) continue
+    const dUserId = String(d.user_id)
+    if (scope === 'community' && !effectiveIncludeMine && viewerId && dUserId === viewerId) {
+      continue
+    }
+    const allowed = canViewerSeeExploreDay({
+      dayUserId: dUserId,
+      dayVisibility: String(d.visibility || 'private'),
+      viewerId,
+      scope: privacyScope,
+      mutualFriendIds: mutualFriendSet,
+      blockedIds: blockedSet,
+    })
+    if (!allowed) continue
+    rawDaysById.set(String(d.id), d)
   }
 
   const accessibleDays = Array.from(rawDaysById.values())
 
-  // 3. Пакетная загрузка prides, gratitudes, authors, reactions для доступных дней
+  // Предзаполняем карту профилей из Round-Trip 1, чтобы не делать лишний запрос за авторами
+  const authorProfilesMap = new Map<string, any>()
+  const rawPeople = Array.isArray(peopleRes.data) ? peopleRes.data : []
+  for (const p of rawPeople) {
+    if (p?.id) authorProfilesMap.set(String(p.id), p)
+  }
+
   const dayAuthorIds = Array.from(new Set(accessibleDays.map((d) => String(d.user_id))))
+  const missingAuthorIds = dayAuthorIds.filter((id) => !authorProfilesMap.has(id))
   const clientIdSet = new Set<string>()
   for (const d of accessibleDays) {
     if (d.client_id != null) clientIdSet.add(String(d.client_id))
     if (d.day_number != null) clientIdSet.add(String(d.day_number))
   }
-  const clientIdChunks = chunkArray(Array.from(clientIdSet), 90)
+  const clientIdChunks = chunkArray(Array.from(clientIdSet), 100)
 
   const pridesRows: any[] = []
   const gratRows: any[] = []
-  const authorProfilesMap = new Map<string, any>()
-  const reactionsCountByTarget = new Map<string, number>()
 
   if (accessibleDays.length > 0 && dayAuthorIds.length > 0) {
-    const reactionsTargetKeys = Array.from(
-      new Set(
-        accessibleDays.map((d) => `u:${d.user_id}:day:${Number(d.day_number || d.client_id || 1)}`)
-      )
-    )
-    const reactionChunks = chunkArray(reactionsTargetKeys, 90)
-
-    const [authorsRes, ...batchResults] = await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id, username, display_name, avatar_url, avatar_image, avatar_color, streak_count, streak, verified, privacy, default_visibility, default_day_visibility, is_anonymous')
-        .in('id', dayAuthorIds),
+    const [missingAuthorsRes, ...batchResults] = await Promise.all([
+      missingAuthorIds.length > 0
+        ? supabase
+            .from('profiles')
+            .select(
+              'id, username, display_name, avatar_url, avatar_image, avatar_color, streak_count, streak, verified, privacy, default_visibility, default_day_visibility, is_anonymous'
+            )
+            .in('id', missingAuthorIds)
+        : Promise.resolve({ data: [] as any[] }),
       ...clientIdChunks.map((chunk) =>
         supabase
           .from('prides')
@@ -435,34 +444,17 @@ export async function runExploreSearch(params: {
           .in('day_client_id', chunk)
           .order('position', { ascending: true })
       ),
-      ...reactionChunks.map((chunk) =>
-        supabase
-          .from('reactions')
-          .select('target_key, count')
-          .in('target_key', chunk)
-      ),
     ])
 
-    for (const p of authorsRes.data || []) {
+    for (const p of missingAuthorsRes.data || []) {
       authorProfilesMap.set(String(p.id), p)
     }
 
-    const pridesCount = clientIdChunks.length
-    const gratsCount = clientIdChunks.length
+    const pridesChunkLen = clientIdChunks.length
     for (let i = 0; i < batchResults.length; i++) {
       const rows = (batchResults[i] as any)?.data || []
-      if (i < pridesCount) {
-        pridesRows.push(...rows)
-      } else if (i < pridesCount + gratsCount) {
-        gratRows.push(...rows)
-      } else {
-        for (const r of rows) {
-          const k = String(r.target_key || '')
-          if (!k) continue
-          const c = typeof r.count === 'number' ? r.count : 1
-          reactionsCountByTarget.set(k, (reactionsCountByTarget.get(k) ?? 0) + Math.max(0, c))
-        }
-      }
+      if (i < pridesChunkLen) pridesRows.push(...rows)
+      else gratRows.push(...rows)
     }
   }
 
@@ -482,7 +474,7 @@ export async function runExploreSearch(params: {
     gratsByDayKey.set(key, arr)
   }
 
-  // 4. Сборка безопасных постов сообщества + подсчёт тем сообщества
+  // 3. Сборка постов + подсчёт тем сообщества
   const topicCounts = new Map<SmartTopicId, number>()
   for (const topic of SMART_TOPICS) {
     topicCounts.set(topic.id, 0)
@@ -502,8 +494,11 @@ export async function runExploreSearch(params: {
     const isOwner = Boolean(viewerId && authorId === viewerId)
     const isMutual = mutualFriendSet.has(authorId)
 
-    // Если профиль закрыт, не показываем не-публичные дни
-    if (!isOwner && authorProf && isProfilePrivateForViewer({ viewerId, targetProfile: authorProf, isMutualFriend: isMutual })) {
+    if (
+      !isOwner &&
+      authorProf &&
+      isProfilePrivateForViewer({ viewerId, targetProfile: authorProf, isMutualFriend: isMutual })
+    ) {
       if (d.visibility !== 'public') continue
     }
 
@@ -564,8 +559,13 @@ export async function runExploreSearch(params: {
       .filter(Boolean)
       .join(' · ')
 
-    // Если текст полностью пуст (например все гордости внутри приватные для чужого), пропускаем для не-владельца
-    if (!isOwner && visiblePrides.length === 0 && visibleGrats.length === 0 && photos.length === 0 && !rawTitle) {
+    if (
+      !isOwner &&
+      visiblePrides.length === 0 &&
+      visibleGrats.length === 0 &&
+      photos.length === 0 &&
+      !rawTitle
+    ) {
       continue
     }
 
@@ -579,8 +579,6 @@ export async function runExploreSearch(params: {
       isOwner ||
       !authorProf ||
       canSeeStreakForViewer({ viewerId, targetProfile: authorProf, isMutualFriend: isMutual })
-    const reactionsCount =
-      reactionsCountByTarget.get(`u:${authorId}:day:${dayNumber}`) ?? 0
 
     const milestone = isMilestoneDay(dayNumber)
     const postItem: ExplorePostItem = {
@@ -599,7 +597,7 @@ export async function runExploreSearch(params: {
       tags,
       matchedTopics: extracted.topicIds,
       matchedHighlights: [],
-      reactionsCount,
+      reactionsCount: 0,
       isMilestone: milestone,
       milestoneLabel: getMilestoneLabel(dayNumber),
       author: {
@@ -618,20 +616,7 @@ export async function runExploreSearch(params: {
     allAccessibleEnriched.push({ item: postItem, combinedText, relevance: 0 })
   }
 
-  // 5. Подборка вдохновляющих побед (3–5 свежих сильных публичных побед: 8–10★ или с фото)
-  const highlights = allAccessibleEnriched
-    .map((e) => e.item)
-    .filter((p) => p.visibility === 'public' && ((p.score !== null && p.score >= 8) || p.photos.length > 0))
-    .sort((a, b) => {
-      const timeDiff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      const aStrength = (a.score ?? 0) + (a.photos.length > 0 ? 1.5 : 0)
-      const bStrength = (b.score ?? 0) + (b.photos.length > 0 ? 1.5 : 0)
-      if (Math.abs(timeDiff) > 7 * 86400_000) return timeDiff
-      return bStrength - aStrength || timeDiff
-    })
-    .slice(0, 5)
-
-  // 6. Фильтрация по поиску, теме, баллам, фото, вехам
+  // 4. Фильтрация по поиску, теме, баллам, фото, вехам
   const matchedAllPosts: EnrichedDay[] = []
   for (const entry of allAccessibleEnriched) {
     const p = entry.item
@@ -669,8 +654,6 @@ export async function runExploreSearch(params: {
     if (sort === 'top') {
       const scoreDiff = (b.item.score ?? 0) - (a.item.score ?? 0)
       if (scoreDiff !== 0) return scoreDiff
-      const reactDiff = b.item.reactionsCount - a.item.reactionsCount
-      if (reactDiff !== 0) return reactDiff
     } else if (q) {
       const relDiff = b.relevance - a.relevance
       if (relDiff !== 0) return relDiff
@@ -679,9 +662,27 @@ export async function runExploreSearch(params: {
   })
 
   const paginatedPosts = postsOnly.slice(offset, offset + limit).map((e) => e.item)
+  const hasMore = offset + paginatedPosts.length < postsOnly.length
 
-  // 7. Обработка участников сообщества (с сохранением открытого глобального поиска и блокировок)
-  const rawPeople = Array.isArray(peopleRes.data) ? peopleRes.data : []
+  // Подгружаем реакции только для отдаваемых <=12 карточек (минимальный оверхед)
+  if (paginatedPosts.length > 0) {
+    const pageTargetKeys = paginatedPosts.map((p) => `u:${p.author.id}:day:${p.dayNumber}`)
+    const { data: reactRows } = await supabase
+      .from('reactions')
+      .select('target_key, count')
+      .in('target_key', pageTargetKeys)
+    const reactMap = new Map<string, number>()
+    for (const r of reactRows || []) {
+      const k = String(r.target_key || '')
+      if (!k) continue
+      reactMap.set(k, (reactMap.get(k) ?? 0) + Math.max(0, Number(r.count ?? 1)))
+    }
+    for (const p of paginatedPosts) {
+      p.reactionsCount = reactMap.get(`u:${p.author.id}:day:${p.dayNumber}`) ?? 0
+    }
+  }
+
+  // 5. Участники сообщества
   const mappedPeople: ExplorePersonItem[] = rawPeople
     .filter((p: any) =>
       canFindProfileInSearch({
@@ -737,16 +738,15 @@ export async function runExploreSearch(params: {
       }
     })
 
-  let filteredPeople = mappedPeople
-  if (peopleFilter === 'friends') {
-    filteredPeople = mappedPeople.filter((u) => u.isMutualFriend || u.isFollowing)
-  } else if (peopleFilter === 'streak') {
-    filteredPeople = [...mappedPeople].sort((a, b) => b.streak - a.streak)
-  }
+  const filteredPeople =
+    peopleFilter === 'friends'
+      ? mappedPeople.filter((u) => u.isMutualFriend || u.isFollowing)
+      : mappedPeople
 
   const topics: ExploreTopicSummary[] = SMART_TOPICS.map((t) => ({
     id: t.id,
     tag: t.tag,
+    shortTag: SHORT_TOPIC_LABELS[t.id] || t.tag,
     label: t.label,
     emoji: t.emoji,
     description: t.description,
@@ -757,13 +757,12 @@ export async function runExploreSearch(params: {
     topics,
     posts: paginatedPosts,
     totalPosts: postsOnly.length,
+    hasMore,
     people: filteredPeople,
     totalPeople: filteredPeople.length,
-    highlights,
     counts: {
-      all: filteredPeople.length + matchedAllPosts.length,
       people: filteredPeople.length,
-      posts: matchedAllPosts.length,
+      posts: postsOnly.length,
       milestones: milestonesCount,
     },
   }
