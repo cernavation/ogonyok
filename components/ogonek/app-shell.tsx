@@ -4,7 +4,13 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { playClick } from '@/lib/ogonek/sound'
 import { computeStreak, calculateStreak } from '@/lib/ogonek/streak'
-import { extractCalendarDateKey, isFutureDateKey } from '@/lib/ogonek/calendar-date'
+import {
+  dateKeyToMiddayISO,
+  extractCalendarDateKey,
+  getLocalTodayDateKey,
+  isFutureDateKey,
+} from '@/lib/ogonek/calendar-date'
+import { guardNewDayCreation } from '@/lib/ogonek/day-guards'
 import { hasUnlockMethod, persistSecurityHint } from '@/lib/ogonek/security'
 import { useKeyboardNavigation } from '@/lib/ogonek/use-keyboard-navigation'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
@@ -1298,8 +1304,9 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
   const streakState = useMemo(() => {
     const dates = new Set<string>()
     for (const d of state.days) {
-      if (d.dateISO) {
-        dates.add(d.dateISO.slice(0, 10))
+      const k = extractCalendarDateKey(d.dateISO)
+      if (k) {
+        dates.add(k)
       }
     }
     const computed = computeStreak(dates, new Date(), {
@@ -1511,9 +1518,9 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
 
   const handleSaveComposer = useCallback(
     async (payload: ComposerPayload, editingDayId?: number, dateISO?: string): Promise<{ ok: boolean; error?: string }> => {
+      const isEditing = editingDayId != null
       let dayToSave: Day
-      let isSameDateOverwrite = false
-      if (editingDayId != null) {
+      if (isEditing) {
         const existing = state.days.find((d) => d.id === editingDayId)
         if (!existing) return { ok: false, error: 'Запись не найдена' }
         dayToSave = {
@@ -1547,19 +1554,20 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
           })),
         }
       } else {
-        const computedDate = dateISO || new Date().toISOString()
-        const targetDateKey = extractCalendarDateKey(computedDate)
-        if (targetDateKey && isFutureDateKey(targetDateKey)) {
+        const targetDateKey = extractCalendarDateKey(dateISO) || getLocalTodayDateKey()
+        if (isFutureDateKey(targetDateKey)) {
           return { ok: false, error: 'Нельзя сохранить запись на будущую дату' }
         }
-        const targetDateStr = targetDateKey || computedDate.slice(0, 10)
-        // Защита от дублей дней на одну и ту же дату (например #745, #746 при повторном нажатии «Записать»)
-        const sameDateDay = state.days.find(
-          (d) => d.dateISO && d.dateISO.slice(0, 10) === targetDateStr
-        )
-        isSameDateOverwrite = Boolean(sameDateDay)
+        const computedDate = dateKeyToMiddayISO(targetDateKey)
         const maxId = state.days.reduce((max, d) => Math.max(max, d.id), 0)
-        const newId = sameDateDay ? sameDateDay.id : maxId + 1
+        const newId = maxId + 1
+
+        // Железная страховка: при создании нового дня запрещаем молча перезаписывать существующий day_id или ту же дату
+        const guard = guardNewDayCreation(state.days, { id: newId, dateISO: computedDate }, false)
+        if (!guard.allowed) {
+          return { ok: false, error: guard.error }
+        }
+
         dayToSave = {
           id: newId,
           title: payload.prides[0] || payload.gratitudes[0] || 'Запись дня',
@@ -1598,29 +1606,34 @@ export function AppShell({ initialView = 'home' }: { initialView?: ViewId } = {}
       }
 
       // Сохраняем напрямую в Supabase (единственный источник правды)
-      const saveRes = await saveDayDirectlyToSupabase(dayToSave)
+      const saveRes = await saveDayDirectlyToSupabase(dayToSave, undefined, {
+        isEditing,
+        allowOverwrite: isEditing,
+      })
       if (!saveRes.ok) {
         return saveRes
       }
 
-      // Очищаем черновик сразу после успешного сохранения
-      try {
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('priday_draft')
-          localStorage.removeItem('ogonek.draft.composer')
-        }
-      } catch {}
-      clearComposerDraft()
+      // Очищаем черновик сразу после успешного сохранения (только при создании нового дня)
+      if (!isEditing) {
+        try {
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem('priday_draft')
+            localStorage.removeItem('ogonek.draft.composer')
+          }
+        } catch {}
+        clearComposerDraft()
+      }
 
       // Обновляем стор только после подтверждённого сохранения в базе Supabase
-      if (editingDayId != null) {
-        updateDay(dayToSave)
+      if (isEditing) {
+        updateDay(dayToSave, { skipRemoteSync: true })
         notify(`День #${editingDayId} успешно сохранён в Supabase!`)
-      } else if (isSameDateOverwrite) {
-        addDay(dayToSave)
-        notify(`День #${dayToSave.id} обновлён!`)
       } else {
-        addDay(dayToSave)
+        const addRes = addDay(dayToSave)
+        if (!addRes.ok) {
+          return { ok: false, error: addRes.error || 'Не удалось добавить день' }
+        }
         notify('День успешно сохранён в Supabase! Стрик продолжается!')
         const newStreak = state.days.length + 1
         const celebration = buildStreakMilestoneCelebration(newStreak)

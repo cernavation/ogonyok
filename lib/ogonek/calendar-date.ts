@@ -40,6 +40,32 @@ export function getLocalYesterdayDateKey(now: Date = new Date()): string {
   return formatLocalDateKey(prev)
 }
 
+/**
+ * Прибавляет (или отнимает) целое число календарных дней к ключу YYYY-MM-DD
+ * строго по локальному календарю (без сдвигов UTC/DST).
+ */
+export function addDaysToDateKey(dateKey: string, deltaDays: number): string {
+  const match = DATE_KEY_RE.exec((dateKey || '').trim())
+  if (!match) {
+    const base = new Date()
+    const shifted = new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays, 12, 0, 0)
+    return formatLocalDateKey(shifted)
+  }
+  const y = Number(match[1])
+  const m = Number(match[2])
+  const d = Number(match[3])
+  const shifted = new Date(y, m - 1, d + deltaDays, 12, 0, 0)
+  return formatLocalDateKey(shifted)
+}
+
+/**
+ * Проверяет, находится ли локальное время в ночном окне 00:00–03:59 (00:00..04:00).
+ */
+export function isNightHoursLocal(now: Date = new Date()): boolean {
+  const hour = now.getHours()
+  return hour >= 0 && hour < 4
+}
+
 export function extractCalendarDateKey(dateInput?: string | Date | null): string | null {
   if (!dateInput) return null
   if (dateInput instanceof Date) {

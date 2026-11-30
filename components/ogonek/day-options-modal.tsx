@@ -247,7 +247,7 @@ export function DayOptionsModal({
     }
 
     updateDay(updatedDay)
-    await syncDayToSupabase(updatedDay).catch((err) => {
+    await syncDayToSupabase(updatedDay, undefined, { isEditing: true, allowOverwrite: true }).catch((err) => {
       console.warn('Supabase syncDayToSupabase background error:', err)
     })
 

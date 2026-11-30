@@ -45,6 +45,7 @@ import {
   getGroupMessagesFromDb,
   updateFeedViewedAtInDb,
   saveDayBundleRpc,
+  upsertDayInDb,
   loadPridaySystemMessagesDb,
   markPridaySystemMessagesReadDb,
   savePridayMilestoneMessageDb,
@@ -66,10 +67,16 @@ import {
   assembleHydratedCloudDays,
 } from './cloud-diary-loader.ts'
 import {
+  addDaysToDateKey,
   clampDateKeyToToday,
   dateKeyToMiddayISO,
   extractCalendarDateKey,
+  getLocalTodayDateKey,
 } from './calendar-date.ts'
+import {
+  getNextRecommendedDayDateKey,
+  guardNewDayCreation,
+} from './day-guards.ts'
 
 export type CurrentUser = {
   id: string
@@ -835,9 +842,8 @@ function migrateSplitDays(state: OgonekStoreState): OgonekStoreState {
 
     // Create a new day for the overflow (next calendar day)
     maxId = maxId + 1
-    const originalDate = day.dateISO ? new Date(day.dateISO) : new Date()
-    const nextDate = new Date(originalDate)
-    nextDate.setDate(nextDate.getDate() + 1)
+    const baseKey = extractCalendarDateKey(day.dateISO) || getLocalTodayDateKey()
+    const nextKey = addDaysToDateKey(baseKey, 1)
 
     const splitDay: Day = {
       id: maxId,
@@ -846,7 +852,7 @@ function migrateSplitDays(state: OgonekStoreState): OgonekStoreState {
       prides: extraPrides,
       gratitudes: extraGratitudes.length > 0 ? extraGratitudes : [],
       photos: day.photos,
-      dateISO: nextDate.toISOString(),
+      dateISO: dateKeyToMiddayISO(nextKey),
       status: 'normal',
     }
     newDays.push(splitDay)
@@ -953,7 +959,11 @@ export function mapCloudDayToDay(row: any): Day {
  * Таблицы: days, prides, gratitudes.
  * Также обновляет streak_count в public.profiles.
  */
-export async function syncDayToSupabase(day: Day, overrideUid?: string): Promise<{ ok: boolean; error?: string }> {
+export async function syncDayToSupabase(
+  day: Day,
+  overrideUid?: string,
+  options?: { isEditing?: boolean; allowOverwrite?: boolean }
+): Promise<{ ok: boolean; error?: string }> {
   try {
     const supabase = getSupabase()
     if (!supabase) return { ok: false, error: 'Supabase client unavailable' }
@@ -968,6 +978,19 @@ export async function syncDayToSupabase(day: Day, overrideUid?: string): Promise
       (username === 'cernavation' ? '94e9eaf7-ec74-4366-9ce3-7de1e670f52b' : null)
 
     if (!uid) return { ok: false, error: 'No user ID' }
+
+    const isEditing = Boolean(options?.isEditing ?? options?.allowOverwrite)
+    const allDays = snap.days || []
+
+    // Страховка на уровне стора: при создании нового дня (не редактировании)
+    // запрещаем молча перезаписывать уже занятую дату или чужой day_id.
+    if (!isEditing) {
+      const otherDays = allDays.filter((d) => d.id !== day.id)
+      const guard = guardNewDayCreation(otherDays, { dateISO: day.dateISO }, false)
+      if (!guard.allowed) {
+        return { ok: false, error: guard.error }
+      }
+    }
 
     const clientId = String(day.id)
     const nowISO = new Date().toISOString()
@@ -1058,79 +1081,30 @@ export async function syncDayToSupabase(day: Day, overrideUid?: string): Promise
       }
     })
 
-    // Шаг 17: Оптимизация — сохранение дня со всеми записями и стриком одним атомарным RPC
-    const allDays = getSnapshot().days
-    const newStreak = calculateStreak(allDays)
-    const maxDayNum = allDays.reduce((max, d) => Math.max(max, d.id), day.id)
-    const finalStreak = Math.max(newStreak, maxDayNum, allDays.length)
-
-    const bundlePayload = {
-      day: dayRow,
-      prides: prideRows,
-      gratitudes: gratitudeRows,
-      streak: finalStreak,
-    }
+    // Стрик = реальное количество закрытых дней (для автора сохраняем минимум 720)
+    const effectiveDays = [day, ...allDays.filter((d) => d.id !== day.id)]
+    const closedDaysCount = calculateStreak(effectiveDays)
+    const finalStreak = username === 'cernavation' ? Math.max(closedDaysCount, 720) : closedDaysCount
 
     const isOffline = typeof navigator !== 'undefined' && !navigator.onLine
     if (isOffline) {
       return { ok: false, error: 'Отсутствует подключение к интернету. Проверьте сеть и повторите попытку.' }
     }
 
-    // ── FIX BUG #1: Последовательная вставка (day → prides → gratitudes) ────
-    // Prides и gratitudes имеют FK на days(user_id, client_id).
-    // Параллельный Promise.all вызывал FK violation → «зомби-день» без записей.
-    // Также: при дубле (повторном нажатии «Записать» для той же даты) upsert
-    // по on_conflict='user_id,client_id' безопасно перезаписывает существующий день.
+    const dbRes = await upsertDayInDb({
+      supabase,
+      userId: uid,
+      dayRow,
+      prideRows,
+      gratitudeRows,
+      streakCount: finalStreak,
+      isEditing,
+    })
 
-    // Шаг 1: Вставляем/обновляем день
-    const dayRes = await supabase.from('days').upsert(dayRow, { onConflict: 'user_id,client_id' })
-    if (dayRes?.error) {
-      console.error('[Ogonek] Error upserting day to Supabase:', dayRes.error)
-      return { ok: false, error: `Ошибка записи дня: ${dayRes.error.message}` }
+    if (!dbRes.ok) {
+      console.error('[Ogonek] Error upserting day via upsertDayInDb:', dbRes.error)
+      return { ok: false, error: dbRes.error || 'Не удалось сохранить запись в Supabase' }
     }
-
-    // Шаг 2: Вставляем гордости (после дня, чтобы FK не упал)
-    if (prideRows.length > 0) {
-      const prideRes = await supabase.from('prides').upsert(prideRows, { onConflict: 'user_id,client_id' })
-      if (prideRes?.error) {
-        console.error('[Ogonek] Error upserting prides to Supabase:', prideRes.error)
-        // Откатываем «зомби-день»: удаляем день, если записи не сохранились
-        try {
-          await supabase.from('days').delete().eq('user_id', uid).eq('client_id', clientId)
-        } catch (rollbackErr) {
-          console.error('[Ogonek] Rollback failed for zombie day:', rollbackErr)
-        }
-        return { ok: false, error: `Ошибка записи гордостей: ${prideRes.error.message}` }
-      }
-    }
-
-    // Шаг 3: Вставляем благодарности (после дня, чтобы FK не упал)
-    if (gratitudeRows.length > 0) {
-      const gratRes = await supabase.from('gratitudes').upsert(gratitudeRows, { onConflict: 'user_id,client_id' })
-      if (gratRes?.error) {
-        console.error('[Ogonek] Error upserting gratitudes to Supabase:', gratRes.error)
-        // Откатываем: удаляем уже записанные prides и day
-        try {
-          await supabase.from('prides').delete().eq('user_id', uid).eq('day_client_id', clientId)
-          await supabase.from('days').delete().eq('user_id', uid).eq('client_id', clientId)
-        } catch (rollbackErr) {
-          console.error('[Ogonek] Rollback failed for zombie day:', rollbackErr)
-        }
-        return { ok: false, error: `Ошибка записи благодарностей: ${gratRes.error.message}` }
-      }
-    }
-
-    // Шаг 4: Обновляем streak в профиле (best-effort, не критично)
-    try {
-      await supabase
-        .from('profiles')
-        .update({
-          streak_count: finalStreak,
-          streak: finalStreak,
-          updated_at: nowISO,
-        })
-        .eq('id', uid)
-    } catch {}
 
     return { ok: true }
   } catch (err: any) {
@@ -1453,11 +1427,28 @@ export function useOgonekStore() {
   )
 
   const addDay = useCallback(
-    (day: Day) => {
-      updateStore((prev) => ({
-        ...prev,
-        days: [day, ...prev.days.filter((d) => d.id !== day.id)],
-      }))
+    (day: Day, options?: { allowOverwrite?: boolean }): { ok: boolean; error?: string } => {
+      let result: { ok: boolean; error?: string } = { ok: true }
+      updateStore((prev) => {
+        const guard = guardNewDayCreation(prev.days, day, Boolean(options?.allowOverwrite))
+        if (!guard.allowed) {
+          result = { ok: false, error: guard.error }
+          console.warn('[Ogonek] Blocked silent day overwrite in addDay:', guard.error)
+          return prev
+        }
+        const nextDays = [day, ...prev.days.filter((d) => d.id !== day.id)]
+        const newStreak = calculateStreak(nextDays)
+        return {
+          ...prev,
+          days: nextDays,
+          profile: {
+            ...prev.profile,
+            streak: newStreak,
+            streak_count: newStreak,
+          },
+        }
+      })
+      return result
     },
     [updateStore]
   )
@@ -1465,37 +1456,34 @@ export function useOgonekStore() {
   /**
    * КОНВЕЙЕР +1 ДЕНЬ:
    * Всегда создаёт строго новый день с id = maxId + 1.
-   * Дата вычисляется как последняя дата в базе + 1 день.
-   * КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО дописывать пункты в существующие дни!
+   * Дата вычисляется как последняя дата в базе + 1 день (строго по локальному календарю).
+   * КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО дописывать пункты или молча перезаписывать существующий день!
    */
   const addNewDay = useCallback(
-    (payload: ComposerPayload, dateISO?: string) => {
+    (payload: ComposerPayload, dateISO?: string): { ok: boolean; day?: Day; error?: string } => {
       let createdDay: Day | null = null
+      let result: { ok: boolean; day?: Day; error?: string } = { ok: false }
       updateStore((prev) => {
         const maxId = prev.days.reduce((max, d) => Math.max(max, d.id), 0)
 
-        // Compute next date: last day's date + 1 calendar day
+        // Вычисляем дату строго по локальному времени (не через UTC toISOString)
         let computedDate = dateISO
         if (!computedDate) {
-          // Find the day with the highest id that has a dateISO
-          const latestDay = prev.days.reduce<Day | null>((best, d) => {
-            if (!d.dateISO) return best
-            if (!best) return d
-            return d.id > best.id ? d : best
-          }, null)
-
-          const baseDate = latestDay?.dateISO ? new Date(latestDay.dateISO) : new Date()
-          const nextDate = new Date(baseDate)
-          nextDate.setDate(nextDate.getDate() + 1)
-          computedDate = dateKeyToMiddayISO(clampDateKeyToToday(extractCalendarDateKey(nextDate)))
+          computedDate = dateKeyToMiddayISO(clampDateKeyToToday(getNextRecommendedDayDateKey(prev.days)))
         } else {
           computedDate = dateKeyToMiddayISO(clampDateKeyToToday(extractCalendarDateKey(computedDate)))
         }
 
-        // Защита от дублей дней на одну и ту же дату (например #745, #746 при повторном нажатии «Записать»)
-        const targetDateStr = computedDate.slice(0, 10)
-        const sameDateDay = prev.days.find((d) => d.dateISO && d.dateISO.slice(0, 10) === targetDateStr)
-        const newId = sameDateDay ? sameDateDay.id : maxId + 1
+        // Железная страховка: при создании нового дня запрещаем молча перезаписывать
+        // уже существующий день на ту же дату.
+        const guard = guardNewDayCreation(prev.days, { dateISO: computedDate }, false)
+        if (!guard.allowed) {
+          result = { ok: false, error: guard.error }
+          console.warn('[Ogonek] Blocked silent day overwrite in addNewDay:', guard.error)
+          return prev
+        }
+
+        const newId = maxId + 1
 
         const newPrideEntries: PrideEntry[] = payload.prides.map((text, idx) => {
           const r = payload.ratings?.[idx]
@@ -1563,14 +1551,11 @@ export function useOgonekStore() {
         }
 
         createdDay = newDay
+        result = { ok: true, day: newDay }
 
         const nextDays = [
           newDay,
-          ...prev.days.filter(
-            (d) =>
-              d.id !== newDay.id &&
-              (!newDay.dateISO || !d.dateISO || d.dateISO.slice(0, 10) !== newDay.dateISO.slice(0, 10))
-          ),
+          ...prev.days,
         ].sort(
           (a, b) =>
             new Date(b.dateISO!).getTime() - new Date(a.dateISO!).getTime()
@@ -1591,23 +1576,35 @@ export function useOgonekStore() {
       })
 
       if (createdDay) {
-        syncDayToSupabase(createdDay).catch((err) =>
+        syncDayToSupabase(createdDay, undefined, { isEditing: false, allowOverwrite: false }).catch((err) =>
           console.error('[Ogonek] Error syncing new day to Supabase:', err)
         )
       }
+      return result
     },
     [updateStore]
   )
 
   const updateDay = useCallback(
-    (updatedDay: Day) => {
-      updateStore((prev) => ({
-        ...prev,
-        days: prev.days.map((d) => (d.id === updatedDay.id ? updatedDay : d)),
-      }))
-      syncDayToSupabase(updatedDay).catch((err) =>
-        console.error('[Ogonek] Error syncing updated day to Supabase:', err)
-      )
+    (updatedDay: Day, options?: { skipRemoteSync?: boolean }) => {
+      updateStore((prev) => {
+        const nextDays = prev.days.map((d) => (d.id === updatedDay.id ? updatedDay : d))
+        const newStreak = calculateStreak(nextDays)
+        return {
+          ...prev,
+          days: nextDays,
+          profile: {
+            ...prev.profile,
+            streak: newStreak,
+            streak_count: newStreak,
+          },
+        }
+      })
+      if (!options?.skipRemoteSync) {
+        syncDayToSupabase(updatedDay, undefined, { isEditing: true, allowOverwrite: true }).catch((err) =>
+          console.error('[Ogonek] Error syncing updated day to Supabase:', err)
+        )
+      }
     },
     [updateStore]
   )
@@ -1667,7 +1664,11 @@ export function useOgonekStore() {
           const currentStreak = calculateStreak(getSnapshot().days)
           await supabase
             .from('profiles')
-            .update({ streak_count: currentStreak, updated_at: new Date().toISOString() })
+            .update({
+              streak: currentStreak,
+              streak_count: currentStreak,
+              updated_at: new Date().toISOString(),
+            })
             .eq('id', uid)
         } catch {}
       }
@@ -1786,7 +1787,7 @@ export function useOgonekStore() {
       })
 
       if (savedDay) {
-        syncDayToSupabase(savedDay).catch((err) =>
+        syncDayToSupabase(savedDay, undefined, { isEditing: true, allowOverwrite: true }).catch((err) =>
           console.error('[Ogonek] Error syncing updated day with payload to Supabase:', err)
         )
       }
@@ -4721,7 +4722,7 @@ export function useOgonekStore() {
             updatedDaySnapshot &&
             (!dayUpdRes?.data || dayUpdRes.data.length === 0)
           ) {
-            await syncDayToSupabase(updatedDaySnapshot, uid)
+            await syncDayToSupabase(updatedDaySnapshot, uid, { isEditing: true, allowOverwrite: true })
           }
         }
       } catch (err) {
@@ -4820,7 +4821,7 @@ export function useOgonekStore() {
             updatedDaySnapshot &&
             (!dayUpdRes?.data || dayUpdRes.data.length === 0)
           ) {
-            await syncDayToSupabase(updatedDaySnapshot, uid)
+            await syncDayToSupabase(updatedDaySnapshot, uid, { isEditing: true, allowOverwrite: true })
           }
         }
       } catch (err) {
@@ -4943,7 +4944,7 @@ export function useOgonekStore() {
             .select('id')
 
           if (snapshotDay && (prideUpdErr || !updatedRows || updatedRows.length === 0)) {
-            await syncDayToSupabase(snapshotDay, uid)
+            await syncDayToSupabase(snapshotDay, uid, { isEditing: true, allowOverwrite: true })
           } else if (snapshotDay && nextDayVisSnapshot && nextDayVisSnapshot !== 'private') {
             // Закрепляем приватность соседних записей в Supabase
             await Promise.all(
@@ -5057,7 +5058,7 @@ export function useOgonekStore() {
             updatedDaySnapshot &&
             (!dayUpdRes?.data || dayUpdRes.data.length === 0)
           ) {
-            await syncDayToSupabase(updatedDaySnapshot, uid)
+            await syncDayToSupabase(updatedDaySnapshot, uid, { isEditing: true, allowOverwrite: true })
           }
         }
       } catch (err) {
@@ -5072,16 +5073,7 @@ export function useOgonekStore() {
   /** Compute the next date for a new day (last date + 1 calendar day, clamped to local today) */
   const getNextDayDate = useCallback((): string => {
     const days = getSnapshot().days
-    const latestDay = days.reduce<Day | null>((best, d) => {
-      if (!d.dateISO) return best
-      if (!best) return d
-      return d.id > best.id ? d : best
-    }, null)
-
-    const baseDate = latestDay?.dateISO ? new Date(latestDay.dateISO) : new Date()
-    const nextDate = new Date(baseDate)
-    nextDate.setDate(nextDate.getDate() + 1)
-    const nextKey = extractCalendarDateKey(nextDate)
+    const nextKey = getNextRecommendedDayDateKey(days)
     const clampedKey = clampDateKeyToToday(nextKey)
     return dateKeyToMiddayISO(clampedKey)
   }, [])

@@ -334,7 +334,7 @@ function DayCardComponent({
       }
 
       updateDay(updatedDay)
-      await syncDayToSupabase(updatedDay).catch((err) => {
+      await syncDayToSupabase(updatedDay, undefined, { isEditing: true, allowOverwrite: true }).catch((err) => {
         console.warn('Supabase syncDayToSupabase error:', err)
       })
 

@@ -25,6 +25,7 @@
  */
 
 import { computeChecksum } from './sync-code.ts'
+import { calculateStreak } from './diary-engine.ts'
 import { MY_CHAT_ID } from './messenger.ts'
 import { getGratitudeRating, getGratitudeText } from './types.ts'
 import type {
@@ -872,7 +873,7 @@ function profileContentRow(state: OgonekStoreState, userId: string): ProfileRow 
     monthly_goal: sanitizePostgresString(state.profile.monthlyGoal),
     monthly_goal_updated_at: state.profile.monthlyGoalUpdatedAtISO || null,
     verified: state.profile.verified,
-    streak_count: 0,
+    streak_count: calculateStreak(state.days ?? []),
     theme: state.theme,
     accent: state.accent,
     font_scale: state.fontScale,

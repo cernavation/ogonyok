@@ -156,6 +156,8 @@ export async function POST(request: Request) {
         username: cleanUsername,
         display_name: displayName,
         subscription_tier: 'free',
+        streak: 0,
+        streak_count: 0,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       },

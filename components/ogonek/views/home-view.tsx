@@ -4,6 +4,7 @@ import { Calendar, Check, Copy, Flame, MoreHorizontal, Plus, Image as ImageIcon,
 import { AnimatePresence } from 'framer-motion'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FEED_TABS } from '@/lib/ogonek/data'
+import { getLocalTodayDateKey } from '@/lib/ogonek/calendar-date'
 import { computeFocusFlame } from '@/lib/ogonek/morning-focus'
 import { playClick } from '@/lib/ogonek/sound'
 import { getInitials } from '@/lib/ogonek/initials'
@@ -413,7 +414,7 @@ export function HomeView({
   }
 
   const todayKey = useMemo(() => {
-    return new Date().toISOString().split('T')[0]
+    return getLocalTodayDateKey()
   }, [])
 
   const focusHistory = useMemo(() => morningFocusHistory ?? {}, [morningFocusHistory])

@@ -3,6 +3,7 @@
 import { ArrowLeft, Check, ChevronRight, Clock, Lock, Target, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
+import { getLocalTodayDateKey } from '@/lib/ogonek/calendar-date'
 import { normalizeTier } from '@/lib/ogonek/permissions'
 import {
   countActiveFocusSteps,
@@ -36,7 +37,7 @@ function formatDateRu(isoKey: string): string {
 }
 
 function getTodayKey(): string {
-  return new Date().toISOString().split('T')[0]
+  return getLocalTodayDateKey()
 }
 
 const STEP_STATUS_META: Record<MorningFocusStepStatus, { label: string; color: string }> = {

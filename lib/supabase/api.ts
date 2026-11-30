@@ -1,5 +1,6 @@
 import { getSupabase } from './client.ts'
 import { canChangeLevel, evaluateDayClosing, getTargetDayForNewEntry, type DiaryDayRecord, type EntryType } from '../ogonek/diary-engine.ts'
+import { extractCalendarDateKey, formatShortDateRuFromKey, getLocalTodayDateKey } from '../ogonek/calendar-date.ts'
 import {
   isProfileHiddenFromSearch,
   resolveAllowGroupInvitesFrom,
@@ -922,7 +923,7 @@ export async function addDiaryEntry(params: {
   if (!supabase) return { ok: false, error: 'База данных не подключена' }
 
   try {
-    const todayStr = new Date().toISOString().slice(0, 10)
+    const todayStr = getLocalTodayDateKey()
     let dayId = params.targetDayId
 
     // 1. Если день не указан, находим первый незакрытый день (Правило 4)
@@ -1015,7 +1016,11 @@ export async function addDiaryEntry(params: {
       const closedDaysCount = (allUserDays || []).filter((d) => d.closed_at || d.id === dayId).length
       await supabase
         .from('profiles')
-        .update({ streak: closedDaysCount, updated_at: nowISO })
+        .update({
+          streak: closedDaysCount,
+          streak_count: closedDaysCount,
+          updated_at: nowISO,
+        })
         .eq('id', params.userId)
 
       await supabase
@@ -1737,7 +1742,7 @@ export async function migrateLegacyDaysToSupabase(
 
     for (const d of localDays) {
       const dayNumber = Number(d.id || d.dayNumber || count + 1)
-      const dayDate = d.date || new Date().toISOString().slice(0, 10)
+      const dayDate = d.date || extractCalendarDateKey(d.dateISO) || getLocalTodayDateKey()
       const isClosed = Boolean(d.closedAt || d.completed || (d.prides && d.prides.length >= 3))
       const closedAt = isClosed ? (d.closedAt || new Date().toISOString()) : null
 
@@ -1816,7 +1821,14 @@ export async function migrateLegacyDaysToSupabase(
       .not('closed_at', 'is', null)
 
     const streakVal = closedCount || count
-    await supabase.from('profiles').update({ streak: streakVal }).eq('id', userId)
+    await supabase
+      .from('profiles')
+      .update({
+        streak: streakVal,
+        streak_count: streakVal,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', userId)
 
     return { success: true, migratedDays: count }
   } catch (err) {
@@ -3642,6 +3654,135 @@ export interface SaveDayBundlePayload {
   prides: Record<string, any>[]
   gratitudes: Record<string, any>[]
   streak?: number
+}
+
+/**
+ * Синхронно обновляет оба поля стрика (`streak` и `streak_count`) в `public.profiles`
+ * реальным числом закрытых дней.
+ */
+export async function syncProfileStreakInDb(
+  userId: string,
+  closedDaysCount: number,
+  supabaseClient?: any
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const supabase = supabaseClient ?? getSupabase()
+    if (!supabase || !userId) return { ok: false, error: 'Supabase client or userId unavailable' }
+    const safeStreak = Math.max(0, Math.round(Number.isFinite(closedDaysCount) ? closedDaysCount : 0))
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        streak: safeStreak,
+        streak_count: safeStreak,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', userId)
+    if (error) return { ok: false, error: error.message }
+    return { ok: true }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Failed to sync profile streak' }
+  }
+}
+
+/**
+ * Безопасное сохранение дня (days → prides → gratitudes) и синхронизация `streak`/`streak_count`.
+ * При создании нового дня (isEditing !== true) запрещает молча перезаписывать уже
+ * существующий `client_id` или уже занятую календарную дату в `public.days`.
+ */
+export async function upsertDayInDb(params: {
+  supabase?: any
+  userId: string
+  dayRow: Record<string, any>
+  prideRows: Record<string, any>[]
+  gratitudeRows: Record<string, any>[]
+  streakCount: number
+  isEditing?: boolean
+}): Promise<{
+  ok: boolean
+  error?: string
+  conflict?: 'duplicate_date' | 'duplicate_id'
+  existingDayId?: number | string
+}> {
+  const supabase = params.supabase ?? getSupabase()
+  if (!supabase) return { ok: false, error: 'Supabase client unavailable' }
+  const uid = params.userId
+  const clientId = String(params.dayRow?.client_id ?? params.dayRow?.day_number ?? '')
+  if (!uid || !clientId) {
+    return { ok: false, error: 'Отсутствует user_id или client_id дня' }
+  }
+
+  // Страховка БД при создании нового дня (не в режиме редактирования):
+  // не допускаем молчаливой перезаписи существующего дня по id или по дате.
+  if (!params.isEditing) {
+    const { data: existingRows, error: checkErr } = await supabase
+      .from('days')
+      .select('id, client_id, day_number, date_iso, status')
+      .eq('user_id', uid)
+
+    if (checkErr) {
+      return { ok: false, error: `Ошибка проверки существующих дней: ${checkErr.message}` }
+    }
+
+    if (Array.isArray(existingRows) && existingRows.length > 0) {
+      const targetDateKey = extractCalendarDateKey(params.dayRow?.date_iso)
+      for (const row of existingRows) {
+        if (!row || row.status === 'missed') continue
+        const rowClientId = String(row.client_id ?? row.day_number ?? '')
+        if (rowClientId && rowClientId === clientId) {
+          return {
+            ok: false,
+            conflict: 'duplicate_id',
+            existingDayId: row.day_number ?? rowClientId,
+            error: `День #${row.day_number ?? rowClientId} уже существует. Открой редактирование вместо перезаписи.`,
+          }
+        }
+        const rowDateKey = extractCalendarDateKey(row.date_iso)
+        if (targetDateKey && rowDateKey && rowDateKey === targetDateKey) {
+          const label = formatShortDateRuFromKey(targetDateKey)
+          return {
+            ok: false,
+            conflict: 'duplicate_date',
+            existingDayId: row.day_number ?? rowClientId,
+            error: `За ${label} уже есть запись (День #${row.day_number ?? rowClientId}). Открой редактирование или выбери другую дату.`,
+          }
+        }
+      }
+    }
+  }
+
+  // Шаг 1: Вставляем/обновляем день
+  const dayRes = await supabase.from('days').upsert(params.dayRow, { onConflict: 'user_id,client_id' })
+  if (dayRes?.error) {
+    return { ok: false, error: `Ошибка записи дня: ${dayRes.error.message}` }
+  }
+
+  // Шаг 2: Вставляем гордости (после дня, чтобы FK не упал)
+  if (params.prideRows.length > 0) {
+    const prideRes = await supabase.from('prides').upsert(params.prideRows, { onConflict: 'user_id,client_id' })
+    if (prideRes?.error) {
+      try {
+        await supabase.from('days').delete().eq('user_id', uid).eq('client_id', clientId)
+      } catch {}
+      return { ok: false, error: `Ошибка записи гордостей: ${prideRes.error.message}` }
+    }
+  }
+
+  // Шаг 3: Вставляем благодарности (после дня, чтобы FK не упал)
+  if (params.gratitudeRows.length > 0) {
+    const gratRes = await supabase.from('gratitudes').upsert(params.gratitudeRows, { onConflict: 'user_id,client_id' })
+    if (gratRes?.error) {
+      try {
+        await supabase.from('prides').delete().eq('user_id', uid).eq('day_client_id', clientId)
+        await supabase.from('days').delete().eq('user_id', uid).eq('client_id', clientId)
+      } catch {}
+      return { ok: false, error: `Ошибка записи благодарностей: ${gratRes.error.message}` }
+    }
+  }
+
+  // Шаг 4: Синхронно обновляем оба поля (streak и streak_count) в public.profiles
+  await syncProfileStreakInDb(uid, params.streakCount, supabase)
+
+  return { ok: true }
 }
 
 /**
