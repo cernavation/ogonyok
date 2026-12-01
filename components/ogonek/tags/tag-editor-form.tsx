@@ -436,7 +436,7 @@ export function TagEditorForm({
                   type="text"
                   value={slug}
                   onChange={(e) => handleSlugInput(e.target.value)}
-                  placeholder="memernity"
+                  placeholder="runclub"
                   maxLength={32}
                   className="w-full rounded-xl border border-white/[0.12] bg-[#060608] pl-8 pr-3 py-2.5 text-[14px] text-white placeholder:text-white/30 focus:outline-none focus:border-[#d76737] transition-colors"
                 />
@@ -477,7 +477,7 @@ export function TagEditorForm({
                   setDisplayNameTouched(true)
                   setDisplayName(e.target.value.slice(0, TAG_DISPLAY_NAME_MAX_LENGTH))
                 }}
-                placeholder="Memernity"
+                placeholder="Run Club"
                 maxLength={TAG_DISPLAY_NAME_MAX_LENGTH}
                 className="w-full rounded-xl border border-white/[0.12] bg-[#060608] px-3 py-2.5 text-[14px] text-white placeholder:text-white/30 focus:outline-none focus:border-[#d76737] transition-colors"
               />
@@ -595,7 +595,7 @@ export function TagEditorForm({
                           ),
                         )
                       }
-                      placeholder="https://memernity.com"
+                      placeholder="https://example.com"
                       className="flex-1 min-w-0 rounded-xl border border-white/[0.12] bg-[#060608] px-3 py-2 text-[13px] text-white placeholder:text-white/30 focus:outline-none focus:border-[#d76737]"
                     />
                     <button

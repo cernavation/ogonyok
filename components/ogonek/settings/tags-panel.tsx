@@ -211,7 +211,7 @@ export function TagsPanel({ profile, soundEnabled = true, onNavigate, onNotify }
           </p>
           <p className="text-[12px] text-white/50 max-w-sm mx-auto">
             {tags.length === 0
-              ? 'Создай карточку своего проекта, зала или привычки (например #memernity) — и используй её в любой записи.'
+              ? 'Создай карточку своего проекта, зала или привычки (например #runclub) — и используй её в любой записи.'
               : 'Попробуй другой запрос для фильтрации.'}
           </p>
         </div>

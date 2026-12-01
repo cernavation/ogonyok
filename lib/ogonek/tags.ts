@@ -71,7 +71,7 @@ export function cleanTagSlugInput(raw: string): string {
 
 /**
  * Distinguishes CSS hex colors (#060608, #d76737, #fff, #FFFFFF, #aabbcc, #ffeedd)
- * from real project tags (#memernity, #goldgym, #победа, #cafe).
+ * from real project tags (#runclub, #goldgym, #победа, #cafe).
  */
 export function isLikelyHexColor(rawSlug: string): boolean {
   const original = String(rawSlug || '').trim().replace(/^#+/, '')

@@ -37,18 +37,18 @@ function readProjectFile(rel: string): string {
 
 test('Unified parser: parses @mentions and #tags (Latin + Cyrillic) without conflicts', () => {
   const input =
-    'Сегодня работали с @cernavation над #memernity и отметили #победа! Также глянули (#gold_gym-2) в «#test_кириллица».'
+    'Сегодня работали с @cernavation над #runclub и отметили #победа! Также глянули (#gold_gym-2) в «#test_кириллица».'
   const segments = parseInlineSegments(input)
 
   const mentions = segments.filter((s) => s.type === 'mention').map((s) => s.key)
   const tags = segments.filter((s) => s.type === 'tag').map((s) => s.key)
 
   assert.deepEqual(mentions, ['cernavation'])
-  assert.deepEqual(tags, ['memernity', 'победа', 'gold_gym-2', 'test_кириллица'])
+  assert.deepEqual(tags, ['runclub', 'победа', 'gold_gym-2', 'test_кириллица'])
 
   assert.deepEqual(extractMentionUsernames(input), ['cernavation'])
   assert.deepEqual(extractTagSlugs(input), [
-    'memernity',
+    'runclub',
     'победа',
     'gold_gym-2',
     'test_кириллица',
@@ -61,7 +61,7 @@ test('Unified parser: parses @mentions and #tags (Latin + Cyrillic) without conf
     1,
   )
   assert.equal(
-    mentionOnlySegments.some((s) => s.type === 'text' && s.value.includes('#memernity')),
+    mentionOnlySegments.some((s) => s.type === 'text' && s.value.includes('#runclub')),
     true,
   )
 })
@@ -69,27 +69,27 @@ test('Unified parser: parses @mentions and #tags (Latin + Cyrillic) without conf
 test('Unified parser: ignores hex colors, URL #anchors, pure numbers, emails, and >32-char slugs', () => {
   const longSlug = `#${'a'.repeat(35)}`
   const input =
-    `Цвета #060608, #0d0d11, #d76737, #fff, #FFF, #ffffff, #FFFFFF, #ff00aa; День #10; URL https://winlog.app/docs#install и /local.html#top и word#anchor; почта team@memernity.com; длинный ${longSlug}; валидный #memernity.`
+    `Цвета #060608, #0d0d11, #d76737, #fff, #FFF, #ffffff, #FFFFFF, #ff00aa; День #10; URL https://winlog.app/docs#install и /local.html#top и word#anchor; почта team@example.com; длинный ${longSlug}; валидный #runclub.`
 
   assert.equal(isLikelyHexColor('060608'), true)
   assert.equal(isLikelyHexColor('#d76737'), true)
   assert.equal(isLikelyHexColor('#fff'), true)
   assert.equal(isLikelyHexColor('#FFFFFF'), true)
-  assert.equal(isLikelyHexColor('memernity'), false)
+  assert.equal(isLikelyHexColor('runclub'), false)
 
   const tags = extractTagSlugs(input)
-  assert.deepEqual(tags, ['memernity'])
+  assert.deepEqual(tags, ['runclub'])
   assert.deepEqual(extractMentionUsernames(input), [])
 
   assert.deepEqual(
-    extractTagSlugsFromTexts(['Первый #winlog', 'Второй #memernity и #winlog']),
-    ['winlog', 'memernity'],
+    extractTagSlugsFromTexts(['Первый #winlog', 'Второй #runclub и #winlog']),
+    ['winlog', 'runclub'],
   )
 })
 
 test('Tag slug validation, autocomplete trigger, and safe link sanitization (http/https only)', () => {
-  assert.equal(normalizeTagSlug('  #Memernity  '), 'memernity')
-  assert.equal(isValidTagSlug('memernity'), true)
+  assert.equal(normalizeTagSlug('  #RunClub  '), 'runclub')
+  assert.equal(isValidTagSlug('runclub'), true)
   assert.equal(isValidTagSlug('победа'), true)
   assert.equal(isValidTagSlug('gold_gym-2026'), true)
   assert.equal(isValidTagSlug('a'), false)
@@ -97,12 +97,12 @@ test('Tag slug validation, autocomplete trigger, and safe link sanitization (htt
   assert.equal(isValidTagSlug('d76737'), false)
   assert.equal(isValidTagSlug('bad/slug'), false)
 
-  const typed = 'Сегодня тестировал #mem'
+  const typed = 'Сегодня тестировал #run'
   const active = findActiveTagQuery(typed, typed.length)
   assert.ok(active)
-  assert.equal(active?.query, 'mem')
-  const replaced = applyTagReplacement(typed, active!, 'memernity')
-  assert.equal(replaced.nextText, 'Сегодня тестировал #memernity ')
+  assert.equal(active?.query, 'run')
+  const replaced = applyTagReplacement(typed, active!, 'runclub')
+  assert.equal(replaced.nextText, 'Сегодня тестировал #runclub ')
 
   // Do not trigger inside URL fragments
   assert.equal(findActiveTagQuery('https://example.com/docs#sec', 28), null)
@@ -114,22 +114,22 @@ test('Tag slug validation, autocomplete trigger, and safe link sanitization (htt
     { label: 'Data', url: 'data:text/html,<script>alert(1)</script>' },
     { label: 'ProtoRel', url: '//evil.com/phish' },
     { label: 'Mail', url: 'mailto:founder@winlog.app' },
-    { label: 'Сайт', url: 'https://memernity.com' },
+    { label: 'Сайт', url: 'https://example.com' },
     { label: 'Docs', url: 'http://docs.winlog.app/guide' },
   ])
   assert.deepEqual(sanitized, [
-    { label: 'Сайт', url: 'https://memernity.com' },
+    { label: 'Сайт', url: 'https://example.com' },
     { label: 'Docs', url: 'http://docs.winlog.app/guide' },
   ])
 
   const mapped = mapDbRowToWinlogTag({
     id: 'tag-1',
     owner_id: 'user-1',
-    slug: 'memernity',
-    slug_normalized: 'memernity',
-    display_name: 'Memernity',
+    slug: 'runclub',
+    slug_normalized: 'runclub',
+    display_name: 'Run Club',
     avatar_url: 'javascript:alert(1)',
-    links: [{ label: 'Site', url: 'https://memernity.com' }],
+    links: [{ label: 'Site', url: 'https://example.com' }],
     is_public: true,
     usage_scope: 'owner_only',
   })
