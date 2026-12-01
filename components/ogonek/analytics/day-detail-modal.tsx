@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { resolvePhotoUrl } from '@/lib/ogonek/photos'
 import { formatDateRu, resolveDayScore } from '@/lib/ogonek/stats-2'
 import type { Day } from '@/lib/ogonek/types'
+import { InlineMentionText } from '../inline-mention-text'
 import { ModalShell } from '../modal-shell'
 
 type Props = {
@@ -89,7 +90,7 @@ export function DayDetailModal({ day, onClose, onOpenPhoto, onOpenInFeed }: Prop
                   <div key={idx} className="px-3.5 py-2.5 flex items-start justify-between gap-3">
                     <p className="text-[14px] leading-relaxed text-white flex-1 break-words">
                       <span className="text-white/50 font-semibold mr-1.5">{String(idx + 1).padStart(2, '0')}</span>
-                      {p.text}
+                      <InlineMentionText text={p.text} />
                     </p>
                     {typeof sc === 'number' && sc > 0 && (
                       <span className="text-[13px] font-bold text-[#d76737] tabular-nums shrink-0">
@@ -113,7 +114,7 @@ export function DayDetailModal({ day, onClose, onOpenPhoto, onOpenInFeed }: Prop
               {gratitudes.map((text, idx) => (
                 <div key={idx} className="px-3.5 py-2.5 text-[14px] leading-relaxed text-white/90 break-words">
                   <span className="text-white/50 font-semibold mr-1.5">{String(idx + 1).padStart(2, '0')}</span>
-                  {text}
+                  <InlineMentionText text={text} />
                 </div>
               ))}
             </div>

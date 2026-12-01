@@ -91,6 +91,7 @@ import {
 } from '@/lib/ogonek/sound'
 import { buildStreakMilestoneCelebration } from '@/lib/ogonek/priday-system-chat'
 import { notifyMentionsInPublishedDay } from '@/lib/ogonek/mentions-client'
+import { touchTagsInPublishedDay } from '@/lib/ogonek/tags-client'
 import { totalUnread } from '@/lib/ogonek/messenger'
 
 // Динамические импорты тяжелых модальных окон (Zero Initial Lag, 120 FPS сплиттинг)
@@ -123,6 +124,18 @@ export function AppShell({
   const [view, setView] = useState<ViewId>(initialRoute?.view || initialView)
   const [viewProfileUserId, setViewProfileUserId] = useState<string | null>(
     initialRoute?.targetUserId ?? null
+  )
+  const [exploreInitialQuery, setExploreInitialQuery] = useState<string | null>(
+    initialRoute?.exploreQuery ?? null
+  )
+  const [exploreInitialTab, setExploreInitialTab] = useState<'people' | 'posts' | null>(
+    initialRoute?.exploreTab ?? null
+  )
+  const [settingsInitialSection, setSettingsInitialSection] = useState<string | null>(
+    initialRoute?.settingsSection ?? null
+  )
+  const [messagesInitialTab, setMessagesInitialTab] = useState<string | null>(
+    initialRoute?.messagesTab ?? null
   )
   const [composer, setComposer] = useState(false)
   const [composerAction, setComposerAction] = useState<'photo' | 'date' | null>(null)
@@ -1314,13 +1327,35 @@ export function AppShell({
         username?: string | null
         feedTab?: FeedTabSlug | null
         groupId?: string | null
+        exploreQuery?: string | null
+        exploreTab?: 'people' | 'posts' | null
+        settingsSection?: string | null
+        messagesTab?: string | null
         url?: string
       }
     ) => {
       playClick(state.soundEnabled)
       setView(next)
       setViewProfileUserId(next === 'profile' ? targetUserId || null : null)
+      if (next === 'explore') {
+        if (opts?.exploreQuery !== undefined) {
+          setExploreInitialQuery(opts.exploreQuery)
+        }
+        if (opts?.exploreTab !== undefined) {
+          setExploreInitialTab(opts.exploreTab)
+        }
+      }
+      if (next === 'settings') {
+        if (opts?.settingsSection !== undefined) {
+          setSettingsInitialSection(opts.settingsSection)
+        }
+      }
       if (next === 'messages') {
+        if (opts?.messagesTab !== undefined) {
+          setMessagesInitialTab(opts.messagesTab)
+        } else {
+          setMessagesInitialTab(null)
+        }
         if (opts?.chatId !== undefined) {
           setActiveChatThreadId(opts.chatId)
           if (opts.chatId) {
@@ -1344,6 +1379,10 @@ export function AppShell({
             chatId: opts?.chatId,
             feedTab: opts?.feedTab,
             groupId: opts?.groupId,
+            exploreQuery: opts?.exploreQuery,
+            exploreTab: opts?.exploreTab,
+            settingsSection: opts?.settingsSection,
+            messagesTab: opts?.messagesTab,
           })
         const currentFull = `${window.location.pathname}${window.location.search}`
         if (targetUrl && targetUrl !== currentFull) {
@@ -1365,6 +1404,10 @@ export function AppShell({
         username: detail.username,
         feedTab: detail.feedTab,
         groupId: detail.groupId,
+        exploreQuery: detail.exploreQuery,
+        exploreTab: detail.exploreTab,
+        settingsSection: detail.settingsSection,
+        messagesTab: detail.messagesTab,
         url: detail.url,
       })
     }
@@ -1400,8 +1443,16 @@ export function AppShell({
 
       setView(parsed.view)
       setViewProfileUserId(parsed.view === 'profile' ? parsed.targetUserId || null : null)
+      if (parsed.view === 'explore') {
+        setExploreInitialQuery(parsed.exploreQuery ?? null)
+        setExploreInitialTab(parsed.exploreTab ?? null)
+      }
+      if (parsed.view === 'settings') {
+        setSettingsInitialSection(parsed.settingsSection ?? null)
+      }
 
       if (parsed.view === 'messages') {
+        setMessagesInitialTab(parsed.messagesTab ?? null)
         const nextChatId = parsed.chatId ?? null
         setActiveChatThreadId(nextChatId)
         setActiveChatFriend(nextChatId)
@@ -1970,6 +2021,7 @@ export function AppShell({
         void notifyFriendsOfPublishedDay(dayToSave)
       }
       void notifyMentionsInPublishedDay(dayToSave)
+      void touchTagsInPublishedDay(dayToSave)
 
       setComposer(false)
       setEditingDay(null)
@@ -2034,6 +2086,8 @@ export function AppShell({
       explore: (
         <ExploreView
           days={state.days}
+          initialQuery={exploreInitialQuery}
+          initialTab={exploreInitialTab}
           onNavigate={navigate}
           onLightbox={setLightbox}
           onNotify={notify}
@@ -2092,6 +2146,7 @@ export function AppShell({
       settings: (
         <SettingsView
           state={state}
+          initialSection={settingsInitialSection as any}
           onNavigate={navigate}
           onNotify={notify}
           onSetSoundEnabled={setSoundEnabled}

@@ -5,10 +5,12 @@ import { InlineMention } from '@/components/ui/inline-mention'
 import { registerFriendProfile } from '@/lib/ogonek/friends'
 import { getInitials } from '@/lib/ogonek/initials'
 import {
-  parseMentionSegments,
+  parseInlineSegments,
   type MentionProfile,
 } from '@/lib/ogonek/mentions'
 import { useResolvedMentions } from '@/lib/ogonek/mentions-client'
+import type { WinlogTag } from '@/lib/ogonek/tags'
+import { useResolvedTags } from '@/lib/ogonek/tags-client'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 
 export type InlineMentionTextProps = {
@@ -18,6 +20,7 @@ export type InlineMentionTextProps = {
   highlightQuery?: string
   onOpenProfile?: (userIdOrUsername: string) => void
   onMessage?: (profile: MentionProfile) => void
+  onOpenTagExplore?: (slug: string, tag?: WinlogTag | null) => void
 }
 
 export function InlineMentionText({
@@ -27,22 +30,47 @@ export function InlineMentionText({
   highlightQuery,
   onOpenProfile,
   onMessage,
+  onOpenTagExplore,
 }: InlineMentionTextProps) {
   const { state, currentUser, startChatWithFriend } = useOgonekStore()
   const currentUserId = currentUser?.id || state.auth?.activeAccountId || null
   const currentUsername = currentUser?.username || state.profile?.username || null
 
-  const segments = useMemo(() => parseMentionSegments(text || ''), [text])
+  const segments = useMemo(() => parseInlineSegments(text || ''), [text])
 
-  const mentionedUsernames = useMemo(() => {
-    const out: string[] = []
+  const { mentionedUsernames, taggedSlugs } = useMemo(() => {
+    const mentions: string[] = []
+    const tags: string[] = []
     for (const seg of segments) {
-      if (seg.type === 'mention') out.push(seg.key)
+      if (seg.type === 'mention') mentions.push(seg.key)
+      else if (seg.type === 'tag') tags.push(seg.key)
     }
-    return out
+    return { mentionedUsernames: mentions, taggedSlugs: tags }
   }, [segments])
 
   const profilesByKey = useResolvedMentions(mentionedUsernames, state, currentUserId)
+  const tagsByKey = useResolvedTags(taggedSlugs, currentUserId)
+
+  const handleOpenTagExplore = useCallback(
+    (slug: string, tag?: WinlogTag | null) => {
+      if (onOpenTagExplore) {
+        onOpenTagExplore(slug, tag)
+        return
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('ogonek:navigate-view', {
+            detail: {
+              view: 'explore',
+              exploreQuery: `#${slug.replace(/^#+/, '')}`,
+              exploreTab: 'posts',
+            },
+          })
+        )
+      }
+    },
+    [onOpenTagExplore]
+  )
 
   const handleOpenProfile = useCallback(
     (profile: MentionProfile) => {
@@ -108,6 +136,7 @@ export function InlineMentionText({
     <InlineMention
       segments={segments}
       profilesByKey={profilesByKey}
+      tagsByKey={tagsByKey}
       currentUserId={currentUserId}
       currentUsername={currentUsername}
       avatarSize={avatarSize}
@@ -115,6 +144,7 @@ export function InlineMentionText({
       highlightQuery={highlightQuery}
       onOpenProfile={handleOpenProfile}
       onMessage={handleMessage}
+      onOpenTagExplore={handleOpenTagExplore}
     />
   )
 }

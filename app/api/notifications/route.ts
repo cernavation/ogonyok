@@ -40,7 +40,12 @@ export async function GET(request: Request) {
         type: row.type,
         title: row.title,
         body: row.body,
-        data: row.data || {},
+        data:
+          row.data && typeof row.data === 'object' && Object.keys(row.data).length > 0
+            ? row.data
+            : row.payload && typeof row.payload === 'object'
+              ? row.payload
+              : {},
         isRead: Boolean(row.is_read),
         createdAtISO: row.created_at,
       }))
@@ -102,6 +107,7 @@ export async function POST(request: Request) {
     // 3. Создать уведомление
     if (body.action === 'create' && body.title) {
       const targetUserId = body.target_user_id || user.userId
+      const notifData = body.data || {}
       const { data, error } = await supabase
         .from('notifications')
         .insert({
@@ -109,7 +115,8 @@ export async function POST(request: Request) {
           type: body.type || 'system',
           title: body.title,
           body: body.body || '',
-          data: body.data || {},
+          data: notifData,
+          payload: notifData,
           is_read: false,
           created_at: new Date().toISOString(),
         })

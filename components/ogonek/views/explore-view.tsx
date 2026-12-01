@@ -3,13 +3,19 @@
 import {
   ArrowLeft,
   ArrowUpRight,
+  ExternalLink,
   Flame,
+  Globe,
   Loader2,
+  Lock,
+  MapPin,
+  Sparkles,
   Star,
   User as UserIcon,
   Users,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { safeHref } from '@/lib/ogonek/safe-url'
 import { playClick } from '@/lib/ogonek/sound'
 import { canMessageUser } from '@/lib/ogonek/privacy'
 import {
@@ -47,9 +53,12 @@ import {
 } from '../explore'
 import { InlineMentionText } from '../inline-mention-text'
 import { UserAvatar, VerifiedBadge } from '../ui'
+import { TagAvatar as InlineTagAvatar } from '@/components/ui/inline-mention'
 
 type Props = {
   days: Day[]
+  initialQuery?: string | null
+  initialTab?: ExploreTab | null
   onNavigate: (view: ViewId, targetUserId?: string | null) => void
   onLightbox: (url: string) => void
   onNotify: (msg: string) => void
@@ -140,8 +149,28 @@ function writeRecentToStorage(items: string[]) {
   } catch {}
 }
 
+function readInitialExploreFromUrl(): { q: string; tab: ExploreTab | null } {
+  if (typeof window === 'undefined') return { q: '', tab: null }
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const rawQ = (params.get('q') || '').trim()
+    const rawTab = params.get('tab')
+    const tab: ExploreTab | null =
+      rawTab === 'posts' || rawTab === 'people'
+        ? rawTab
+        : rawQ.startsWith('#')
+          ? 'posts'
+          : null
+    return { q: rawQ, tab }
+  } catch {
+    return { q: '', tab: null }
+  }
+}
+
 export function ExploreView({
   days,
+  initialQuery = null,
+  initialTab = null,
   onNavigate,
   onLightbox,
   onNotify,
@@ -160,10 +189,34 @@ export function ExploreView({
 
   const currentUid = state.auth?.activeAccountId ?? null
 
-  // По умолчанию открыта вкладка «Люди»
-  const [tab, setTab] = useState<ExploreTab>('people')
-  const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [tab, setTab] = useState<ExploreTab>(() => {
+    const seededQ = (initialQuery ?? '').trim() || readInitialExploreFromUrl().q
+    if (initialTab === 'posts' || initialTab === 'people') return initialTab
+    const urlTab = readInitialExploreFromUrl().tab
+    if (urlTab) return urlTab
+    return seededQ.startsWith('#') ? 'posts' : 'people'
+  })
+  const [query, setQuery] = useState<string>(() => {
+    return (initialQuery ?? '').trim() || readInitialExploreFromUrl().q
+  })
+  const [debouncedQuery, setDebouncedQuery] = useState<string>(() => {
+    return (initialQuery ?? '').trim() || readInitialExploreFromUrl().q
+  })
+
+  useEffect(() => {
+    const cleanInitQ = (initialQuery ?? '').trim()
+    if (cleanInitQ) {
+      setQuery(cleanInitQ)
+      setDebouncedQuery(cleanInitQ)
+      if (initialTab === 'posts' || initialTab === 'people') {
+        setTab(initialTab)
+      } else if (cleanInitQ.startsWith('#')) {
+        setTab('posts')
+      }
+    } else if (initialTab === 'posts' || initialTab === 'people') {
+      setTab(initialTab)
+    }
+  }, [initialQuery, initialTab])
   const [filters, setFilters] = useState<ExploreFilterState>(DEFAULT_FILTERS)
   const [scopeExplicitlyPicked, setScopeExplicitlyPicked] = useState(false)
   const [activeTopic, setActiveTopic] = useState<SmartTopicId | null>(null)
@@ -371,6 +424,7 @@ export function ExploreView({
 
       const normalized: ExploreSearchResponse = {
         topics: Array.isArray(json.topics) && json.topics.length > 0 ? json.topics : DEFAULT_TOPICS,
+        matchedTag: json.matchedTag ?? null,
         posts: Array.isArray(json.posts) ? json.posts : [],
         totalPosts: Number(json.totalPosts || 0),
         hasMore: Boolean(json.hasMore),
@@ -871,6 +925,98 @@ export function ExploreView({
             className="flex flex-col gap-2.5 pt-1 min-w-0"
             aria-label="Записи сообщества"
           >
+            {searchData.matchedTag && (
+              <div
+                data-testid="explore-matched-tag-card"
+                className="rounded-2xl border border-white/[0.12] bg-[#0d0d11] p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <InlineTagAvatar
+                      src={searchData.matchedTag.avatarUrl}
+                      displayName={searchData.matchedTag.displayName}
+                      size={46}
+                      className="ring-1 ring-white/15"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <h2 className="truncate font-semibold text-[16px] text-white">
+                          {searchData.matchedTag.displayName}
+                        </h2>
+                        <span className="text-[13px] font-medium text-[#d76737]">
+                          #{searchData.matchedTag.slug}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-white/55">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5">
+                          {searchData.matchedTag.isPublic ? (
+                            <>
+                              <Globe size={10} className="text-emerald-400" />
+                              <span>Публичный</span>
+                            </>
+                          ) : (
+                            <>
+                              <Lock size={10} className="text-white/55" />
+                              <span>Личный</span>
+                            </>
+                          )}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5">
+                          <Sparkles size={10} className="text-[#d76737]" />
+                          <span>
+                            {searchData.matchedTag.usageScope === 'everyone'
+                              ? 'Общий тег'
+                              : searchData.matchedTag.ownerUsername
+                                ? `@${searchData.matchedTag.ownerUsername}`
+                                : 'Проект'}
+                          </span>
+                        </span>
+                        {searchData.matchedTag.location?.trim() && (
+                          <span className="inline-flex items-center gap-1 text-white/55">
+                            <MapPin size={11} className="text-white/40" />
+                            <span className="truncate max-w-[180px]">
+                              {searchData.matchedTag.location.trim()}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <span className="inline-flex items-center rounded-full border border-[#d76737]/30 bg-[#d76737]/12 px-2.5 py-1 text-[12px] font-semibold text-[#d76737] tabular-nums shrink-0">
+                    {searchData.totalPosts} зап.
+                  </span>
+                </div>
+
+                {searchData.matchedTag.description?.trim() && (
+                  <p className="text-[13px] leading-relaxed text-white/80 break-words">
+                    {searchData.matchedTag.description.trim()}
+                  </p>
+                )}
+
+                {Array.isArray(searchData.matchedTag.links) && searchData.matchedTag.links.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {searchData.matchedTag.links.map((link, idx) => {
+                      const href = safeHref(link.url)
+                      if (!href) return null
+                      return (
+                        <a
+                          key={`${href}-${idx}`}
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full border border-white/[0.12] bg-[#060608] hover:border-[#d76737]/60 px-2.5 py-1 text-[12px] font-medium text-white/85 transition-colors"
+                        >
+                          <span className="truncate max-w-[160px]">{link.label}</span>
+                          <ExternalLink size={11} className="text-white/50 shrink-0" />
+                        </a>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {loading && !hasLoaded ? (
               <div data-testid="explore-posts-skeleton" className="flex flex-col gap-2.5">
                 {Array.from({ length: 3 }).map((_, i) => (

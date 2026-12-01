@@ -1,8 +1,20 @@
 import type { VisibilityLevel } from './types.ts'
+import {
+  isLikelyHexColor,
+  MAX_TAGS_PER_BATCH,
+  normalizeTagSlug,
+  TAG_SLUG_MAX_LENGTH,
+  TAG_SLUG_MIN_LENGTH,
+} from './tags.ts'
 
 export const MENTION_PATTERN = /(^|[\s([{"«—–-])@([a-zA-Z0-9_.-]{2,32})/g
 export const MENTION_AUTOCOMPLETE_PATTERN = /(^|[\s([{"«—–-])@([\p{L}\p{N}_.-]{0,32})$/u
 export const MAX_MENTIONS_PER_BATCH = 20
+
+export type InlineSegment =
+  | { type: 'text'; value: string }
+  | { type: 'mention'; username: string; key: string; raw: string }
+  | { type: 'tag'; slug: string; key: string; raw: string }
 
 export type MentionSegment =
   | { type: 'text'; value: string }
@@ -147,49 +159,99 @@ export function isValidMentionUsername(raw: string): boolean {
   return /^[a-z0-9_.-]{2,32}$/i.test(clean) && /[a-z0-9_]/i.test(clean)
 }
 
+const INLINE_TOKEN_REGEX =
+  /https?:\/\/[^\s<>"{}|\\^`\[\]]+|(^|[\s([{"«—–-])(?:@([a-zA-Z0-9_.-]{2,32})|#([\p{L}\p{N}_-]{2,32}))/gu
+
 /**
- * Разбирает текст на обычные фрагменты и валидные @username упоминания.
- * Игнорирует email-адреса (mail@gmail.com) и не захватывает конечные знаки препинания (.,!?).
+ * Единый парсер inline-токенов: одновременно без конфликтов разбирает
+ * @username-упоминания и #slug-теги, игнорируя email-адреса, CSS hex-цвета
+ * (#060608, #d76737, #fff, #ffffff) и URL с #anchor.
  */
-export function parseMentionSegments(text: string): MentionSegment[] {
+export function parseInlineSegments(text: string): InlineSegment[] {
   if (!text) return []
-  if (!text.includes('@')) {
+  if (!text.includes('@') && !text.includes('#')) {
     return [{ type: 'text', value: text }]
   }
 
-  const segments: MentionSegment[] = []
-  const regex = new RegExp(MENTION_PATTERN.source, 'g')
+  const segments: InlineSegment[] = []
+  const regex = new RegExp(INLINE_TOKEN_REGEX.source, 'gu')
   let lastIndex = 0
   let match: RegExpExecArray | null
 
   while ((match = regex.exec(text)) !== null) {
     const delimiter = match[1] ?? ''
-    const rawHandle = match[2] ?? ''
-    const trimmedHandle = rawHandle.replace(/[.-]+$/, '')
+    const rawMention = match[2]
+    const rawTag = match[3]
 
-    if (trimmedHandle.length < 2 || !/[a-zA-Z0-9_]/.test(trimmedHandle)) {
-      if (regex.lastIndex <= match.index) {
-        regex.lastIndex = match.index + 1
-      }
+    // Ветка 1: URL (http:// или https://) — целиком сохраняем как обычный текст (включая #anchor и @user в URL)
+    if (rawMention === undefined && rawTag === undefined) {
+      const urlEnd = match.index + match[0].length
+      regex.lastIndex = urlEnd > match.index ? urlEnd : match.index + 1
       continue
     }
 
-    const mentionStart = match.index + delimiter.length
-    if (mentionStart > lastIndex) {
-      segments.push({ type: 'text', value: text.slice(lastIndex, mentionStart) })
+    const tokenStart = match.index + delimiter.length
+
+    if (rawMention !== undefined) {
+      const trimmedHandle = rawMention.replace(/[.-]+$/, '')
+      if (trimmedHandle.length < 2 || !/[a-zA-Z0-9_]/.test(trimmedHandle)) {
+        const nextSkip = tokenStart + 1
+        regex.lastIndex = nextSkip > match.index ? nextSkip : match.index + 1
+        continue
+      }
+
+      if (tokenStart > lastIndex) {
+        segments.push({ type: 'text', value: text.slice(lastIndex, tokenStart) })
+      }
+
+      const raw = `@${trimmedHandle}`
+      segments.push({
+        type: 'mention',
+        username: trimmedHandle,
+        key: trimmedHandle.toLowerCase(),
+        raw,
+      })
+
+      const nextIndex = tokenStart + raw.length
+      lastIndex = nextIndex
+      regex.lastIndex = nextIndex > match.index ? nextIndex : match.index + 1
+      continue
     }
 
-    const raw = `@${trimmedHandle}`
-    segments.push({
-      type: 'mention',
-      username: trimmedHandle,
-      key: trimmedHandle.toLowerCase(),
-      raw,
-    })
+    if (rawTag !== undefined) {
+      const rawEnd = tokenStart + 1 + rawTag.length
+      const nextChar = text[rawEnd] ?? ''
+      const continuesSlugOrPath =
+        nextChar !== '' && (/[\p{L}\p{N}_-]/u.test(nextChar) || nextChar === '/' || nextChar === '@')
 
-    const nextIndex = mentionStart + raw.length
-    lastIndex = nextIndex
-    regex.lastIndex = nextIndex > match.index ? nextIndex : match.index + 1
+      if (
+        continuesSlugOrPath ||
+        rawTag.length < TAG_SLUG_MIN_LENGTH ||
+        rawTag.length > TAG_SLUG_MAX_LENGTH ||
+        !/\p{L}/u.test(rawTag) ||
+        isLikelyHexColor(rawTag)
+      ) {
+        const nextSkip = tokenStart + 1
+        regex.lastIndex = nextSkip > match.index ? nextSkip : match.index + 1
+        continue
+      }
+
+      if (tokenStart > lastIndex) {
+        segments.push({ type: 'text', value: text.slice(lastIndex, tokenStart) })
+      }
+
+      const raw = `#${rawTag}`
+      segments.push({
+        type: 'tag',
+        slug: rawTag,
+        key: normalizeTagSlug(rawTag),
+        raw,
+      })
+
+      const nextIndex = tokenStart + raw.length
+      lastIndex = nextIndex
+      regex.lastIndex = nextIndex > match.index ? nextIndex : match.index + 1
+    }
   }
 
   if (lastIndex < text.length) {
@@ -200,8 +262,7 @@ export function parseMentionSegments(text: string): MentionSegment[] {
     return [{ type: 'text', value: text }]
   }
 
-  // Склеиваем соседние text-сегменты на случай промежуточных пропусков
-  const merged: MentionSegment[] = []
+  const merged: InlineSegment[] = []
   for (const seg of segments) {
     const prev = merged[merged.length - 1]
     if (seg.type === 'text' && prev?.type === 'text') {
@@ -211,6 +272,72 @@ export function parseMentionSegments(text: string): MentionSegment[] {
     }
   }
   return merged
+}
+
+/**
+ * Разбирает текст на обычные фрагменты и валидные @username упоминания.
+ * Делегирует в единый parseInlineSegments, чтобы не дублировать парсер.
+ */
+export function parseMentionSegments(text: string): MentionSegment[] {
+  if (!text) return []
+  if (!text.includes('@')) {
+    return [{ type: 'text', value: text }]
+  }
+
+  const inline = parseInlineSegments(text)
+  const merged: MentionSegment[] = []
+  for (const seg of inline) {
+    if (seg.type === 'mention') {
+      merged.push(seg)
+    } else {
+      const value = seg.type === 'tag' ? seg.raw : seg.value
+      const prev = merged[merged.length - 1]
+      if (prev?.type === 'text') {
+        prev.value += value
+      } else {
+        merged.push({ type: 'text', value })
+      }
+    }
+  }
+  return merged
+}
+
+/**
+ * Извлекает уникальный список #tag слагoв (в нижнем регистре) из одной строки.
+ */
+export function extractTagSlugs(text: string, limit = MAX_TAGS_PER_BATCH): string[] {
+  if (!text || !text.includes('#')) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const seg of parseInlineSegments(text)) {
+    if (seg.type !== 'tag') continue
+    if (seen.has(seg.key)) continue
+    seen.add(seg.key)
+    out.push(seg.key)
+    if (out.length >= limit) break
+  }
+  return out
+}
+
+/**
+ * Извлекает уникальный список #tag слагoв (в нижнем регистре) из массива строк.
+ */
+export function extractTagSlugsFromTexts(
+  texts: Array<string | null | undefined>,
+  limit = MAX_TAGS_PER_BATCH
+): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const t of texts) {
+    if (!t || !t.includes('#')) continue
+    for (const slug of extractTagSlugs(t, limit)) {
+      if (seen.has(slug)) continue
+      seen.add(slug)
+      out.push(slug)
+      if (out.length >= limit) return out
+    }
+  }
+  return out
 }
 
 /**

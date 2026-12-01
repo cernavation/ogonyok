@@ -1082,7 +1082,7 @@ export type ChatThreadState = {
 
 export type OgonekNotification = {
   id: string
-  type: 'friend_request' | 'friend_accepted' | 'missed_call' | 'milestone' | 'message' | 'friend_day' | 'mention' | 'system'
+  type: 'friend_request' | 'friend_accepted' | 'missed_call' | 'milestone' | 'message' | 'friend_day' | 'mention' | 'support_inbox' | 'system'
   title: string
   body: string
   data?: Record<string, any>

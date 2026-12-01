@@ -58,7 +58,41 @@ export const PRIDAY_QUICK_ACTIONS: readonly PridayQuickAction[] = [
 ] as const
 
 export const PRIDAY_SUPPORT_CUSTOM_REPLY =
-  'Принято! Сообщение сохранено и передано в поддержку Winlog 🔥 Ответим здесь, как только разберёмся.'
+  'Спасибо за сообщение! Передали его команде Winlog — скоро посмотрим и обязательно вернёмся с ответом ✊'
+
+export const PRIDAY_AUTO_REPLY_COOLDOWN_MS = 10 * 60 * 1000
+
+/**
+ * Проверяет, нужно ли отправлять автоответ поддержки: не чаще одного раза в 10 минут,
+ * чтобы серия сообщений подряд от одного пользователя не спамила автоответами.
+ */
+export function shouldSendSupportAutoReply(
+  recentRecords: Array<{
+    sender?: string | null
+    authorId?: string | null
+    kind?: string | null
+    actorMeta?: { kind?: string | null } | null
+    created_at?: string | null
+    createdAtISO?: string | null
+  }>,
+  nowMs = Date.now(),
+  windowMs = PRIDAY_AUTO_REPLY_COOLDOWN_MS,
+): boolean {
+  for (const row of recentRecords || []) {
+    const isPriday = row?.sender === 'priday' || row?.authorId === PRIDAY_CHAT_ID
+    const kind = row?.kind || row?.actorMeta?.kind || ''
+    if (!isPriday || kind !== 'support_reply') continue
+    const rawTs = row?.created_at || row?.createdAtISO
+    if (!rawTs) continue
+    const ts = new Date(rawTs).getTime()
+    if (!Number.isFinite(ts)) continue
+    const diff = nowMs - ts
+    if (diff >= -60_000 && diff < windowMs) {
+      return false
+    }
+  }
+  return true
+}
 
 /**
  * Рассчитывает натуральную задержку печатания ответа Priday (1.8-2.5 сек).
@@ -158,8 +192,12 @@ export function mapPridayRecordToChatMessage(row: any): ChatMessage | null {
   const meta =
     row.meta && typeof row.meta === 'object'
       ? row.meta
+      : row.metadata && typeof row.metadata === 'object'
+      ? row.metadata
       : row.data && typeof row.data === 'object'
       ? row.data
+      : row.payload && typeof row.payload === 'object'
+      ? row.payload
       : {}
 
   const kind: NonNullable<ChatMessage['actorMeta']>['kind'] =

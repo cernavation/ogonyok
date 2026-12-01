@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import {
   User,
+  Hash,
   Palette,
   ShieldCheck,
   Bell,
@@ -14,6 +15,7 @@ import {
 
 export type SettingsSection =
   | 'profile'
+  | 'tags'
   | 'appearance'
   | 'privacy'
   | 'notifications'
@@ -37,6 +39,12 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     label: 'Профиль',
     hint: 'Имя, @ник, страна и город, фото и темп дней',
     icon: User,
+  },
+  {
+    id: 'tags',
+    label: 'Теги и проекты',
+    hint: 'Умные #-теги, логотипы, ссылки и карточки проектов',
+    icon: Hash,
   },
   {
     id: 'appearance',

@@ -182,6 +182,7 @@ import {
   mapOfficialBroadcastToChatMessage,
   mapPridayRecordToChatMessage,
   matchPridayQuickAction,
+  shouldSendSupportAutoReply,
 } from './priday-system-chat'
 import type {
   ChatGroupMeta,
@@ -2680,9 +2681,14 @@ export function useOgonekStore() {
         }
       })
       try {
+        const sb = getSupabase()
+        const token = sb ? (await sb.auth.getSession())?.data?.session?.access_token : null
         await fetch('/api/notifications', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
           body: JSON.stringify({ notification_ids: [id] }),
         })
       } catch {}
@@ -2698,9 +2704,14 @@ export function useOgonekStore() {
         unreadNotificationsCount: 0,
       }))
       try {
+        const sb = getSupabase()
+        const token = sb ? (await sb.auth.getSession())?.data?.session?.access_token : null
         await fetch('/api/notifications', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
           body: JSON.stringify({ mark_all_read: true }),
         })
       } catch {}
@@ -5771,6 +5782,12 @@ export function useOgonekStore() {
         const matchedAction = matchPridayQuickAction(clean)
         const replyText = matchedAction ? matchedAction.replyText : PRIDAY_SUPPORT_CUSTOM_REPLY
         const isSupport = !matchedAction || Boolean(matchedAction.isSupport)
+        const existingPridayMsgs = threadOf(
+          ensurePridayThreadInThreads(getSnapshot().chatThreads),
+          PRIDAY_CHAT_ID
+        ).messages
+        const isCannedAction = Boolean(matchedAction && !matchedAction.isSupport)
+        const allowAutoReply = isCannedAction || shouldSendSupportAutoReply(existingPridayMsgs)
 
         updateStore((prev) => {
           const threads = ensurePridayThreadInThreads(prev.chatThreads)
@@ -5792,8 +5809,50 @@ export function useOgonekStore() {
           }
         }, true)
 
+        const appendBotReply = (finalReplyText: string) => {
+          const replyCreatedAt = new Date().toISOString()
+          const readFloor = new Date(Date.now() + 20).toISOString()
+          const botReply = makeChatMessage({
+            authorId: PRIDAY_CHAT_ID,
+            text: finalReplyText,
+            createdAtISO: replyCreatedAt,
+            read: true,
+            status: 'read',
+            actorMeta: { kind: isSupport ? 'support_reply' : 'canned' },
+          })
+
+          updateStore((prev) => {
+            const threads = ensurePridayThreadInThreads(prev.chatThreads)
+            const pridayThread = threadOf(threads, PRIDAY_CHAT_ID)
+            const nextThreads: ChatThreads = {
+              ...threads,
+              [PRIDAY_CHAT_ID]: {
+                ...pridayThread,
+                readAtISO: readFloor,
+                peerMeta: { ...PRIDAY_THREAD_PEER_META },
+                messages: [...pridayThread.messages, botReply],
+              },
+            }
+            return {
+              ...prev,
+              unreadChatCount: totalUnread(nextThreads),
+              chatThreads: nextThreads,
+            }
+          }, true)
+        }
+
         const currentUserId = getSnapshot().auth?.activeAccountId
-        if (currentUserId && !currentUserId.startsWith('anon-') && !currentUserId.startsWith('acct-guest')) {
+        const isSignedInRealUser = Boolean(
+          currentUserId && !currentUserId.startsWith('anon-') && !currentUserId.startsWith('acct-guest')
+        )
+
+        const delayMs = computePridayTypingDelayMs(replyText)
+        if (allowAutoReply && typeof window !== 'undefined') {
+          setPridayTypingDelta(1)
+        }
+
+        if (isSignedInRealUser && currentUserId) {
+          const startedAt = Date.now()
           void savePridaySupportExchangeDb({
             userId: currentUserId,
             text: clean,
@@ -5805,45 +5864,32 @@ export function useOgonekStore() {
             mediaUrl: extra?.media?.url ?? null,
             attachments: mediaAttachments,
             attachment: attachment ?? null,
+          }).then((saveRes) => {
+            if (typeof window === 'undefined') {
+              if (allowAutoReply) setPridayTypingDelta(-1)
+              return
+            }
+            const shouldRenderReply =
+              isCannedAction || (saveRes.autoReplied !== false && allowAutoReply)
+            if (!shouldRenderReply) {
+              if (allowAutoReply) setPridayTypingDelta(-1)
+              return
+            }
+            const elapsed = Date.now() - startedAt
+            const waitMs = Math.max(350, delayMs - elapsed)
+            window.setTimeout(() => {
+              if (allowAutoReply) {
+                setPridayTypingDelta(-1)
+              }
+              appendBotReply(saveRes.replyText || replyText)
+            }, waitMs)
           })
-        }
-
-        const delayMs = computePridayTypingDelayMs(replyText)
-        setPridayTypingDelta(1)
-        if (typeof window !== 'undefined') {
+        } else if (allowAutoReply && typeof window !== 'undefined') {
           window.setTimeout(() => {
             setPridayTypingDelta(-1)
-            const replyCreatedAt = new Date().toISOString()
-            const readFloor = new Date(Date.now() + 20).toISOString()
-            const botReply = makeChatMessage({
-              authorId: PRIDAY_CHAT_ID,
-              text: replyText,
-              createdAtISO: replyCreatedAt,
-              read: true,
-              status: 'read',
-              actorMeta: { kind: isSupport ? 'support_reply' : 'canned' },
-            })
-
-            updateStore((prev) => {
-              const threads = ensurePridayThreadInThreads(prev.chatThreads)
-              const pridayThread = threadOf(threads, PRIDAY_CHAT_ID)
-              const nextThreads: ChatThreads = {
-                ...threads,
-                [PRIDAY_CHAT_ID]: {
-                  ...pridayThread,
-                  readAtISO: readFloor,
-                  peerMeta: { ...PRIDAY_THREAD_PEER_META },
-                  messages: [...pridayThread.messages, botReply],
-                },
-              }
-              return {
-                ...prev,
-                unreadChatCount: totalUnread(nextThreads),
-                chatThreads: nextThreads,
-              }
-            }, true)
+            appendBotReply(replyText)
           }, delayMs)
-        } else {
+        } else if (allowAutoReply) {
           setPridayTypingDelta(-1)
         }
 

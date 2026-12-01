@@ -31,6 +31,10 @@ export type InitialAppRoute = {
   highlightDay?: number | null
   authorId?: string | null
   storyId?: string | null
+  exploreQuery?: string | null
+  exploreTab?: 'people' | 'posts' | null
+  settingsSection?: string | null
+  messagesTab?: string | null
   toast?: string | null
   wizard?: boolean
   tour?: boolean
@@ -148,6 +152,7 @@ export function buildChatUrl(
   options?: {
     username?: string | null
     toast?: string | null
+    tab?: string | null
   }
 ): string {
   let base: string = ROUTE_PATHS.messages
@@ -173,10 +178,51 @@ export function buildChatUrl(
     }
   }
 
-  if (options?.toast) {
-    return `${base}?toast=${encodeURIComponent(options.toast)}`
+  const params = new URLSearchParams()
+  if (options?.tab) {
+    params.set('tab', options.tab)
   }
-  return base
+  if (options?.toast) {
+    params.set('toast', options.toast)
+  }
+  const qs = params.toString()
+  return qs ? `${base}?${qs}` : base
+}
+
+export function buildExploreUrl(options?: {
+  q?: string | null
+  tab?: 'people' | 'posts' | null
+  toast?: string | null
+}): string {
+  const params = new URLSearchParams()
+  const cleanQ = typeof options?.q === 'string' ? options.q.trim() : ''
+  if (cleanQ) {
+    params.set('q', cleanQ)
+  }
+  if (options?.tab === 'posts' || options?.tab === 'people') {
+    params.set('tab', options.tab)
+  }
+  if (options?.toast) {
+    params.set('toast', options.toast)
+  }
+  const qs = params.toString()
+  return qs ? `${ROUTE_PATHS.explore}?${qs}` : ROUTE_PATHS.explore
+}
+
+export function buildSettingsUrl(options?: {
+  section?: string | null
+  toast?: string | null
+}): string {
+  const params = new URLSearchParams()
+  const cleanSection = typeof options?.section === 'string' ? options.section.trim() : ''
+  if (cleanSection) {
+    params.set('section', cleanSection)
+  }
+  if (options?.toast) {
+    params.set('toast', options.toast)
+  }
+  const qs = params.toString()
+  return qs ? `${ROUTE_PATHS.settings}?${qs}` : ROUTE_PATHS.settings
 }
 
 export function buildGroupChatUrl(groupId: string, toast?: string | null): string {
@@ -234,6 +280,10 @@ export function buildAppPath(
     highlightDay?: number | null
     authorId?: string | null
     storyId?: string | null
+    exploreQuery?: string | null
+    exploreTab?: 'people' | 'posts' | null
+    settingsSection?: string | null
+    messagesTab?: string | null
     toast?: string | null
     wizard?: boolean
     tour?: boolean
@@ -251,11 +301,16 @@ export function buildAppPath(
         tour: options?.tour,
       })
     case 'explore':
-      return ROUTE_PATHS.explore
+      return buildExploreUrl({
+        q: options?.exploreQuery,
+        tab: options?.exploreTab,
+        toast: options?.toast,
+      })
     case 'messages':
       return buildChatUrl(options?.chatId, {
         username: options?.username,
         toast: options?.toast,
+        tab: options?.messagesTab,
       })
     case 'profile':
       return buildProfilePath(options?.targetUserId, {
@@ -273,7 +328,10 @@ export function buildAppPath(
     case 'intentions':
       return ROUTE_PATHS.intents
     case 'settings':
-      return ROUTE_PATHS.settings
+      return buildSettingsUrl({
+        section: options?.settingsSection,
+        toast: options?.toast,
+      })
     case 'landing':
       return ROUTE_PATHS.landing
     default:
@@ -387,12 +445,23 @@ export function parseAppRoute(pathname: string, search = ''): ParsedAppRoute {
   }
 
   if (cleanPath === '/explore') {
+    const rawQ = params.get('q')
+    const exploreQuery = rawQ && rawQ.trim() ? rawQ.trim() : null
+    const rawTab = params.get('tab')
+    const exploreTab: 'people' | 'posts' | null =
+      rawTab === 'posts' || rawTab === 'people'
+        ? rawTab
+        : exploreQuery?.startsWith('#')
+          ? 'posts'
+          : null
     return {
       isAppRoute: true,
       isLegacy: false,
       view: 'explore',
+      exploreQuery,
+      exploreTab,
       toast,
-      canonicalUrl: ROUTE_PATHS.explore,
+      canonicalUrl: buildExploreUrl({ q: exploreQuery, tab: exploreTab, toast }),
     }
   }
 
@@ -424,13 +493,16 @@ export function parseAppRoute(pathname: string, search = ''): ParsedAppRoute {
   if (cleanPath.startsWith('/messages/')) {
     const rawSlug = cleanPath.slice('/messages/'.length)
     const chatId = normalizeChatIdFromSlug(rawSlug)
+    const rawMsgTab = params.get('tab')
+    const messagesTab = rawMsgTab === 'inbox' ? 'inbox' : null
     return {
       isAppRoute: true,
       isLegacy: false,
       view: 'messages',
       chatId,
+      messagesTab,
       toast,
-      canonicalUrl: buildChatUrl(chatId, { toast }),
+      canonicalUrl: buildChatUrl(chatId, { toast, tab: messagesTab }),
     }
   }
 
@@ -474,7 +546,16 @@ export function parseAppRoute(pathname: string, search = ''): ParsedAppRoute {
     return { isAppRoute: true, isLegacy: false, view: 'intentions', toast, canonicalUrl: ROUTE_PATHS.intents }
   }
   if (cleanPath === '/settings') {
-    return { isAppRoute: true, isLegacy: false, view: 'settings', toast, canonicalUrl: ROUTE_PATHS.settings }
+    const rawSection = params.get('section')
+    const settingsSection = rawSection && rawSection.trim() ? rawSection.trim() : null
+    return {
+      isAppRoute: true,
+      isLegacy: false,
+      view: 'settings',
+      settingsSection,
+      toast,
+      canonicalUrl: buildSettingsUrl({ section: settingsSection, toast }),
+    }
   }
 
   // 2. Legacy /chats и /chats/[id]

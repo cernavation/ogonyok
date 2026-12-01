@@ -15,6 +15,7 @@ import {
   HelpCircle,
   Home,
   Image as ImageIcon,
+  Inbox,
   Megaphone,
   MoreVertical,
   Paperclip,
@@ -33,7 +34,8 @@ import {
   Zap,
 } from 'lucide-react'
 import { useOgonekStore, usePridayTyping } from '@/lib/ogonek/use-ogonek-store'
-import { getFriend } from '@/lib/ogonek/friends'
+import { getFriend, registerFriendProfile } from '@/lib/ogonek/friends'
+import { getInitials } from '@/lib/ogonek/initials'
 import { usePresenceSnapshot, useUserPresenceStatus } from '@/lib/supabase/presence'
 import {
   chatDayKey,
@@ -92,6 +94,8 @@ import { FriendDetailModal } from '../friend-detail-modal'
 import { GroupManagementModal } from './group-management-modal'
 import { ChatMuteModal } from './chat-mute-modal'
 import { ChatScheduledMessagesModal } from './chat-scheduled-messages-modal'
+import { ChatMediaLightbox } from './chat-media-lightbox'
+import { FounderSupportInbox } from './founder-support-inbox'
 import {
   uploadChatMedia,
   extractFirstUrl,
@@ -134,6 +138,7 @@ export function MessengerChatPane({
     currentUser,
     sendChatMessage,
     sendOfficialBroadcast,
+    startChatWithFriend,
     receiveIncomingChatMessage,
     updateIncomingChatMessage,
     removeDeletedChatMessage,
@@ -210,7 +215,18 @@ export function MessengerChatPane({
   const [isDraggingOver, setIsDraggingOver] = useState(false)
   const [typingName, setTypingName] = useState<string | null>(null)
   const isPridayTyping = usePridayTyping()
-  const [pridayComposerMode, setPridayComposerMode] = useState<'support' | 'broadcast'>('support')
+  const [pridayComposerMode, setPridayComposerMode] = useState<'support' | 'inbox' | 'broadcast'>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        if (new URLSearchParams(window.location.search).get('tab') === 'inbox') {
+          return 'inbox'
+        }
+      } catch {}
+    }
+    return 'support'
+  })
+  const [founderInboxUnread, setFounderInboxUnread] = useState<number>(0)
+  const [inboxPhotoUrl, setInboxPhotoUrl] = useState<string | null>(null)
   const [broadcastTotalUsers, setBroadcastTotalUsers] = useState<number | null>(null)
   const [broadcastConfirmOpen, setBroadcastConfirmOpen] = useState(false)
   const [broadcastSending, setBroadcastSending] = useState(false)
@@ -255,6 +271,49 @@ export function MessengerChatPane({
   const isPriday = friendId ? isPridayChat(friendId) : false
   const isFounder = isFounderUser(state.profile?.username || currentUser?.username)
   const isBroadcastMode = isPriday && isFounder && pridayComposerMode === 'broadcast'
+  const isInboxMode = isPriday && isFounder && pridayComposerMode === 'inbox'
+
+  useEffect(() => {
+    if (!isPriday || !isFounder) return
+    let cancelled = false
+    const checkInitialTabAndUnread = async () => {
+      if (typeof window !== 'undefined') {
+        try {
+          if (new URLSearchParams(window.location.search).get('tab') === 'inbox') {
+            setPridayComposerMode('inbox')
+          }
+        } catch {}
+      }
+      try {
+        const sb = getSupabase()
+        const token = sb ? (await sb.auth.getSession())?.data?.session?.access_token : null
+        if (!token) return
+        const res = await fetch('/api/admin/support-inbox', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        })
+        const json = await res.json().catch(() => null)
+        if (!cancelled && json?.ok) {
+          setFounderInboxUnread(Number(json.totalUnread || 0))
+        }
+      } catch {}
+    }
+    void checkInitialTabAndUnread()
+
+    const onOpenInbox = () => {
+      setPridayComposerMode('inbox')
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('winlog:open-founder-inbox', onOpenInbox)
+    }
+    return () => {
+      cancelled = true
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('winlog:open-founder-inbox', onOpenInbox)
+      }
+    }
+  }, [isPriday, isFounder, friendId])
   const friend = targetPeerId && !isGroup && !isSaved && !isPriday ? getFriend(targetPeerId) : null
   const cachedPeerProfile =
     targetPeerId && !friend && !isGroup && !isSaved && !isPriday ? getCachedProfileSync(targetPeerId) : null
@@ -1358,6 +1417,55 @@ export function MessengerChatPane({
         ref={bodyRef}
         onScroll={handleScroll}
       >
+        {isInboxMode ? (
+          <FounderSupportInbox
+            onUnreadChange={setFounderInboxUnread}
+            onOpenPhoto={(url) => setInboxPhotoUrl(url)}
+            onNotify={onNotify}
+            soundEnabled={soundEnabled}
+            onOpenDirectChat={(u) => {
+              registerFriendProfile({
+                id: u.id,
+                name: u.displayName || `@${u.username}`,
+                username: u.username,
+                initials: getInitials(u.displayName, u.username),
+                avatarUrl: u.avatar,
+                avatarColor: u.avatarColor || '#d76737',
+                bio: '',
+                city: '',
+                streak: u.streak || 0,
+                together: 0,
+                mutual: 0,
+                verified: Boolean(u.verified),
+                lastActive: 'недавно',
+                presence: 'offline',
+              })
+              startChatWithFriend(u.id, {
+                name: u.displayName || `@${u.username}`,
+                username: u.username,
+                avatarUrl: u.avatar || undefined,
+                avatarColor: u.avatarColor || '#d76737',
+                verified: Boolean(u.verified),
+              })
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('winlog:select-chat-thread', {
+                    detail: { chatId: u.id, username: u.username },
+                  })
+                )
+                window.dispatchEvent(
+                  new CustomEvent('ogonek:navigate-view', {
+                    detail: {
+                      view: 'messages',
+                      chatId: u.id,
+                      username: u.username,
+                    },
+                  })
+                )
+              }
+            }}
+          />
+        ) : (
         <div className="w-full max-w-[820px] mx-auto flex flex-col justify-end min-h-full">
           {/* Подгрузка более ранней истории */}
           {totalMessagesCount > visibleCount && (
@@ -1500,6 +1608,7 @@ export function MessengerChatPane({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Кнопка прокрутки вниз */}
@@ -1686,21 +1795,22 @@ export function MessengerChatPane({
             </div>
           )}
 
-          {/* Панель основателя @cernavation: переключение «Поддержка / тест» ↔ «Рассылка всем пользователям» */}
+          {/* Панель основателя @cernavation: переключение «Поддержка» ↔ «Входящие» ↔ «Рассылка» */}
           {isPriday && isFounder && (
             <div
-              className="mb-1.5 md:mb-2 flex items-center justify-between gap-2 rounded-xl md:rounded-2xl md:flex-wrap border border-white/[0.12] bg-[#060608] px-2.5 py-1.5 md:px-3 md:py-2"
+              className="mb-1.5 md:mb-2 flex items-center justify-between gap-1.5 md:gap-2 rounded-xl md:rounded-2xl flex-wrap border border-white/[0.12] bg-[#060608] px-2 py-1.5 md:px-3 md:py-2"
               data-testid="founder-broadcast-switcher"
             >
-              <div className="flex items-center gap-1 md:gap-1.5 md:flex-wrap min-w-0">
+              <div className="flex items-center gap-1 md:gap-1.5 flex-wrap min-w-0">
                 <button
                   type="button"
+                  data-testid="founder-support-tab"
                   onClick={() => {
                     playClick(soundEnabled)
                     setPridayComposerMode('support')
                     setBroadcastConfirmOpen(false)
                   }}
-                  className={`h-7 md:h-8 rounded-lg md:rounded-xl px-2.5 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`h-7 md:h-8 rounded-lg md:rounded-xl px-2.5 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                     pridayComposerMode === 'support'
                       ? 'bg-white text-black'
                       : 'bg-white/[0.06] text-white/70 hover:bg-white/[0.12] hover:text-white'
@@ -1711,11 +1821,41 @@ export function MessengerChatPane({
                 </button>
                 <button
                   type="button"
+                  data-testid="founder-inbox-tab"
+                  onClick={() => {
+                    playClick(soundEnabled)
+                    setPridayComposerMode('inbox')
+                    setBroadcastConfirmOpen(false)
+                  }}
+                  className={`inline-flex h-7 md:h-8 items-center gap-1.5 rounded-lg md:rounded-xl px-2.5 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    pridayComposerMode === 'inbox'
+                      ? 'bg-[#d76737] text-black'
+                      : 'border border-white/[0.12] bg-white/[0.04] text-white/80 hover:bg-white/[0.1] hover:text-white'
+                  }`}
+                >
+                  <Inbox size={13} />
+                  <span>Входящие</span>
+                  {founderInboxUnread > 0 && (
+                    <span
+                      data-testid="founder-inbox-unread"
+                      className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold tabular-nums leading-none ${
+                        pridayComposerMode === 'inbox'
+                          ? 'bg-black text-[#d76737]'
+                          : 'bg-[#d76737] text-black'
+                      }`}
+                    >
+                      {founderInboxUnread > 99 ? '99+' : founderInboxUnread}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="founder-broadcast-tab"
                   onClick={() => {
                     playClick(soundEnabled)
                     setPridayComposerMode('broadcast')
                   }}
-                  className={`inline-flex h-7 md:h-8 items-center gap-1.5 rounded-lg md:rounded-xl px-2.5 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`inline-flex h-7 md:h-8 items-center gap-1.5 rounded-lg md:rounded-xl px-2.5 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                     pridayComposerMode === 'broadcast'
                       ? 'bg-[#d76737] text-black'
                       : 'border border-white/[0.12] bg-white/[0.04] text-white/80 hover:bg-white/[0.1] hover:text-white'
@@ -1760,19 +1900,21 @@ export function MessengerChatPane({
                 <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/75">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      isBroadcastMode ? 'bg-[#d76737]' : 'bg-white/40'
+                      isBroadcastMode || isInboxMode ? 'bg-[#d76737]' : 'bg-white/40'
                     }`}
                   />
                   {isBroadcastMode
                     ? `Рассылка на ${broadcastTotalUsers ?? '…'} аккаунтов`
-                    : 'Личный тест / поддержка'}
+                    : isInboxMode
+                      ? 'Входящие от пользователей'
+                      : 'Личный тест / поддержка'}
                 </span>
               </div>
             </div>
           )}
 
           {/* Интерактивные кнопки-чипсы для официального системного чата Winlog (на десктопе — инлайн, на мобиле — под кнопкой «?») */}
-          {isPriday && !isBroadcastMode && (
+          {isPriday && !isBroadcastMode && !isInboxMode && (
             <div className="hidden md:flex flex-wrap items-center gap-1.5 py-1">
               {PRIDAY_QUICK_ACTIONS.map((action) => (
                 <button
@@ -1814,7 +1956,7 @@ export function MessengerChatPane({
           )}
 
           {/* Строка ввода или блокировка по приватности */}
-          {!dmPermission.allowed ? (
+          {!isInboxMode && (!dmPermission.allowed ? (
             <div className="w-full py-2.5 px-4 rounded-2xl bg-[#060608] border border-white/[0.12] text-xs text-white/80 font-medium flex items-center justify-between gap-3 select-none shadow-sm">
               <span className="truncate">
                 {dmPermission.blocked
@@ -2208,7 +2350,7 @@ export function MessengerChatPane({
                 </div>
               </div>
             </div>
-          )}
+          ))}
         </div>
       </div>
 
@@ -2534,6 +2676,13 @@ export function MessengerChatPane({
           onOpenDirectChat={() => setRequestModalOpen(false)}
           onNotify={onNotify}
           soundEnabled={soundEnabled}
+        />
+      )}
+
+      {inboxPhotoUrl && (
+        <ChatMediaLightbox
+          imageUrl={inboxPhotoUrl}
+          onClose={() => setInboxPhotoUrl(null)}
         />
       )}
     </div>

@@ -1,7 +1,7 @@
 'use client'
 
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ArrowRight, MessageCircle } from 'lucide-react'
+import { ArrowRight, ExternalLink, Lock, MapPin, MessageCircle, Sparkles } from 'lucide-react'
 import {
   Fragment,
   useCallback,
@@ -16,8 +16,10 @@ import {
 import { createPortal } from 'react-dom'
 import { VerifiedBadge } from '@/components/ogonek/ui/verified-badge'
 import { getInitials } from '@/lib/ogonek/initials'
+import { safeHref } from '@/lib/ogonek/safe-url'
+import type { WinlogTag } from '@/lib/ogonek/tags'
 import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
-import type { MentionProfile, MentionSegment } from '@/lib/ogonek/mentions'
+import type { InlineSegment, MentionProfile } from '@/lib/ogonek/mentions'
 import { cn } from '@/lib/utils'
 
 const DEFAULT_AVATAR_SIZE = 19
@@ -45,12 +47,14 @@ type CardPosition = {
 
 type ActiveEntry = {
   triggerKey: string
-  profileKey: string
+  kind: 'mention' | 'tag'
+  key: string
 }
 
 export type InlineMentionProps = {
-  segments: MentionSegment[]
+  segments: InlineSegment[]
   profilesByKey: Record<string, MentionProfile>
+  tagsByKey?: Record<string, WinlogTag | null | undefined>
   currentUserId?: string | null
   currentUsername?: string | null
   avatarSize?: number
@@ -58,6 +62,7 @@ export type InlineMentionProps = {
   highlightQuery?: string
   onOpenProfile?: (profile: MentionProfile) => void
   onMessage?: (profile: MentionProfile) => void
+  onOpenTagExplore?: (slug: string, tag?: WinlogTag | null) => void
   onOpenChange?: (key: string | null) => void
 }
 
@@ -287,9 +292,184 @@ function MentionProfileCard({
   )
 }
 
+export function TagAvatar({
+  src,
+  displayName,
+  size,
+  className = '',
+}: {
+  src: string | null
+  displayName?: string
+  size: number
+  className?: string
+}) {
+  const resolved = usePhotoUrl(src)
+  const effectiveSrc =
+    resolved ||
+    (src &&
+    (src.startsWith('http://') ||
+      src.startsWith('https://') ||
+      src.startsWith('data:') ||
+      src.startsWith('blob:') ||
+      src.startsWith('/'))
+      ? src
+      : null)
+
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    setFailed(false)
+  }, [effectiveSrc])
+
+  const fontSize = Math.max(10, Math.round(size * 0.56))
+
+  if (effectiveSrc && !failed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        alt={displayName || ''}
+        src={effectiveSrc}
+        width={size}
+        height={size}
+        onError={() => setFailed(true)}
+        className={cn('shrink-0 rounded-full object-cover bg-[#18181f]', className)}
+        style={{ width: size, height: size }}
+      />
+    )
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center rounded-full bg-[#18181f] font-bold text-[#d76737] select-none',
+        className
+      )}
+      style={{ width: size, height: size, fontSize }}
+    >
+      #
+    </span>
+  )
+}
+
+export function TagProjectCard({
+  cardId,
+  tag,
+  onOpenExplore,
+}: {
+  cardId: string
+  tag: WinlogTag
+  onOpenExplore?: (tag: WinlogTag) => void
+}) {
+  const safeLinks = (tag.links || [])
+    .map((l) => ({
+      label: l.label,
+      href: safeHref(l.url),
+    }))
+    .filter((l): l is { label: string; href: string } => Boolean(l.href))
+
+  const badgeLabel = !tag.isPublic
+    ? 'Личный'
+    : tag.usageScope === 'everyone'
+      ? 'Общий тег'
+      : tag.ownerUsername
+        ? `@${tag.ownerUsername}`
+        : 'Проект'
+
+  return (
+    <div
+      id={cardId}
+      role="dialog"
+      aria-label={`Тег ${tag.displayName}`}
+      data-testid="tag-project-card"
+      className="rounded-2xl border border-white/[0.14] bg-[#0d0d11] p-4 text-left text-white shadow-[0_2px_6px_rgba(0,0,0,0.5),0_20px_48px_-12px_rgba(0,0,0,0.92)]"
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <TagAvatar
+          src={tag.avatarUrl}
+          displayName={tag.displayName}
+          size={42}
+          className="ring-1 ring-white/15 shrink-0"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <p className="truncate font-semibold text-[15px] leading-tight text-white">
+              {tag.displayName}
+            </p>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-white/75">
+              {!tag.isPublic ? (
+                <Lock size={10} className="text-white/55" aria-hidden="true" />
+              ) : (
+                <Sparkles size={10} className="text-[#d76737]" aria-hidden="true" />
+              )}
+              <span className="truncate max-w-[92px]">{badgeLabel}</span>
+            </span>
+          </div>
+          <p className="truncate text-[13px] text-white/50 mt-0.5">
+            #{tag.slug}
+          </p>
+        </div>
+      </div>
+
+      {tag.location?.trim() && (
+        <div className="mt-2.5 flex items-center gap-1.5 text-[12px] text-white/55">
+          <MapPin size={12} className="shrink-0 text-white/45" aria-hidden="true" />
+          <span className="truncate">{tag.location.trim()}</span>
+        </div>
+      )}
+
+      {tag.description?.trim() && (
+        <p className="mt-2.5 text-[13px] leading-[1.45] text-white/80 line-clamp-3 break-words">
+          {tag.description.trim()}
+        </p>
+      )}
+
+      {safeLinks.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {safeLinks.map((link, idx) => (
+            <a
+              key={`${link.href}-${idx}`}
+              href={link.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.05] hover:bg-white/[0.1] hover:border-[#d76737]/50 px-2.5 py-1 text-[12px] font-medium text-white/85 transition-colors"
+            >
+              <span className="truncate max-w-[140px]">{link.label}</span>
+              <ExternalLink size={11} className="shrink-0 text-white/50" aria-hidden="true" />
+            </a>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-3.5 flex items-center">
+        <button
+          type="button"
+          data-testid="tag-card-explore"
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenExplore?.(tag)
+          }}
+          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black font-medium text-[13px] px-3.5 py-2 min-h-[36px] transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <span>
+            Записи по #{tag.slug}
+            {typeof tag.postsCount === 'number' && tag.postsCount > 0
+              ? ` · ${tag.postsCount}`
+              : ''}
+          </span>
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function InlineMention({
   segments,
   profilesByKey,
+  tagsByKey = {},
   currentUserId = null,
   currentUsername = null,
   avatarSize = DEFAULT_AVATAR_SIZE,
@@ -297,6 +477,7 @@ export function InlineMention({
   highlightQuery,
   onOpenProfile,
   onMessage,
+  onOpenTagExplore,
   onOpenChange,
 }: InlineMentionProps) {
   const shouldReduceMotion = Boolean(useReducedMotion())
@@ -331,7 +512,7 @@ export function InlineMention({
   const commitActive = useCallback(
     (next: ActiveEntry | null) => {
       setActiveEntry(next)
-      onOpenChange?.(next?.profileKey ?? null)
+      onOpenChange?.(next?.key ?? null)
     },
     [onOpenChange]
   )
@@ -495,7 +676,11 @@ export function InlineMention({
     }
   }
 
-  const activeProfile = activeEntry ? profilesByKey[activeEntry.profileKey] : undefined
+  const activeProfile =
+    activeEntry?.kind === 'mention' ? profilesByKey[activeEntry.key] : undefined
+  const activeTag =
+    activeEntry?.kind === 'tag' ? tagsByKey?.[activeEntry.key] ?? undefined : undefined
+  const hasPopoverTarget = Boolean(activeProfile || activeTag)
   const estimatedHeight = cardHeight > 0 ? cardHeight : 210
   const requiredSpace = estimatedHeight + EDGE_PADDING_PX
   const flipUp = Boolean(
@@ -527,6 +712,107 @@ export function InlineMention({
           )
         }
 
+        if (segment.type === 'tag') {
+          const tag = tagsByKey?.[segment.key]
+          if (!tag) {
+            // Unregistered or invisible #word -> clean muted accent button linking to Explore #word
+            return (
+              <button
+                key={`seg-tag-raw-${index}-${segment.key}`}
+                type="button"
+                data-testid={`tag-unregistered-${segment.key}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpenTagExplore?.(segment.slug, null)
+                }}
+                className="inline cursor-pointer font-medium text-[#d76737]/90 hover:text-[#d76737] hover:underline decoration-[#d76737]/50 underline-offset-2 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d76737]"
+              >
+                {renderHighlightedText(segment.raw, highlightQuery)}
+              </button>
+            )
+          }
+
+          const triggerKey = `${instanceId}-tag-${index}-${segment.key}`
+          const isOpen =
+            activeEntry?.triggerKey === triggerKey && activeEntry.kind === 'tag'
+          const cardId = `inline-tag-${triggerKey}`
+
+          return (
+            <button
+              key={triggerKey}
+              type="button"
+              aria-controls={cardId}
+              aria-expanded={isOpen}
+              data-testid={`tag-trigger-${segment.key}`}
+              data-tag-open={isOpen ? 'true' : 'false'}
+              className={cn(
+                'group mx-[0.12em] inline-flex cursor-pointer items-center gap-[0.32em] rounded-[0.3em] align-middle font-medium text-inherit outline-none',
+                'focus-visible:ring-2 focus-visible:ring-[#d76737] focus-visible:ring-offset-2 focus-visible:ring-offset-[#060608]'
+              )}
+              onPointerDown={(e) => {
+                lastPointerTypeRef.current = e.pointerType || 'mouse'
+              }}
+              onClick={(e) => {
+                e.stopPropagation()
+                if (!isOpen) {
+                  open({ triggerKey, kind: 'tag', key: segment.key }, false)
+                  return
+                }
+                if (
+                  openedByHoverAtRef.current > 0 &&
+                  Date.now() - openedByHoverAtRef.current < 350
+                ) {
+                  openedByHoverAtRef.current = 0
+                  return
+                }
+                close()
+              }}
+              onFocus={(event) =>
+                handleTriggerFocus(event, { triggerKey, kind: 'tag', key: segment.key })
+              }
+              onMouseEnter={() => {
+                if (isHoverDevice && lastPointerTypeRef.current !== 'touch') {
+                  open({ triggerKey, kind: 'tag', key: segment.key }, true)
+                }
+              }}
+              onMouseLeave={() => {
+                if (isHoverDevice && lastPointerTypeRef.current !== 'touch') {
+                  scheduleClose()
+                }
+              }}
+              ref={(node) => {
+                if (node) {
+                  triggerRefs.current.set(triggerKey, node)
+                } else {
+                  triggerRefs.current.delete(triggerKey)
+                }
+              }}
+            >
+              <TagAvatar
+                src={tag.avatarUrl}
+                displayName={tag.displayName}
+                size={avatarSize}
+                className={cn(
+                  'ring-1 transition-[box-shadow] duration-150 ease-out',
+                  isOpen
+                    ? 'ring-[#d76737]/70'
+                    : 'ring-white/15 group-hover:ring-[#d76737]/70'
+                )}
+              />
+              <span
+                className={cn(
+                  'border-b-[1.5px] pb-[0.06em] leading-none transition-colors duration-150 ease-out',
+                  isOpen
+                    ? 'border-[#d76737]'
+                    : 'border-white/25 group-hover:border-[#d76737]/80'
+                )}
+              >
+                {tag.displayName}
+              </span>
+            </button>
+          )
+        }
+
         const profile = profilesByKey[segment.key]
         if (!profile) {
           return (
@@ -537,7 +823,8 @@ export function InlineMention({
         }
 
         const triggerKey = `${instanceId}-${index}-${segment.key}`
-        const isOpen = activeEntry?.triggerKey === triggerKey
+        const isOpen =
+          activeEntry?.triggerKey === triggerKey && activeEntry.kind === 'mention'
         const cardId = `inline-mention-${triggerKey}`
         const displayName = profile.name?.trim() || `@${profile.username}`
 
@@ -559,7 +846,7 @@ export function InlineMention({
             onClick={(e) => {
               e.stopPropagation()
               if (!isOpen) {
-                open({ triggerKey, profileKey: segment.key }, false)
+                open({ triggerKey, kind: 'mention', key: segment.key }, false)
                 return
               }
               // Если наведение только что открыло карточку (< 350мс назад), не схлопываем её первым кликом
@@ -573,11 +860,11 @@ export function InlineMention({
               close()
             }}
             onFocus={(event) =>
-              handleTriggerFocus(event, { triggerKey, profileKey: segment.key })
+              handleTriggerFocus(event, { triggerKey, kind: 'mention', key: segment.key })
             }
             onMouseEnter={() => {
               if (isHoverDevice && lastPointerTypeRef.current !== 'touch') {
-                open({ triggerKey, profileKey: segment.key }, true)
+                open({ triggerKey, kind: 'mention', key: segment.key }, true)
               }
             }}
             onMouseLeave={() => {
@@ -622,7 +909,7 @@ export function InlineMention({
       {mounted &&
         createPortal(
           <AnimatePresence>
-            {activeProfile && activeEntry && position ? (
+            {hasPopoverTarget && activeEntry && position ? (
               <motion.div
                 key={`mention-popover-${activeEntry.triggerKey}`}
                 ref={cardRef}
@@ -664,19 +951,30 @@ export function InlineMention({
                   }`,
                 }}
               >
-                <MentionProfileCard
-                  cardId={`inline-mention-${activeEntry.triggerKey}`}
-                  profile={activeProfile}
-                  isSelf={isActiveSelf}
-                  onOpenProfile={(prof) => {
-                    close()
-                    onOpenProfile?.(prof)
-                  }}
-                  onMessage={(prof) => {
-                    close()
-                    onMessage?.(prof)
-                  }}
-                />
+                {activeTag ? (
+                  <TagProjectCard
+                    cardId={`inline-tag-${activeEntry.triggerKey}`}
+                    tag={activeTag}
+                    onOpenExplore={(tagObj) => {
+                      close()
+                      onOpenTagExplore?.(tagObj.slug, tagObj)
+                    }}
+                  />
+                ) : activeProfile ? (
+                  <MentionProfileCard
+                    cardId={`inline-mention-${activeEntry.triggerKey}`}
+                    profile={activeProfile}
+                    isSelf={isActiveSelf}
+                    onOpenProfile={(prof) => {
+                      close()
+                      onOpenProfile?.(prof)
+                    }}
+                    onMessage={(prof) => {
+                      close()
+                      onMessage?.(prof)
+                    }}
+                  />
+                ) : null}
               </motion.div>
             ) : null}
           </AnimatePresence>,

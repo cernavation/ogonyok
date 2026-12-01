@@ -23,6 +23,10 @@ export function AppRoutePage({ initialRoute, guestRedirectIfNoParams }: Props) {
           groupId: initialRoute.groupId,
           chatId: initialRoute.chatId,
           targetUserId: initialRoute.targetUserId,
+          exploreQuery: initialRoute.exploreQuery,
+          exploreTab: initialRoute.exploreTab,
+          settingsSection: initialRoute.settingsSection,
+          messagesTab: initialRoute.messagesTab,
         }
       : undefined
   )
@@ -43,6 +47,10 @@ export function AppRoutePage({ initialRoute, guestRedirectIfNoParams }: Props) {
             highlightDay: parsed.highlightDay,
             authorId: parsed.authorId,
             storyId: parsed.storyId,
+            exploreQuery: initialRoute?.exploreQuery ?? parsed.exploreQuery,
+            exploreTab: initialRoute?.exploreTab ?? parsed.exploreTab,
+            settingsSection: initialRoute?.settingsSection ?? parsed.settingsSection,
+            messagesTab: initialRoute?.messagesTab ?? parsed.messagesTab,
             toast: parsed.toast,
             wizard: parsed.wizard,
             tour: parsed.tour,

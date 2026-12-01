@@ -8,6 +8,7 @@ import {
   Check,
   CheckCheck,
   Flame,
+  Inbox,
   MessageSquare,
   PhoneMissed,
   UserCheck,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { getInitials } from '@/lib/ogonek/initials'
+import { PRIDAY_CHAT_ID } from '@/lib/ogonek/priday-system-chat'
 import { buildChatUrl, buildFeedUrl } from '@/lib/ogonek/routes'
 import type { OgonekNotification } from '@/lib/ogonek/types'
 
@@ -118,12 +120,12 @@ export function NotificationsPopover({
       const dayId = n.data?.dayId || n.data?.dayNumber
       const actorId = n.data?.actorId || null
       if (targetTab === 'friends' && typeof window !== 'undefined' && dayId != null) {
-        const params = new URLSearchParams({
+        const feedUrl = buildFeedUrl({
           tab: 'friends',
-          highlightDay: String(dayId),
+          highlightDay: Number(dayId),
+          authorId: actorId,
         })
-        if (actorId) params.set('authorId', String(actorId))
-        window.history.pushState(null, '', `/app?${params.toString()}`)
+        window.history.pushState(null, '', feedUrl)
         onNavigate?.('home')
         setTimeout(() => {
           window.dispatchEvent(
@@ -140,6 +142,24 @@ export function NotificationsPopover({
         )
       } else {
         onNavigate?.('home')
+      }
+    } else if (n.type === 'support_inbox') {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('ogonek:navigate-view', {
+            detail: {
+              view: 'messages',
+              chatId: PRIDAY_CHAT_ID,
+              messagesTab: 'inbox',
+              url: buildChatUrl(PRIDAY_CHAT_ID, { tab: 'inbox' }),
+            },
+          })
+        )
+        setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('winlog:open-founder-inbox'))
+        }, 80)
+      } else {
+        onNavigate?.('messages')
       }
     } else if (n.type === 'friend_day') {
       const targetTab = n.data?.tab === 'following' ? 'following' : 'friends'
@@ -366,6 +386,12 @@ function NotificationRow({
         return (
           <div className="w-8 h-8 rounded-full bg-[#d76737]/15 text-[#d76737] flex items-center justify-center shrink-0">
             <AtSign size={16} />
+          </div>
+        )
+      case 'support_inbox':
+        return (
+          <div className="w-8 h-8 rounded-full bg-[#d76737]/20 text-[#d76737] flex items-center justify-center shrink-0">
+            <Inbox size={16} />
           </div>
         )
       case 'message':

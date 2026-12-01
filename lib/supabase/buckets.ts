@@ -6,3 +6,4 @@
  */
 export const BUCKET_OGONYOK_MEDIA = 'ogonyok-media'
 export const BUCKET_CHAT_MEDIA = 'chat-media'
+export const BUCKET_TAG_AVATARS = 'tag-avatars'

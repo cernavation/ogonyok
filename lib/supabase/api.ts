@@ -4887,9 +4887,23 @@ export async function loadPridaySystemMessagesDb(userId: string): Promise<ChatMe
   for (const row of rawRows) {
     const mapped = mapPridayRecordToChatMessage(row)
     if (!mapped) continue
+    const refMeta =
+      row?.data && typeof row.data === 'object'
+        ? row.data
+        : row?.payload && typeof row.payload === 'object'
+          ? row.payload
+          : row?.meta && typeof row.meta === 'object'
+            ? row.meta
+            : null
+    const linkedPridayId =
+      typeof refMeta?.pridayMessageId === 'string' && refMeta.pridayMessageId
+        ? refMeta.pridayMessageId
+        : null
+    if (linkedPridayId && seen.has(linkedPridayId)) continue
     const dedupKey = mapped.dbId || `${mapped.authorId}:${mapped.createdAtISO}:${mapped.text}`
     if (seen.has(dedupKey)) continue
     seen.add(dedupKey)
+    if (linkedPridayId) seen.add(linkedPridayId)
     messages.push(mapped)
   }
 
@@ -4952,7 +4966,7 @@ export async function savePridaySupportExchangeDb(input: {
   mediaUrl?: string | null
   attachments?: any[] | null
   attachment?: any
-}): Promise<{ ok: boolean }> {
+}): Promise<{ ok: boolean; autoReplied?: boolean; replyText?: string | null }> {
   const supabase = getSupabase()
   if (!supabase || !input.userId || !UUID_REGEX.test(input.userId)) return { ok: false }
 
@@ -4994,7 +5008,13 @@ export async function savePridaySupportExchangeDb(input: {
       }).catch(() => null)
       if (apiRes?.ok) {
         const json = await apiRes.json().catch(() => null)
-        if (json?.persisted) return { ok: true }
+        if (json?.ok || json?.persisted) {
+          return {
+            ok: Boolean(json?.persisted),
+            autoReplied: typeof json?.autoReplied === 'boolean' ? json.autoReplied : true,
+            replyText: typeof json?.replyText === 'string' ? json.replyText : null,
+          }
+        }
       }
     }
   } catch {}
@@ -5002,27 +5022,51 @@ export async function savePridaySupportExchangeDb(input: {
   const nowISO = new Date().toISOString()
   const replyISO = new Date(Date.now() + 50).toISOString()
   try {
-    const { error: pErr } = await supabase.from('priday_messages').insert([
+    const rowsToInsert: Array<Record<string, any>> = [
       {
         user_id: input.userId,
         sender: 'user',
         kind: input.isSupport ? 'support_user' : 'canned',
         body: input.text,
         is_read: true,
+        founder_read: !input.isSupport,
         meta: metaPayload,
+        metadata: metaPayload,
         created_at: nowISO,
       },
-      {
+    ]
+    let sendReply = true
+    if (input.isSupport && !input.actionId) {
+      const { data: recentReplies } = await supabase
+        .from('priday_messages')
+        .select('id, sender, kind, created_at')
+        .eq('user_id', input.userId)
+        .eq('sender', 'priday')
+        .eq('kind', 'support_reply')
+        .order('created_at', { ascending: false })
+        .limit(5)
+      if (Array.isArray(recentReplies) && recentReplies.length > 0) {
+        const latest = new Date(String(recentReplies[0]?.created_at || 0)).getTime()
+        if (Number.isFinite(latest) && Date.now() - latest < 10 * 60 * 1000) {
+          sendReply = false
+        }
+      }
+    }
+    if (sendReply) {
+      rowsToInsert.push({
         user_id: input.userId,
         sender: 'priday',
         kind: input.isSupport ? 'support_reply' : 'canned',
         body: input.replyText,
         is_read: true,
-        meta: { actionId: input.actionId || 'custom' },
+        founder_read: true,
+        meta: { actionId: input.actionId || 'custom', isAutoReply: input.isSupport },
+        metadata: { actionId: input.actionId || 'custom', isAutoReply: input.isSupport },
         created_at: replyISO,
-      },
-    ])
-    if (!pErr) return { ok: true }
+      })
+    }
+    const { error: pErr } = await supabase.from('priday_messages').insert(rowsToInsert)
+    if (!pErr) return { ok: true, autoReplied: sendReply, replyText: sendReply ? input.replyText : null }
   } catch {}
 
   if (input.isSupport) {

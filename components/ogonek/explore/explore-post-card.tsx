@@ -174,7 +174,7 @@ export function ExplorePostCard({
       <div className="flex items-start gap-3 min-w-0">
         <div className="flex-1 min-w-0">
           <p className="text-[14px] leading-[1.45] text-white/90 line-clamp-3 break-words">
-            {primaryText.includes('@') ? (
+            {primaryText.includes('@') || primaryText.includes('#') ? (
               <InlineMentionText
                 text={primaryText}
                 highlightQuery={highlightTerms[0] || ''}

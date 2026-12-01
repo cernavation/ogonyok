@@ -304,8 +304,27 @@ export function FullscreenMessenger({
       }
     }
 
+    const handleSelectChatEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ chatId?: string; username?: string }>).detail
+      if (!detail?.chatId) return
+      setActiveId(detail.chatId)
+      onActiveThreadChange?.(detail.chatId)
+      setActiveChatFriend(detail.chatId)
+      if (typeof window !== 'undefined') {
+        window.history.pushState(
+          null,
+          '',
+          buildChatUrl(detail.chatId, { username: detail.username }),
+        )
+      }
+    }
+
     window.addEventListener('popstate', handlePopState)
-    return () => window.removeEventListener('popstate', handlePopState)
+    window.addEventListener('winlog:select-chat-thread', handleSelectChatEvent)
+    return () => {
+      window.removeEventListener('popstate', handlePopState)
+      window.removeEventListener('winlog:select-chat-thread', handleSelectChatEvent)
+    }
   }, [setActiveChatFriend, onActiveThreadChange])
 
   // Select a thread

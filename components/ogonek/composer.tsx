@@ -1,6 +1,6 @@
 'use client'
 
-import { AtSign, BookmarkCheck, Briefcase, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Flame, Globe, GraduationCap, Heart, HelpCircle, ImagePlus, ListPlus, Loader2, Lock, Mic, Moon, Plus, Send, Shield, Sparkles, Star, Users, X } from 'lucide-react'
+import { AtSign, BookmarkCheck, Briefcase, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Flame, Globe, GraduationCap, Hash, Heart, HelpCircle, ImagePlus, ListPlus, Loader2, Lock, Mic, Moon, Plus, Send, Shield, Sparkles, Star, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -59,10 +59,20 @@ import {
 } from '@/lib/ogonek/smart-composer'
 import dynamic from 'next/dynamic'
 import { ComposerMentionMenu } from './composer-mention-menu'
+import { buildComposerTagFlatList, ComposerTagMenu } from './composer-tag-menu'
 import { ModalShell } from './modal-shell'
+import { TagEditorModal } from './tags/tag-editor-modal'
 import { Toast } from './toast'
 import { Tooltip } from './tooltip'
 import { VisibilitySwitcher } from './visibility-switcher'
+import {
+  applyTagReplacement,
+  findActiveTagQuery,
+  type ActiveTagQuery,
+  type TagAutocompleteResult,
+  type WinlogTag,
+} from '@/lib/ogonek/tags'
+import { fetchTagsAutocomplete, seedResolvedTag } from '@/lib/ogonek/tags-client'
 
 const PublishPrideStoryModal = dynamic(
   () => import('./publish-pride-story-modal').then((m) => m.PublishPrideStoryModal),
@@ -1636,6 +1646,7 @@ export function Composer({
     } else {
       setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
     }
+    setTagTrigger(null)
     setMentionHighlightIdx(0)
     setMentionTrigger({ query: '', startIndex: atIndex, endIndex: caretPos })
 
@@ -1649,6 +1660,214 @@ export function Composer({
       } catch {}
     })
   }, [soundEnabled, activeValue, tab, activeSlot])
+
+  // ── #-теги и карточки проектов ─────────────────────────────────────────
+  const [tagTrigger, setTagTrigger] = useState<ActiveTagQuery | null>(null)
+  const [tagHighlightIdx, setTagHighlightIdx] = useState(0)
+  const [baselineTagData, setBaselineTagData] = useState<TagAutocompleteResult>({
+    myTags: [],
+    recentTags: [],
+    publicTags: [],
+  })
+  const [remoteTagData, setRemoteTagData] = useState<TagAutocompleteResult | null>(null)
+  const [tagSearchLoading, setTagSearchLoading] = useState(false)
+  const [createTagModalSlug, setCreateTagModalSlug] = useState<string | null>(null)
+  const savedTagTriggerRef = useRef<ActiveTagQuery | null>(null)
+  const tagMenuOpen = tagTrigger !== null
+
+  useEffect(() => {
+    setTagTrigger(null)
+    setTagHighlightIdx(0)
+  }, [tab, activeSlot])
+
+  // Загружаем недавние/мои и публичные теги при открытии композера и при вводе #
+  useEffect(() => {
+    let cancelled = false
+    const controller = new AbortController()
+    const queryStr = tagTrigger?.query || ''
+    if (!tagTrigger) {
+      setRemoteTagData(null)
+      // Тихая предзагрузка при открытии композера для мгновенного 0ms-поповера
+      void fetchTagsAutocomplete('', controller.signal)
+        .then((res) => {
+          if (!cancelled) setBaselineTagData(res)
+        })
+        .catch(() => {})
+      return () => {
+        cancelled = true
+        controller.abort()
+      }
+    }
+
+    setTagSearchLoading(true)
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetchTagsAutocomplete(queryStr, controller.signal)
+        if (!cancelled) {
+          if (!queryStr) {
+            setBaselineTagData(res)
+            setRemoteTagData(null)
+          } else {
+            setRemoteTagData(res)
+          }
+        }
+      } catch {
+        // ignore abort
+      } finally {
+        if (!cancelled) setTagSearchLoading(false)
+      }
+    }, queryStr ? 90 : 0)
+
+    return () => {
+      cancelled = true
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [tagMenuOpen, tagTrigger?.query])
+
+  const tagAutocompleteData = useMemo<TagAutocompleteResult>(() => {
+    const cleanQ = (tagTrigger?.query || '').trim().toLowerCase()
+    const filterList = (list: WinlogTag[]) =>
+      !cleanQ
+        ? list
+        : list.filter(
+            (t) =>
+              t.slugNormalized.includes(cleanQ) ||
+              t.displayName.toLowerCase().includes(cleanQ) ||
+              t.description.toLowerCase().includes(cleanQ)
+          )
+
+    const mergeLists = (localList: WinlogTag[], remoteList: WinlogTag[] = []) => {
+      const merged = new Map<string, WinlogTag>()
+      for (const item of filterList(localList)) merged.set(item.id, item)
+      for (const item of remoteList) merged.set(item.id, item)
+      return Array.from(merged.values())
+    }
+
+    return {
+      myTags: mergeLists(baselineTagData.myTags, remoteTagData?.myTags),
+      recentTags: mergeLists(baselineTagData.recentTags, remoteTagData?.recentTags),
+      publicTags: mergeLists(baselineTagData.publicTags, remoteTagData?.publicTags),
+    }
+  }, [baselineTagData, remoteTagData, tagTrigger?.query])
+
+  const { flat: flatTagCandidates } = useMemo(
+    () =>
+      buildComposerTagFlatList(
+        tagAutocompleteData.myTags,
+        tagAutocompleteData.recentTags,
+        tagAutocompleteData.publicTags
+      ),
+    [tagAutocompleteData]
+  )
+
+  useEffect(() => {
+    setTagHighlightIdx(0)
+  }, [tagTrigger?.query])
+
+  useEffect(() => {
+    if (tagHighlightIdx >= flatTagCandidates.length && flatTagCandidates.length > 0) {
+      setTagHighlightIdx(flatTagCandidates.length - 1)
+    }
+  }, [tagHighlightIdx, flatTagCandidates.length])
+
+  const syncInlineTriggersFromTextarea = useCallback((val: string, caretPos: number | null) => {
+    syncMentionFromTextarea(val, caretPos)
+    if (caretPos === null || caretPos < 0) {
+      setTagTrigger(null)
+      return
+    }
+    const nextMention = findActiveMentionQuery(val, caretPos)
+    if (nextMention) {
+      setTagTrigger(null)
+      return
+    }
+    setTagTrigger(findActiveTagQuery(val, caretPos))
+  }, [syncMentionFromTextarea])
+
+  const handleSelectTagCandidate = useCallback(
+    (tag: WinlogTag, explicitTrigger?: ActiveTagQuery | null) => {
+      const targetTrigger = explicitTrigger ?? tagTrigger
+      if (!targetTrigger) return
+      playClick(soundEnabled)
+      const { nextText, nextCursor } = applyTagReplacement(
+        activeValue,
+        targetTrigger,
+        tag.slug
+      )
+      if (tab === 'pride') {
+        setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+      } else {
+        setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+      }
+      seedResolvedTag(tag, currentUid)
+      setTagTrigger(null)
+      setTagHighlightIdx(0)
+      requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        try {
+          el.focus()
+          el.setSelectionRange(nextCursor, nextCursor)
+          cursorRef.current = nextCursor
+        } catch {}
+      })
+    },
+    [tagTrigger, soundEnabled, activeValue, tab, activeSlot, currentUid]
+  )
+
+  const handleInsertTagTrigger = useCallback(() => {
+    playClick(soundEnabled)
+    const el = textareaRef.current
+    const start = el?.selectionStart ?? activeValue.length
+    const end = el?.selectionEnd ?? activeValue.length
+    const charBefore = start > 0 ? activeValue[start - 1] : ''
+    const needsLeadingSpace = Boolean(charBefore && !/[\s([{"«—–-]/.test(charBefore))
+    const prefix = needsLeadingSpace ? ' #' : '#'
+    const nextText = `${activeValue.slice(0, start)}${prefix}${activeValue.slice(end)}`
+    const caretPos = start + prefix.length
+    const hashIndex = caretPos - 1
+
+    if (tab === 'pride') {
+      setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+    } else {
+      setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+    }
+    setMentionTrigger(null)
+    setTagHighlightIdx(0)
+    setTagTrigger({ query: '', startIndex: hashIndex, endIndex: caretPos })
+
+    requestAnimationFrame(() => {
+      const node = textareaRef.current
+      if (!node) return
+      try {
+        node.focus()
+        node.setSelectionRange(caretPos, caretPos)
+        cursorRef.current = caretPos
+      } catch {}
+    })
+  }, [soundEnabled, activeValue, tab, activeSlot])
+
+  const handleOpenCreateTagFromMenu = useCallback(
+    (seedSlug: string) => {
+      savedTagTriggerRef.current = tagTrigger
+      setTagTrigger(null)
+      setCreateTagModalSlug(seedSlug)
+    },
+    [tagTrigger]
+  )
+
+  const handleOpenTagSettingsFromMenu = useCallback(() => {
+    setTagTrigger(null)
+    onClose()
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('ogonek:navigate-view', {
+          detail: { view: 'settings', settingsSection: 'tags' },
+        })
+      )
+    }
+  }, [onClose])
 
   const [showPhotoUpsell, setShowPhotoUpsell] = useState(false)
   const [smartToast, setSmartToast] = useState<{
@@ -1950,7 +2169,7 @@ export function Composer({
       title={activeEditingDay ? `Редактировать День #${activeEditingDay.id}` : `Записать День #${displayDayId ?? '?'}`}
       onClose={onClose}
       hideHeader
-      closeOnEscape={storyModalIndex === null && !dateMenuOpen && !audienceMenuOpen && !showPublicWarning && !mentionMenuOpen}
+      closeOnEscape={storyModalIndex === null && !dateMenuOpen && !audienceMenuOpen && !showPublicWarning && !mentionMenuOpen && !tagMenuOpen && createTagModalSlug === null}
       modalClassName="w-full! max-w-[min(100vw-20px,600px)]! sm:max-w-[600px]! overflow-x-hidden! box-border! p-2.5! min-[375px]:p-3.5! sm:p-[23px]! rounded-2xl! bg-[var(--bg-surface)]! border! border-[var(--border-subtle)]!"
     >
       <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[100vw] overflow-x-hidden box-border">
@@ -2590,14 +2809,14 @@ export function Composer({
         value={activeValue}
         onChange={(e) => {
           handleActiveChange(e.target.value)
-          syncMentionFromTextarea(e.target.value, e.target.selectionStart)
+          syncInlineTriggersFromTextarea(e.target.value, e.target.selectionStart)
         }}
         onClick={(e) => {
-          syncMentionFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)
+          syncInlineTriggersFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)
         }}
         onKeyUp={(e) => {
           if (
-            mentionMenuOpen &&
+            (mentionMenuOpen || tagMenuOpen) &&
             (e.key === 'ArrowDown' ||
               e.key === 'ArrowUp' ||
               e.key === 'Enter' ||
@@ -2606,7 +2825,7 @@ export function Composer({
           ) {
             return
           }
-          syncMentionFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)
+          syncInlineTriggersFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)
         }}
         onPaste={handlePaste}
         onKeyDown={(e) => {
@@ -2644,6 +2863,46 @@ export function Composer({
                 const chosen = rankedMentionCandidates[mentionHighlightIdx] || rankedMentionCandidates[0]
                 if (chosen) {
                   handleSelectMentionCandidate(chosen)
+                }
+                return
+              }
+            }
+          }
+
+          // 0b. Навигация в открытом #-меню тегов и проектов
+          if (tagMenuOpen) {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+              e.nativeEvent.stopPropagation()
+              setTagTrigger(null)
+              return
+            }
+            if (flatTagCandidates.length > 0) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                e.stopPropagation()
+                setTagHighlightIdx((prev) => (prev + 1) % flatTagCandidates.length)
+                return
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                e.stopPropagation()
+                setTagHighlightIdx(
+                  (prev) => (prev - 1 + flatTagCandidates.length) % flatTagCandidates.length
+                )
+                return
+              }
+              if (
+                e.key === 'Tab' ||
+                (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey)
+              ) {
+                e.preventDefault()
+                e.stopPropagation()
+                e.nativeEvent.stopPropagation()
+                const chosen = flatTagCandidates[tagHighlightIdx] || flatTagCandidates[0]
+                if (chosen) {
+                  handleSelectTagCandidate(chosen)
                 }
                 return
               }
@@ -2717,6 +2976,46 @@ export function Composer({
         onHighlight={setMentionHighlightIdx}
         onSelect={handleSelectMentionCandidate}
         onClose={() => setMentionTrigger(null)}
+      />
+
+      <ComposerTagMenu
+        isOpen={tagMenuOpen}
+        anchorRef={textareaRef}
+        myTags={tagAutocompleteData.myTags}
+        recentTags={tagAutocompleteData.recentTags}
+        publicTags={tagAutocompleteData.publicTags}
+        viewerId={currentUid}
+        highlightedIndex={tagHighlightIdx}
+        loading={tagSearchLoading}
+        query={tagTrigger?.query || ''}
+        onHighlight={setTagHighlightIdx}
+        onSelect={(tag) => handleSelectTagCandidate(tag)}
+        onCreateNew={handleOpenCreateTagFromMenu}
+        onOpenSettings={handleOpenTagSettingsFromMenu}
+        onClose={() => setTagTrigger(null)}
+      />
+
+      <TagEditorModal
+        isOpen={createTagModalSlug !== null}
+        initialSlug={createTagModalSlug || ''}
+        viewerId={currentUid}
+        viewerUsername={ownUsernameLower || null}
+        onCreated={(createdTag) => {
+          setBaselineTagData((prev) => ({
+            ...prev,
+            myTags: [createdTag, ...prev.myTags.filter((t) => t.id !== createdTag.id)],
+          }))
+          const pendingTrigger = savedTagTriggerRef.current
+          savedTagTriggerRef.current = null
+          setCreateTagModalSlug(null)
+          if (pendingTrigger) {
+            handleSelectTagCandidate(createdTag, pendingTrigger)
+          }
+        }}
+        onClose={() => {
+          savedTagTriggerRef.current = null
+          setCreateTagModalSlug(null)
+        }}
       />
 
       {/* Живой счётчик символов и раскладывание остатка (CONTRACT Шаг 05 & Шаг 11) */}
@@ -2956,6 +3255,26 @@ export function Composer({
               }`}
             >
               <AtSign size={18} />
+            </button>
+          </Tooltip>
+
+          {/* Добавить #тег или проект (#) */}
+          <Tooltip content="Добавить #тег или проект">
+            <button
+              type="button"
+              id="composer-tag-btn"
+              data-testid="composer-tag-btn"
+              onClick={handleInsertTagTrigger}
+              title="Добавить #тег или проект"
+              aria-label="Добавить #тег или проект"
+              aria-expanded={tagMenuOpen}
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                tagMenuOpen
+                  ? 'bg-[#d76737]/15 text-[#d76737]'
+                  : 'text-white/50 hover:text-white hover:bg-white/[0.06]'
+              }`}
+            >
+              <Hash size={18} />
             </button>
           </Tooltip>
         </div>

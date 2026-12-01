@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   ArrowLeft,
   ChevronDown,
@@ -29,12 +29,14 @@ import {
   PrivacyPanel,
   ProfilePanel,
   SecurityPanel,
+  TagsPanel,
   TariffPanel,
   TourPanel,
 } from '../settings'
 
 type Props = {
   state: OgonekStoreState
+  initialSection?: SettingsSection | null
   onNavigate: (view: ViewId) => void
   onNotify: (msg: string) => void
   onSetSoundEnabled: (enabled: boolean) => void
@@ -51,6 +53,7 @@ type Props = {
 
 export function SettingsView({
   state,
+  initialSection = null,
   onNavigate,
   onNotify,
   onSetSoundEnabled,
@@ -63,7 +66,15 @@ export function SettingsView({
   onImportState,
   onUpdateProfile,
 }: Props) {
-  const [activeSection, setActiveSection] = useState<SettingsSection | null>('profile')
+  const [activeSection, setActiveSection] = useState<SettingsSection | null>(
+    initialSection || 'profile'
+  )
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection)
+    }
+  }, [initialSection])
 
   const renderSectionContent = (sec: SettingsSection) => {
     switch (sec) {
@@ -73,6 +84,16 @@ export function SettingsView({
             profile={state.profile}
             soundEnabled={state.soundEnabled}
             onUpdateProfile={onUpdateProfile}
+            onNotify={onNotify}
+          />
+        )
+
+      case 'tags':
+        return (
+          <TagsPanel
+            profile={state.profile}
+            soundEnabled={state.soundEnabled}
+            onNavigate={onNavigate}
             onNotify={onNotify}
           />
         )

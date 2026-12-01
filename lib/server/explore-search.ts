@@ -5,6 +5,9 @@ import {
   isProfilePrivateForViewer,
   resolveAllowMessagesFrom,
 } from '@/lib/ogonek/privacy'
+import { extractTagSlugs } from '@/lib/ogonek/mentions'
+import { isValidTagSlug, normalizeTagSlug, type WinlogTag } from '@/lib/ogonek/tags'
+import { resolveTagsBatch } from '@/lib/server/tags'
 import { normalizeSearchQuery, type FriendshipStatus, type SocialUser } from '@/lib/ogonek/social'
 import {
   SMART_TOPICS,
@@ -86,6 +89,7 @@ export type ExplorePersonItem = SocialUser & {
 
 export type ExploreSearchResponse = {
   topics: ExploreTopicSummary[]
+  matchedTag?: WinlogTag | null
   posts: ExplorePostItem[]
   totalPosts: number
   hasMore: boolean
@@ -163,10 +167,14 @@ export async function runExploreSearch(params: {
       ? params.scope
       : 'community'
   const includeMineOnSearch = Boolean(params.includeMineOnSearch)
+  const extractedTagSlugs = extractTagSlugs(q, 2)
+  const rawHashToken = q.startsWith('#') ? normalizeTagSlug(q.split(/\s+/)[0] || '') : ''
+  const activeTagSlug =
+    extractedTagSlugs[0] || (rawHashToken && isValidTagSlug(rawHashToken) ? rawHashToken : '')
   const effectiveIncludeMine =
     scope === 'mine' ||
     scope === 'all' ||
-    (scope === 'community' && q.length > 0 && includeMineOnSearch)
+    (scope === 'community' && q.length > 0 && (includeMineOnSearch || Boolean(activeTagSlug)))
   const privacyScope: ExploreScope =
     scope === 'community' ? (effectiveIncludeMine ? 'all' : 'all') : scope
 
@@ -228,6 +236,7 @@ export async function runExploreSearch(params: {
 
     return {
       topics: emptyTopics,
+      matchedTag: null,
       posts: [],
       totalPosts: 0,
       hasMore: false,
@@ -257,8 +266,9 @@ export async function runExploreSearch(params: {
   }
 
   const shouldFetchPublic = scope === 'community' || scope === 'all' || scope === 'public'
-  const shouldFetchMine = Boolean(viewerId && effectiveIncludeMine)
+  const shouldFetchMine = Boolean(viewerId && (effectiveIncludeMine || activeTagSlug))
   const dayLimit = q ? 140 : 120
+  const escapedTagIlike = activeTagSlug ? activeTagSlug.replace(/[%_,()]/g, (c) => `\\${c}`) : ''
 
   const [
     followingRes,
@@ -269,6 +279,10 @@ export async function runExploreSearch(params: {
     peopleRes,
     publicDaysRes,
     ownDaysRes,
+    resolvedTagsMap,
+    tagPridesRes,
+    tagGratsRes,
+    tagTitleDaysRes,
   ] = await Promise.all([
     viewerId
       ? supabase.from('follows').select('following_id').eq('follower_id', viewerId)
@@ -310,7 +324,58 @@ export async function runExploreSearch(params: {
           .order('created_at', { ascending: false })
           .limit(dayLimit)
       : Promise.resolve({ data: [] as any[] }),
+    activeTagSlug
+      ? resolveTagsBatch(supabase, [activeTagSlug], viewerId, { withCounts: true })
+      : Promise.resolve({} as Record<string, WinlogTag | null>),
+    escapedTagIlike
+      ? supabase
+          .from('prides')
+          .select('user_id, day_client_id')
+          .ilike('text', `%#${escapedTagIlike}%`)
+          .limit(200)
+      : Promise.resolve({ data: [] as any[] }),
+    escapedTagIlike
+      ? supabase
+          .from('gratitudes')
+          .select('user_id, day_client_id')
+          .ilike('text', `%#${escapedTagIlike}%`)
+          .limit(200)
+      : Promise.resolve({ data: [] as any[] }),
+    escapedTagIlike
+      ? supabase
+          .from('days')
+          .select(DAY_COLUMNS)
+          .ilike('title', `%#${escapedTagIlike}%`)
+          .neq('status', 'missed')
+          .limit(120)
+      : Promise.resolve({ data: [] as any[] }),
   ])
+
+  const matchedTag: WinlogTag | null = activeTagSlug
+    ? resolvedTagsMap[activeTagSlug] ?? null
+    : null
+
+  let extraTagDays: any[] = []
+  if (activeTagSlug) {
+    const pairUsers = new Set<string>()
+    const pairCids = new Set<string>()
+    for (const row of [...(tagPridesRes.data || []), ...(tagGratsRes.data || [])]) {
+      if (row?.user_id && row?.day_client_id != null) {
+        pairUsers.add(String(row.user_id))
+        pairCids.add(String(row.day_client_id))
+      }
+    }
+    if (pairUsers.size > 0 && pairCids.size > 0) {
+      const { data: tagDaysData } = await supabase
+        .from('days')
+        .select(DAY_COLUMNS)
+        .in('user_id', Array.from(pairUsers).slice(0, 80))
+        .in('client_id', Array.from(pairCids).slice(0, 120))
+        .neq('status', 'missed')
+        .limit(160)
+      extraTagDays = Array.isArray(tagDaysData) ? tagDaysData : []
+    }
+  }
 
   const followingSet = new Set<string>()
   const followersSet = new Set<string>()
@@ -379,9 +444,14 @@ export async function runExploreSearch(params: {
     ...(publicDaysRes.data || []),
     ...friendsDaysData,
     ...(ownDaysRes.data || []),
+    ...(tagTitleDaysRes.data || []),
+    ...extraTagDays,
   ]) {
     if (!d?.id || !d?.user_id) continue
     const dUserId = String(d.user_id)
+    if (scope === 'mine' && dUserId !== viewerId) continue
+    if (scope === 'friends' && !mutualFriendSet.has(dUserId)) continue
+    if (scope === 'public' && d.visibility !== 'public') continue
     if (scope === 'community' && !effectiveIncludeMine && viewerId && dUserId === viewerId) {
       continue
     }
@@ -616,12 +686,47 @@ export async function runExploreSearch(params: {
     allAccessibleEnriched.push({ item: postItem, combinedText, relevance: 0 })
   }
 
-  // 4. Фильтрация по поиску, теме, баллам, фото, вехам
+  // 4. Фильтрация по поиску, теме, #тегу, баллам, фото, вехам
+  const isBuiltInSmartTopicHash = Boolean(
+    activeTagSlug &&
+      SMART_TOPICS.some(
+        (t) => normalizeTagSlug(t.tag) === activeTagSlug || t.id === activeTagSlug
+      )
+  )
   const matchedAllPosts: EnrichedDay[] = []
   for (const entry of allAccessibleEnriched) {
     const p = entry.item
     if (minScore !== null && (p.score === null || p.score < minScore)) continue
     if (hasPhoto && p.photos.length === 0) continue
+
+    if (activeTagSlug) {
+      // Строгая изоляция owner_only: по чужому личному проекту не выдаём чужие записи
+      if (matchedTag && matchedTag.usageScope === 'owner_only' && p.author.id !== matchedTag.ownerId) {
+        continue
+      }
+
+      const postSlugs = extractTagSlugs(entry.combinedText, 24)
+      const normalizedPostTags = p.tags.map((t) => normalizeTagSlug(t))
+      const hasExactTag =
+        postSlugs.includes(activeTagSlug) || normalizedPostTags.includes(activeTagSlug)
+
+      if (hasExactTag) {
+        matchedAllPosts.push({
+          item: {
+            ...p,
+            matchedHighlights: [activeTagSlug, `#${activeTagSlug}`],
+          },
+          combinedText: entry.combinedText,
+          relevance: 24,
+        })
+        continue
+      }
+
+      // Fallback на встроенные SMART_TOPICS только если это не кастомный тег (например #Спорт)
+      if (matchedTag || !isBuiltInSmartTopicHash) {
+        continue
+      }
+    }
 
     const matchRes = scoreAndMatchPost({
       text: entry.combinedText,
@@ -753,8 +858,19 @@ export async function runExploreSearch(params: {
     count: topicCounts.get(t.id) ?? 0,
   }))
 
+  const finalMatchedTag = matchedTag
+    ? {
+        ...matchedTag,
+        postsCount:
+          !minScore && !hasPhoto && !milestonesOnly && !topicFilter
+            ? postsOnly.length
+            : matchedTag.postsCount,
+      }
+    : null
+
   return {
     topics,
+    matchedTag: finalMatchedTag,
     posts: paginatedPosts,
     totalPosts: postsOnly.length,
     hasMore,
