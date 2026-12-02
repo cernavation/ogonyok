@@ -3984,6 +3984,7 @@ export async function getUserChatGroupsFromDb(userId: string): Promise<{
     memberIds: string[]
     adminIds: string[]
     role: 'owner' | 'admin' | 'member'
+    inviteCode?: string | null
   }>
 }> {
   const supabase = getSupabase()
@@ -4051,20 +4052,25 @@ export async function getUserChatGroupsFromDb(userId: string): Promise<{
       }
     }
 
-    const groups = groupsRes.data.map((g: any) => ({
-      id: String(g.id),
-      title: g.title || 'Группа',
-      avatarColor: g.avatar_color || '#ff7a18',
-      avatarEmoji: g.avatar_emoji || '🔥',
-      avatarImage: g.avatar_image || null,
-      creatorId: String(g.creator_id || userId),
-      adminsOnly: Boolean(g.admins_only),
-      description: g.description || '',
-      createdAtISO: g.created_at || new Date().toISOString(),
-      memberIds: Array.from(new Set([String(g.creator_id || userId), ...(membersByGroup.get(g.id) ?? [])])),
-      adminIds: Array.from(new Set([String(g.creator_id || userId), ...(adminsByGroup.get(g.id) ?? [])])),
-      role: roleByGroup.get(g.id) || (g.creator_id === userId ? 'owner' : 'member'),
-    }))
+    const groups = groupsRes.data.map((g: any) => {
+      const resolvedRole = roleByGroup.get(g.id) || (g.creator_id === userId ? 'owner' : 'member')
+      const canSeeInvite = resolvedRole === 'owner' || resolvedRole === 'admin' || g.creator_id === userId
+      return {
+        id: String(g.id),
+        title: g.title || 'Группа',
+        avatarColor: g.avatar_color || '#ff7a18',
+        avatarEmoji: g.avatar_emoji || '🔥',
+        avatarImage: g.avatar_image || null,
+        creatorId: String(g.creator_id || userId),
+        adminsOnly: Boolean(g.admins_only),
+        description: g.description || '',
+        createdAtISO: g.created_at || new Date().toISOString(),
+        memberIds: Array.from(new Set([String(g.creator_id || userId), ...(membersByGroup.get(g.id) ?? [])])),
+        adminIds: Array.from(new Set([String(g.creator_id || userId), ...(adminsByGroup.get(g.id) ?? [])])),
+        role: resolvedRole,
+        inviteCode: canSeeInvite && g.invite_code ? String(g.invite_code).trim().toLowerCase() : null,
+      }
+    })
 
     return { ok: true, groups }
   } catch {

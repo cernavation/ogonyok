@@ -29,6 +29,7 @@ import {
   Volume2,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { createPortal } from 'react-dom'
 
 import { getFriend } from '@/lib/ogonek/friends'
@@ -44,6 +45,30 @@ import { ChatAttachmentModal } from './chat-attachment-modal'
 import { ChatMediaLightbox } from './chat-media-lightbox'
 import { ChatVoicePlayer } from './chat-voice-player'
 import { MessageReactionPicker } from './message-reaction-picker'
+
+function resolveInternalInvitePath(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null
+  try {
+    const parsed = new URL(rawUrl)
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase()
+    const currentHost =
+      typeof window !== 'undefined'
+        ? window.location.hostname.replace(/^www\./, '').toLowerCase()
+        : ''
+    const isWinlogHost =
+      host === 'winlog.life' ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      (Boolean(currentHost) && host === currentHost)
+    if (!isWinlogHost) return null
+    if (/^\/invite\/(g\/)?[a-z0-9]{8,32}\/?$/i.test(parsed.pathname)) {
+      return `${parsed.pathname}${parsed.search}`
+    }
+    return null
+  } catch {
+    return null
+  }
+}
 
 function checkOnlyEmojis(text?: string): boolean {
   if (!text) return false
@@ -152,6 +177,7 @@ export function ChatMessageBubble({
   const activeMenuAnchorRef = useRef<HTMLButtonElement | null>(null)
   const dropdownRef = useRef<HTMLDivElement | null>(null)
   const reduce = useReducedMotion()
+  const router = useRouter()
 
   const handleToggleBubbleMenu = (el: HTMLButtonElement) => {
     if (!menuOpen) {
@@ -375,13 +401,20 @@ export function ChatMessageBubble({
         const cleanUrl = trailing ? token.slice(0, -trailing.length) : token
         const href = safeHref(cleanUrl)
         if (href) {
+          const internalInvitePath = resolveInternalInvitePath(cleanUrl)
           return (
             <span key={`url-${idx}`}>
               <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
+                href={internalInvitePath || href}
+                target={internalInvitePath ? undefined : '_blank'}
+                rel={internalInvitePath ? undefined : 'noopener noreferrer'}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (internalInvitePath) {
+                    e.preventDefault()
+                    router.push(internalInvitePath)
+                  }
+                }}
                 className={`inline underline break-all [overflow-wrap:anywhere] ${
                   isMine
                     ? 'text-[#ff9c73] decoration-[#ff9c73]/60 hover:decoration-[#ff9c73]'
@@ -1362,25 +1395,45 @@ export function ChatMessageBubble({
 
               {/* Превью ссылки */}
               {message.linkPreview && (
-                isSafeUrl(message.linkPreview.url) ? (
-                  <a
-                    href={message.linkPreview.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-2 flex flex-col min-w-0 max-w-full overflow-hidden rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs transition-opacity hover:opacity-90"
-                  >
-                    <div className="flex items-center justify-between gap-2 font-bold text-[var(--text)] dark:text-[var(--accent)] text-[11px] mb-0.5 min-w-0">
-                      <span className="truncate">{message.linkPreview.siteName}</span>
-                      <ExternalLink size={12} className="shrink-0" />
-                    </div>
-                    <p className="font-bold text-xs mb-0.5 break-words [overflow-wrap:anywhere]">{message.linkPreview.title}</p>
-                    {message.linkPreview.description && (
-                      <p className="line-clamp-2 text-[11px] opacity-80 break-words [overflow-wrap:anywhere]">
-                        {message.linkPreview.description}
-                      </p>
-                    )}
-                  </a>
-                ) : (
+                isSafeUrl(message.linkPreview.url) ? (() => {
+                  const internalInvitePath = resolveInternalInvitePath(message.linkPreview.url)
+                  const isGroupInvite = Boolean(internalInvitePath && internalInvitePath.startsWith('/invite/g/'))
+                  return (
+                    <a
+                      href={internalInvitePath || message.linkPreview.url}
+                      target={internalInvitePath ? undefined : '_blank'}
+                      rel={internalInvitePath ? undefined : 'noreferrer'}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (internalInvitePath) {
+                          e.preventDefault()
+                          router.push(internalInvitePath)
+                        }
+                      }}
+                      className={`mt-2 flex flex-col min-w-0 max-w-full overflow-hidden rounded-xl border p-2.5 text-xs transition-opacity hover:opacity-90 ${
+                        internalInvitePath
+                          ? 'border-[var(--accent,#d76737)]/40 bg-[var(--accent-soft,rgba(215,103,55,0.14))]'
+                          : 'border-white/15 bg-black/15'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 font-bold text-[var(--accent,#d76737)] text-[11px] mb-0.5 min-w-0">
+                        <span className="truncate">{message.linkPreview.siteName}</span>
+                        <ExternalLink size={12} className="shrink-0" />
+                      </div>
+                      <p className="font-bold text-xs mb-0.5 break-words [overflow-wrap:anywhere]">{message.linkPreview.title}</p>
+                      {message.linkPreview.description && (
+                        <p className="line-clamp-2 text-[11px] opacity-80 break-words [overflow-wrap:anywhere]">
+                          {message.linkPreview.description}
+                        </p>
+                      )}
+                      {internalInvitePath && (
+                        <span className="mt-2 inline-flex self-start items-center px-2.5 py-1 rounded-full bg-[var(--accent,#d76737)] text-[var(--accent-contrast,#000)] text-[11px] font-bold">
+                          {isGroupInvite ? 'Вступить в группу →' : 'Открыть приглашение →'}
+                        </span>
+                      )}
+                    </a>
+                  )
+                })() : (
                   <div className="mt-2 flex flex-col min-w-0 max-w-full overflow-hidden rounded-xl border border-white/15 bg-black/15 p-2.5 text-xs select-text">
                     <div className="flex items-center justify-between font-bold text-[var(--text)] text-[11px] mb-0.5 opacity-60 min-w-0">
                       <span className="truncate">{message.linkPreview.siteName || 'Ссылка'}</span>

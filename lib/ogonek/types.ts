@@ -1024,6 +1024,8 @@ export type ChatGroupMeta = {
   role?: 'owner' | 'admin' | 'member'
   adminIds?: string[]
   adminsOnly?: boolean
+  /** Токен ссылки-приглашения в группу (/invite/g/<code>) для владельца и админов */
+  inviteCode?: string | null
 }
 
 /** Папка для группировки чатов (Telegram Folders) */

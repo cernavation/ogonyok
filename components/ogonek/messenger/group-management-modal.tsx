@@ -11,6 +11,7 @@ import {
   LogOut,
   MoreVertical,
   Plus,
+  Search,
   Shield,
   ShieldAlert,
   Trash2,
@@ -33,6 +34,7 @@ import { getEffectiveLastSeenSync, usePresenceSnapshot } from '@/lib/supabase/pr
 import type { ChatGroupMeta } from '@/lib/ogonek/types'
 import { UserAvatar, VerifiedBadge } from '../ui'
 import { GroupAvatar } from './chat-avatar'
+import { GroupInviteLinkCard } from './group-invite-link-card'
 
 const GROUP_PALETTE = [
   '#16181c',
@@ -44,6 +46,15 @@ const GROUP_PALETTE = [
 ]
 
 const GROUP_ICONS = ['👥', '🔥', '🏃', '🎯', '⚡️', '🌿', '💬', '✦']
+
+function formatMembersCountLabel(count: number): string {
+  const mod100 = count % 100
+  const mod10 = count % 10
+  if (mod100 >= 11 && mod100 <= 14) return `${count} участников`
+  if (mod10 === 1) return `${count} участник`
+  if (mod10 >= 2 && mod10 <= 4) return `${count} участника`
+  return `${count} участников`
+}
 
 type Props = {
   groupId: string
@@ -86,6 +97,8 @@ export function GroupManagementModal({
 
   const [isSaving, setIsSaving] = useState(false)
   const [isAddingMembers, setIsAddingMembers] = useState(false)
+  const [friendSearchQuery, setFriendSearchQuery] = useState('')
+  const [openInviteShareRequested, setOpenInviteShareRequested] = useState(false)
   const [selectedFriendsToAdd, setSelectedFriendsToAdd] = useState<string[]>([])
   const [memberMenuId, setMemberMenuId] = useState<string | null>(null)
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false)
@@ -93,6 +106,7 @@ export function GroupManagementModal({
   const [isActionBusy, setIsActionBusy] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const inviteSectionRef = useRef<HTMLDivElement>(null)
   const myUserId = state.auth?.activeAccountId || currentUser?.id || 'me'
 
   const [mutualFriendProfiles, setMutualFriendProfiles] = useState<ProfileRecord[]>([])
@@ -160,6 +174,16 @@ export function GroupManagementModal({
       .filter((p) => !safeMemberIds.includes(p.id))
       .filter((p) => canInviteUserToGroup({ viewerId: myUserId, targetProfile: p, isMutualFriend: true }).allowed)
   }, [mutualFriendProfiles, safeMemberIds, myUserId])
+
+  const filteredAvailableFriends = useMemo(() => {
+    const q = friendSearchQuery.trim().toLowerCase().replace(/^@/, '')
+    if (!q) return availableFriends
+    return availableFriends.filter(
+      (p) =>
+        (p.display_name || '').toLowerCase().includes(q) ||
+        (p.username || '').toLowerCase().includes(q)
+    )
+  }, [availableFriends, friendSearchQuery])
 
   const hasUnsavedChanges = useMemo(() => {
     return (
@@ -300,7 +324,7 @@ export function GroupManagementModal({
                 О группе
               </h3>
               <p className="text-[11.5px] text-[#71767b]">
-                {safeMemberIds.length} участников
+                {formatMembersCountLabel(safeMemberIds.length)}
               </p>
             </div>
           </div>
@@ -458,6 +482,23 @@ export function GroupManagementModal({
             )}
           </div>
 
+          {/* Ссылка-приглашение в группу (генерация, копирование, отправка в чат и сброс) */}
+          {isMeAdmin && (
+            <div ref={inviteSectionRef}>
+              <GroupInviteLinkCard
+                key={`${groupId}-${openInviteShareRequested ? 'share' : 'view'}`}
+                groupId={groupId}
+                groupDbId={groupMeta.dbId}
+                groupTitle={title || groupMeta.title}
+                initialInviteCode={groupMeta.inviteCode}
+                canManage={isMeAdmin}
+                onNotify={onNotify}
+                soundEnabled={soundEnabled}
+                defaultShareOpen={openInviteShareRequested}
+              />
+            </div>
+          )}
+
           {/* Список участников */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between px-1">
@@ -486,6 +527,7 @@ export function GroupManagementModal({
                     onClick={() => {
                       setIsAddingMembers(false)
                       setSelectedFriendsToAdd([])
+                      setFriendSearchQuery('')
                     }}
                     className="text-[11px] text-[#71767b] hover:text-white cursor-pointer"
                   >
@@ -493,13 +535,45 @@ export function GroupManagementModal({
                   </button>
                 </div>
 
-                {availableFriends.length === 0 ? (
-                  <p className="text-xs text-[#71767b] py-2 text-center leading-relaxed">
-                    Чтобы создать группу или пригласить участников, сначала добавь друзей (взаимная подписка)
-                  </p>
+                {availableFriends.length > 0 && (
+                  <div className="relative">
+                    <Search
+                      size={13}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-[#71767b] pointer-events-none"
+                    />
+                    <input
+                      type="search"
+                      value={friendSearchQuery}
+                      onChange={(e) => setFriendSearchQuery(e.target.value)}
+                      placeholder="Поиск друга по имени или @username…"
+                      className="w-full h-9 rounded-xl border border-white/[0.12] bg-[#060608] pl-8 pr-3 text-xs text-white placeholder:text-[#71767b] outline-none focus:border-[#d76737]"
+                    />
+                  </div>
+                )}
+
+                {availableFriends.length === 0 || filteredAvailableFriends.length === 0 ? (
+                  <div className="py-2 text-center space-y-2">
+                    <p className="text-xs text-[#71767b] leading-relaxed">
+                      {availableFriends.length === 0
+                        ? 'Чтобы создать группу или пригласить участников, сначала добавь друзей (взаимная подписка) — или отправь ссылку-приглашение.'
+                        : `По запросу «${friendSearchQuery.trim()}» никого нет в друзьях — пригласи по ссылке.`}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAddingMembers(false)
+                        setFriendSearchQuery('')
+                        setOpenInviteShareRequested(true)
+                        inviteSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--accent-soft,rgba(215,103,55,0.14))] border border-[var(--accent,#d76737)]/40 text-xs font-bold text-[var(--accent,#d76737)] hover:opacity-90 transition-opacity cursor-pointer"
+                    >
+                      <span>Пригласить по ссылке</span>
+                    </button>
+                  </div>
                 ) : (
                   <div className="max-h-40 overflow-y-auto space-y-1.5 no-scrollbar">
-                    {availableFriends.map((friendProf) => {
+                    {filteredAvailableFriends.map((friendProf) => {
                       const isSelected = selectedFriendsToAdd.includes(friendProf.id)
                       const friendTitle = friendProf.display_name || `@${friendProf.username}`
                       return (
@@ -544,7 +618,7 @@ export function GroupManagementModal({
                   </div>
                 )}
 
-                {availableFriends.length > 0 && (
+                {filteredAvailableFriends.length > 0 && (
                   <button
                     type="button"
                     onClick={() => void handleConfirmAddMembers()}

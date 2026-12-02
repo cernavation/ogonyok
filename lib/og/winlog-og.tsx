@@ -198,19 +198,13 @@ export async function renderWinlogMainOgImage(): Promise<ImageResponse> {
   )
 }
 
-export async function renderWinlogInviteOgImage(
-  inviter?: { name: string; username?: string | null } | null
-): Promise<ImageResponse> {
+async function renderWinlogCardOgImage(input: {
+  badge: string
+  heading: string
+  subtitle: string
+}): Promise<ImageResponse> {
   const fonts = await loadOgFonts()
-  const inviterName = inviter?.name?.trim() || ''
-  const inviterUsername = inviter?.username?.trim().replace(/^@+/, '') || ''
-
-  const heading = inviterName
-    ? `${inviterName} приглашает тебя в друзья в Winlog.`
-    : 'Приглашение в друзья в Winlog.'
-  const subtitle = inviterName
-    ? `${inviterUsername ? `@${inviterUsername} · ` : ''}Прими приглашение, чтобы делиться победами и общаться лично.`
-    : 'Открой карточку приглашения, чтобы добавить друга и общаться лично.'
+  const { badge, heading, subtitle } = input
 
   return new ImageResponse(
     (
@@ -291,13 +285,13 @@ export async function renderWinlogInviteOgImage(
               fontWeight: 600,
             }}
           >
-            Приглашение в друзья
+            {badge}
           </div>
 
           <div
             style={{
               display: 'flex',
-              fontSize: inviterName.length > 22 ? '52px' : '58px',
+              fontSize: heading.length > 34 ? '48px' : '56px',
               fontWeight: 700,
               color: '#ffffff',
               lineHeight: 1.12,
@@ -351,4 +345,45 @@ export async function renderWinlogInviteOgImage(
       fonts,
     }
   )
+}
+
+export async function renderWinlogInviteOgImage(
+  inviter?: { name: string; username?: string | null } | null
+): Promise<ImageResponse> {
+  const inviterName = inviter?.name?.trim() || ''
+  const inviterUsername = inviter?.username?.trim().replace(/^@+/, '') || ''
+
+  const heading = inviterName
+    ? `${inviterName} приглашает тебя в друзья в Winlog.`
+    : 'Приглашение в друзья в Winlog.'
+  const subtitle = inviterName
+    ? `${inviterUsername ? `@${inviterUsername} · ` : ''}Прими приглашение, чтобы делиться победами и общаться лично.`
+    : 'Открой карточку приглашения, чтобы добавить друга и общаться лично.'
+
+  return renderWinlogCardOgImage({
+    badge: 'Приглашение в друзья',
+    heading,
+    subtitle,
+  })
+}
+
+export async function renderWinlogGroupInviteOgImage(
+  group?: { title: string; description?: string | null; memberCount?: number } | null
+): Promise<ImageResponse> {
+  const title = group?.title?.trim() || ''
+  const description = group?.description?.trim() || ''
+  const count = Number(group?.memberCount || 0)
+
+  const heading = title
+    ? `Присоединяйся к группе «${title}».`
+    : 'Приглашение в группу Winlog.'
+  const subtitle = title
+    ? description || (count > 0 ? `Участников в группе: ${count}. Перейди по ссылке, чтобы вступить в чат.` : 'Перейди по ссылке, чтобы вступить в групповой чат в Winlog.')
+    : 'Открой приглашение, чтобы вступить в групповой чат Winlog.'
+
+  return renderWinlogCardOgImage({
+    badge: 'Приглашение в группу',
+    heading,
+    subtitle,
+  })
 }

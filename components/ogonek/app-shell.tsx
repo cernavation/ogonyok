@@ -1456,7 +1456,13 @@ export function AppShell({
         const nextChatId = parsed.chatId ?? null
         setActiveChatThreadId(nextChatId)
         setActiveChatFriend(nextChatId)
-        if (nextChatId) {
+        if (
+          nextChatId &&
+          !nextChatId.startsWith('group-') &&
+          !nextChatId.startsWith('req:') &&
+          nextChatId !== 'saved-messages' &&
+          nextChatId !== 'priday-official'
+        ) {
           ensureMutualFriendshipChat(nextChatId)
         }
       }
@@ -1477,6 +1483,10 @@ export function AppShell({
       if (parsed.toast === 'friends_added') {
         notify('Вы теперь друзья!')
         void syncSocialGraphFromCloud()
+      }
+      if (parsed.toast === 'group_joined') {
+        notify('Вы вступили в группу!')
+        void loadChatThreadsFromCloud()
       }
 
       if (parsed.isLegacy || parsed.toast || parsed.modal) {
@@ -1505,7 +1515,7 @@ export function AppShell({
     const onPopState = () => syncRouteFromLocation(true)
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
-  }, [setActiveChatFriend, ensureMutualFriendshipChat, notify, syncSocialGraphFromCloud, resolveUsernameSync])
+  }, [setActiveChatFriend, ensureMutualFriendshipChat, notify, syncSocialGraphFromCloud, loadChatThreadsFromCloud, resolveUsernameSync])
 
   // Single source of truth for streak (PRODUCT_SPEC.md Rule 3: стрик = закрытые дни)
   const streakCount = useMemo(() => {
@@ -2630,6 +2640,12 @@ export function AppShell({
             setActiveChatFriend(friend.id)
             navigate('messages')
             notify('Вы теперь друзья!')
+          }}
+          onJoinedGroup={(group, threadId) => {
+            void loadChatThreadsFromCloud()
+            setActiveChatFriend(threadId)
+            navigate('messages')
+            notify(`Вы вступили в группу «${group.title}»!`)
           }}
         />
 

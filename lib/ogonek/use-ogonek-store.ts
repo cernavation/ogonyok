@@ -3719,7 +3719,15 @@ export function useOgonekStore() {
       friendId: string,
       peerMeta?: { name?: string; username?: string; avatarUrl?: string; initials?: string }
     ) => {
-      if (!friendId) return
+      if (
+        !friendId ||
+        friendId.startsWith('group-') ||
+        friendId.startsWith('req:') ||
+        friendId === 'saved-messages' ||
+        isPridayChat(friendId)
+      ) {
+        return
+      }
       updateStore((prev) => {
         const threads = prev.chatThreads ?? {}
         const existing = threads[friendId]
@@ -6299,6 +6307,40 @@ export function useOgonekStore() {
     [updateStore]
   )
 
+  /** Локально обновляет inviteCode группы в сторе после серверного /api/groups/[groupId]/invite-code */
+  const setGroupInviteCode = useCallback(
+    (groupId: string, inviteCode: string | null) => {
+      if (!groupId) return
+      const targetUuid = extractDbGroupUuid(groupId)
+      updateStore((prev) => {
+        const threads = prev.chatThreads ?? {}
+        const nextThreads: ChatThreads = { ...threads }
+        let changed = false
+        for (const [tid, thread] of Object.entries(threads)) {
+          if (!thread?.groupMeta) continue
+          const matches =
+            tid === groupId ||
+            thread.groupMeta.id === groupId ||
+            (targetUuid &&
+              (extractDbGroupUuid(thread.groupMeta.dbId) === targetUuid ||
+                extractDbGroupUuid(tid) === targetUuid))
+          if (matches) {
+            nextThreads[tid] = {
+              ...thread,
+              groupMeta: {
+                ...thread.groupMeta,
+                inviteCode: inviteCode ? String(inviteCode).trim().toLowerCase() : null,
+              },
+            }
+            changed = true
+          }
+        }
+        return changed ? { ...prev, chatThreads: nextThreads } : prev
+      }, true)
+    },
+    [updateStore]
+  )
+
   /** Добавить участников в группу (строго взаимные друзья, сохраняется в Supabase chat_group_members) */
   const addGroupMembers = useCallback(
     async (groupId: string, newMemberIds: string[]): Promise<boolean> => {
@@ -7849,6 +7891,10 @@ export function useOgonekStore() {
               createdAtISO: g.createdAtISO,
               createdBy: g.creatorId === uid ? MY_CHAT_ID : g.creatorId,
               role: g.role,
+              inviteCode:
+                g.role === 'owner' || g.role === 'admin' || g.creatorId === uid
+                  ? (g.inviteCode ?? prevThread.groupMeta?.inviteCode ?? null)
+                  : null,
             },
           }
         }
@@ -9486,6 +9532,7 @@ export function useOgonekStore() {
     togglePinChatMessage,
     createGroupChat,
     updateGroupMeta,
+    setGroupInviteCode,
     addGroupMembers,
     removeGroupMember,
     setGroupMemberRole,

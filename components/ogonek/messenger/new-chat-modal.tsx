@@ -261,10 +261,6 @@ export function NewChatModal({
       onNotify('Введи название группы')
       return
     }
-    if (selectedMemberIds.length === 0) {
-      onNotify('Выбери хотя бы одного участника группы')
-      return
-    }
 
     setIsCreatingGroup(true)
     try {
@@ -546,11 +542,11 @@ export function NewChatModal({
             <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06]">
               {!loadingMutualFriends && mutualFriends.length === 0 ? (
                 <div className="p-8 text-center text-[#71767b] text-xs leading-relaxed">
-                  Чтобы создать группу, сначала добавь друзей (взаимная подписка)
+                  Чтобы создать группу, сначала добавь друзей (взаимная подписка) — либо нажми ниже, чтобы создать группу и пригласить людей по ссылке.
                 </div>
               ) : !loadingMutualFriends && filteredGroupFriends.length === 0 ? (
-                <div className="p-8 text-center text-[#71767b] text-xs">
-                  Никого из друзей не найдено по запросу «{query}»
+                <div className="p-8 text-center text-[#71767b] text-xs leading-relaxed">
+                  Никого из друзей не найдено по запросу «{query}». Нажми ниже, чтобы перейти к созданию и пригласить по ссылке.
                 </div>
               ) : (
                 filteredGroupFriends.map((profile) => {
@@ -597,10 +593,13 @@ export function NewChatModal({
                   playClick(soundEnabled)
                   setGroupStep(2)
                 }}
-                disabled={selectedMemberIds.length === 0}
-                className="w-full h-11 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-sm font-bold disabled:opacity-40 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full h-11 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-sm font-bold active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>Далее ({selectedMemberIds.length})</span>
+                <span>
+                  {selectedMemberIds.length > 0
+                    ? `Далее (${selectedMemberIds.length})`
+                    : 'Пропустить и пригласить по ссылке'}
+                </span>
                 <ArrowLeft size={16} className="rotate-180" />
               </button>
             </div>
@@ -757,7 +756,7 @@ export function NewChatModal({
 
               {selectedMembers.length === 0 ? (
                 <p className="text-xs text-[#71767b]">
-                  Выбери хотя бы одного взаимного друга через «+ Добавить»
+                  После создания открой настройки группы («О группе»), чтобы сгенерировать ссылку-приглашение, или выбери друзей через «+ Добавить»
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
@@ -789,7 +788,7 @@ export function NewChatModal({
               <button
                 type="button"
                 onClick={() => void handleCreateGroup()}
-                disabled={!groupTitle.trim() || selectedMemberIds.length === 0 || isCreatingGroup}
+                disabled={!groupTitle.trim() || isCreatingGroup}
                 className="w-full h-11 rounded-full bg-[#d76737] hover:bg-[#e0784b] active:bg-[#bd562b] text-black text-sm font-bold disabled:opacity-40 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isCreatingGroup ? (

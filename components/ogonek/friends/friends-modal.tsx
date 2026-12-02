@@ -22,6 +22,7 @@ import {
 import { playClick, playSuccess } from '@/lib/ogonek/sound'
 import { formatLastSeenStatus, getFriend } from '@/lib/ogonek/friends'
 import { ensureAndCopyMyInviteLink } from '@/lib/ogonek/invite-client'
+import { GroupInviteLinkCard } from '../messenger/group-invite-link-card'
 import { InviteLinkCard } from './invite-link-card'
 import {
   type SocialUser,
@@ -210,6 +211,15 @@ export function FriendsModal({
     if (!selectedGroupId) return null
     return chatGroups.find((g) => g.id === selectedGroupId) || null
   }, [chatGroups, selectedGroupId])
+
+  const canManageSelectedGroup = Boolean(
+    selectedGroup &&
+      (selectedGroup.createdBy === viewerId ||
+        selectedGroup.createdBy === 'me' ||
+        selectedGroup.role === 'owner' ||
+        selectedGroup.role === 'admin' ||
+        (viewerId && (selectedGroup.adminIds || []).includes(viewerId)))
+  )
 
   const ownedGroupsCount = useMemo(() => {
     const myId = viewerId || 'cernavation'
@@ -968,6 +978,19 @@ export function FriendsModal({
                     </div>
                   ) : (
                     <div className="space-y-2.5">
+                      {canManageSelectedGroup && (
+                        <GroupInviteLinkCard
+                          groupId={selectedGroup.id}
+                          groupDbId={selectedGroup.dbId}
+                          groupTitle={selectedGroup.title}
+                          initialInviteCode={selectedGroup.inviteCode}
+                          canManage
+                          onNotify={onNotify}
+                          soundEnabled={soundEnabled}
+                          compact
+                        />
+                      )}
+
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-[var(--muted,#71767b)]">
                           Участников: {selectedGroup.memberIds.length}
@@ -1284,11 +1307,23 @@ export function FriendsModal({
 
             <div className="max-h-60 overflow-y-auto space-y-2">
               {friends.filter((f) => !(selectedGroup.memberIds ?? []).includes(f.id) && f.allowGroupInvitesFrom !== 'nobody').length === 0 ? (
-                <p className="py-6 text-center text-xs text-[var(--muted,#71767b)] leading-relaxed">
-                  {friends.length === 0
-                    ? 'Чтобы создать группу или добавить участников, сначала добавь друзей (взаимная подписка)'
-                    : 'Нет доступных друзей для добавления (все уже в группе или ограничили приглашения)'}
-                </p>
+                <div className="py-3 space-y-3">
+                  <p className="text-center text-xs text-[var(--muted,#71767b)] leading-relaxed">
+                    {friends.length === 0
+                      ? 'Чтобы создать группу или добавить участников, сначала добавь друзей (взаимная подписка) — или пригласи по ссылке.'
+                      : 'Нет доступных друзей для добавления (все уже в группе или ограничили приглашения) — используй ссылку-приглашение.'}
+                  </p>
+                  <GroupInviteLinkCard
+                    groupId={selectedGroup.id}
+                    groupDbId={selectedGroup.dbId}
+                    groupTitle={selectedGroup.title}
+                    initialInviteCode={selectedGroup.inviteCode}
+                    canManage={canManageSelectedGroup}
+                    onNotify={onNotify}
+                    soundEnabled={soundEnabled}
+                    compact
+                  />
+                </div>
               ) : (
                 friends
                   .filter((f) => !(selectedGroup.memberIds ?? []).includes(f.id) && f.allowGroupInvitesFrom !== 'nobody')

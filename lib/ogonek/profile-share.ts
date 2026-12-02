@@ -193,6 +193,14 @@ export function buildInviteUrl(inviteCode?: string | null): string {
   return `${origin}/invite/${encodeURIComponent(cleanCode)}`
 }
 
+export function buildGroupInviteUrl(inviteCode?: string | null): string {
+  const cleanCode =
+    typeof inviteCode === 'string' ? inviteCode.trim().toLowerCase() : ''
+  const origin = getCanonicalInviteOrigin()
+  if (!cleanCode) return origin
+  return `${origin}/invite/g/${encodeURIComponent(cleanCode)}`
+}
+
 export function buildProfileShareUrl(
   username?: string | null,
   inviteCode?: string | null

@@ -68,7 +68,7 @@ export function clearPendingInviteCode(): void {
   } catch {}
 }
 
-async function getAuthHeaders(): Promise<Record<string, string>> {
+export async function getInviteAuthHeaders(): Promise<Record<string, string>> {
   try {
     const supabase = getSupabase()
     if (!supabase) return {}
@@ -88,7 +88,7 @@ export async function fetchMyInviteCode(): Promise<{
   status?: number
 }> {
   try {
-    const headers = await getAuthHeaders()
+    const headers = await getInviteAuthHeaders()
     const res = await fetch('/api/invite/code', {
       method: 'GET',
       headers,
@@ -115,7 +115,7 @@ export async function resetMyInviteCode(): Promise<{
   status?: number
 }> {
   try {
-    const headers = await getAuthHeaders()
+    const headers = await getInviteAuthHeaders()
     const res = await fetch('/api/invite/code', {
       method: 'POST',
       headers: {
@@ -140,7 +140,7 @@ export async function resetMyInviteCode(): Promise<{
 
 export async function fetchInviteInfo(code: string): Promise<InviteLookupResponse> {
   try {
-    const headers = await getAuthHeaders()
+    const headers = await getInviteAuthHeaders()
     const res = await fetch(`/api/invite/${encodeURIComponent(normalizeInviteCodeClient(code))}`, {
       method: 'GET',
       headers,
@@ -165,7 +165,7 @@ export async function acceptInviteCodeApi(code: string): Promise<{
   status?: number
 }> {
   try {
-    const headers = await getAuthHeaders()
+    const headers = await getInviteAuthHeaders()
     const res = await fetch('/api/invite/accept', {
       method: 'POST',
       headers: {

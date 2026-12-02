@@ -681,6 +681,24 @@ export function buildLinkPreview(url: string): ChatLinkPreview {
   try {
     const u = new URL(url)
     const host = u.hostname.replace(/^www\./, '')
+    if (/^\/invite\/g\/[a-z0-9]{8,32}\/?$/i.test(u.pathname)) {
+      return {
+        url,
+        title: 'Приглашение в группу · Winlog',
+        description: 'Нажми, чтобы открыть приглашение и вступить в групповой чат.',
+        siteName: 'Winlog',
+        domain: host,
+      }
+    }
+    if (/^\/invite\/[a-z0-9]{8,32}\/?$/i.test(u.pathname)) {
+      return {
+        url,
+        title: 'Приглашение в друзья · Winlog',
+        description: 'Нажми, чтобы открыть приглашение и добавиться в друзья.',
+        siteName: 'Winlog',
+        domain: host,
+      }
+    }
     let title = host
     let desc = `Перейти на ${host}`
     if (host.includes('github.com')) {
