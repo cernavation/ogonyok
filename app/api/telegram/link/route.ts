@@ -51,11 +51,21 @@ export async function POST(request: Request) {
         )
       }
 
-      await supabase.from('telegram_links').insert({
+      const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+      const { error: linkErr } = await supabase.from('telegram_links').insert({
         user_id: userId,
         code,
-        expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        expires_at: expiresAt,
       })
+
+      if (linkErr) {
+        await supabase.from('telegram_links').insert({
+          user_id: userId,
+          code,
+          token: code,
+          expires_at: expiresAt,
+        })
+      }
     }
 
     const link = `https://t.me/${botUsername}?start=${code}`

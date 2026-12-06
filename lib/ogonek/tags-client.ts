@@ -374,25 +374,42 @@ export async function deleteTagClient(
 
 export async function touchTagsInPublishedDay(day: {
   title?: string
-  prides?: Array<{ text?: string } | null | undefined>
-  gratitudes?: Array<string | { text?: string } | null | undefined>
+  visibility?: string
+  groupId?: string | null
+  prides?: Array<{ text?: string; visibility?: string } | null | undefined>
+  gratitudes?: Array<string | { text?: string; visibility?: string } | null | undefined>
   tags?: string[]
   completed?: string[]
   pride?: string
   note?: string
 }): Promise<void> {
   const texts: string[] = []
-  if (typeof day.title === 'string' && day.title) texts.push(day.title)
+  const accessibleTexts: string[] = []
+  const dayVis = (day.visibility || 'public').toLowerCase()
+  const isDayPrivate = dayVis === 'private'
+
+  if (typeof day.title === 'string' && day.title) {
+    texts.push(day.title)
+    if (!isDayPrivate) accessibleTexts.push(day.title)
+  }
   if (Array.isArray(day.prides)) {
     for (const p of day.prides) {
-      if (p && typeof p.text === 'string' && p.text) texts.push(p.text)
+      if (p && typeof p.text === 'string' && p.text) {
+        texts.push(p.text)
+        const pVis = (p.visibility || dayVis).toLowerCase()
+        if (!isDayPrivate && pVis !== 'private') accessibleTexts.push(p.text)
+      }
     }
   }
   if (Array.isArray(day.gratitudes)) {
     for (const g of day.gratitudes) {
-      if (typeof g === 'string' && g) texts.push(g)
-      else if (g && typeof g === 'object' && typeof g.text === 'string' && g.text) {
+      if (typeof g === 'string' && g) {
+        texts.push(g)
+        if (!isDayPrivate) accessibleTexts.push(g)
+      } else if (g && typeof g === 'object' && typeof g.text === 'string' && g.text) {
         texts.push(g.text)
+        const gVis = (g.visibility || dayVis).toLowerCase()
+        if (!isDayPrivate && gVis !== 'private') accessibleTexts.push(g.text)
       }
     }
   }
@@ -403,6 +420,8 @@ export async function touchTagsInPublishedDay(day: {
   const slugs = extractTagSlugsFromTexts(texts)
   if (slugs.length === 0) return
 
+  const notifiableSlugs = extractTagSlugsFromTexts(accessibleTexts)
+
   try {
     const authHeaders = await getClientAuthHeaders()
     if (!authHeaders.Authorization) return
@@ -412,7 +431,12 @@ export async function touchTagsInPublishedDay(day: {
         'Content-Type': 'application/json',
         ...authHeaders,
       },
-      body: JSON.stringify({ slugs }),
+      body: JSON.stringify({
+        slugs,
+        notifiableSlugs,
+        visibility: dayVis,
+        groupId: day.groupId || null,
+      }),
     })
     emitTagsUpdatedEvent()
   } catch {

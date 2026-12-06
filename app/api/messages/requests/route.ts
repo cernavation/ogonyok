@@ -3,6 +3,9 @@ import { getAuthenticatedUser } from '@/lib/server/auth'
 import { getDirectThreadKey } from '@/lib/ogonek/messenger'
 import { resolveAllowMessagesFrom } from '@/lib/ogonek/privacy'
 import { getServerSupabase } from '@/lib/supabase/server'
+import { runAfterResponse } from '@/lib/server/after-response'
+import { escapeTelegramHtml, sanitizeTelegramSnippet } from '@/lib/server/telegram'
+import { notifyUserInTelegram } from '@/lib/server/telegram-notify'
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -420,6 +423,22 @@ export async function POST(request: NextRequest) {
           },
           is_read: false,
           created_at: nowISO,
+        })
+
+        runAfterResponse(async () => {
+          const safeSender = escapeTelegramHtml(senderName)
+          const snippet = sanitizeTelegramSnippet(introText, 120)
+          await notifyUserInTelegram(
+            targetUserId,
+            'directMessages',
+            {
+              actorUserId: viewerId,
+              text: `<b>${safeSender}</b> отправил(а) тебе запрос на переписку\n\n«${snippet}»`,
+              url: '/messages?tab=inbox',
+              buttonLabel: 'Ответить ↗',
+            },
+            { supabase },
+          )
         })
       } catch {}
 

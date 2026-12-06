@@ -38,6 +38,7 @@ export type InitialAppRoute = {
   toast?: string | null
   wizard?: boolean
   tour?: boolean
+  compose?: boolean
   modal?: string | null
   milestone?: number | null
 }
@@ -114,6 +115,7 @@ export function buildFeedUrl(options?: {
   storyId?: string | null
   wizard?: boolean
   tour?: boolean
+  compose?: boolean
 }): string {
   const tab = options?.tab || 'mine'
   const base =
@@ -142,6 +144,9 @@ export function buildFeedUrl(options?: {
   }
   if (options?.tour) {
     params.set('tour', '1')
+  }
+  if (options?.compose) {
+    params.set('compose', '1')
   }
   const qs = params.toString()
   return qs ? `${base}?${qs}` : base
@@ -406,6 +411,7 @@ export function parseAppRoute(pathname: string, search = ''): ParsedAppRoute {
   const toast = params.get('toast')
   const wizard = params.get('wizard') === '1'
   const tour = params.get('tour') === '1'
+  const compose = params.get('compose') === '1'
   const modal = params.get('modal')
   const milestone = parseOptionalInt(params.get('milestone') || params.get('number'))
 
@@ -430,6 +436,7 @@ export function parseAppRoute(pathname: string, search = ''): ParsedAppRoute {
       toast,
       wizard,
       tour,
+      compose,
       modal,
       milestone,
       canonicalUrl: buildFeedUrl({
@@ -440,6 +447,7 @@ export function parseAppRoute(pathname: string, search = ''): ParsedAppRoute {
         storyId,
         wizard,
         tour,
+        compose,
       }),
     }
   }

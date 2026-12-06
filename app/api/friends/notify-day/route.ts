@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server'
 import { getAuthenticatedUser } from '@/lib/server/auth'
 import { getServerSupabase } from '@/lib/supabase/server'
+import { runAfterResponse } from '@/lib/server/after-response'
+import { escapeTelegramHtml, sanitizeTelegramSnippet } from '@/lib/server/telegram'
+import { notifyUsersBatchInTelegram } from '@/lib/server/telegram-notify'
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -138,6 +141,47 @@ export async function POST(request: Request) {
     if (insErr) {
       return NextResponse.json({ ok: false, notified: 0, error: insErr.message })
     }
+
+    const rawTeaser = typeof body.title === 'string' ? body.title.trim() : ''
+    const isGenericTitle = !rawTeaser || /^День #\d+$/i.test(rawTeaser)
+    runAfterResponse(async () => {
+      let resolvedTeaser = isGenericTitle ? '' : rawTeaser
+      if (!resolvedTeaser) {
+        try {
+          const { data: firstPride } = await supabase
+            .from('prides')
+            .select('text, visibility')
+            .eq('user_id', uid)
+            .eq('day_client_id', String(dayId))
+            .neq('visibility', 'private')
+            .order('position', { ascending: true })
+            .limit(1)
+            .maybeSingle()
+          if (firstPride?.text) resolvedTeaser = String(firstPride.text)
+        } catch {}
+      }
+
+      const safeActor = escapeTelegramHtml(actorName)
+      const teaserSnippet = sanitizeTelegramSnippet(resolvedTeaser, 140)
+      const dayUrl =
+        visibility === 'group' && groupId
+          ? `/feed/friends?group=${encodeURIComponent(groupId)}&highlightDay=${dayId}&authorId=${encodeURIComponent(uid)}`
+          : `/feed/friends?highlightDay=${dayId}&authorId=${encodeURIComponent(uid)}`
+
+      await notifyUsersBatchInTelegram(
+        toNotify.map((recipientId) => ({
+          targetUserId: recipientId,
+          eventType: 'friendPosts' as const,
+          payload: {
+            actorUserId: uid,
+            text: `<b>${safeActor}</b> опубликовал(а) День #${dayId}${teaserSnippet ? `\n\n«${teaserSnippet}»` : ''}`,
+            url: dayUrl,
+            buttonLabel: 'Почитать день ↗',
+          },
+        })),
+        { supabase },
+      )
+    })
 
     return NextResponse.json({ ok: true, notified: toNotify.length })
   } catch (err: any) {

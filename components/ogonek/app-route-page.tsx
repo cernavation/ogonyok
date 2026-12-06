@@ -54,6 +54,7 @@ export function AppRoutePage({ initialRoute, guestRedirectIfNoParams }: Props) {
             toast: parsed.toast,
             wizard: parsed.wizard,
             tour: parsed.tour,
+            compose: parsed.compose,
             modal: parsed.modal,
             milestone: parsed.milestone,
           })

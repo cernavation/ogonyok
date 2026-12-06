@@ -24,6 +24,7 @@ import {
   legacyTargetFromScoped,
 } from '../ogonek/comments.ts'
 import { getInitials } from '../ogonek/initials.ts'
+import { normalizeTelegramPrefs, type TelegramPrefs } from '../ogonek/telegram-prefs.ts'
 import type {
   ChatMessage,
   Comment,
@@ -49,6 +50,27 @@ function safeRemoveRealtimeChannel(supabase: any, channel: any): void {
   } catch {}
 }
 
+function fireTelegramEventNotification(payload: Record<string, unknown>): void {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return
+  const supabase = getSupabase()
+  if (!supabase) return
+  void (async () => {
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data?.session?.access_token
+      if (!token) return
+      await fetch('/api/telegram/notify-event', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      }).catch(() => {})
+    } catch {}
+  })()
+}
+
 export interface ProfileRecord {
   id: string
   username: string
@@ -71,6 +93,8 @@ export interface ProfileRecord {
   level_changed_at?: string
   timezone?: string
   telegram_chat_id?: string | null
+  telegram_username?: string | null
+  telegram_prefs?: TelegramPrefs | null
   telegram_reminder_time?: string | null
   telegram_reminder_enabled?: boolean
   reminder_times?: string[]
@@ -143,6 +167,8 @@ export function mapProfileRecord(row: any): ProfileRecord {
     username_changed_at: row.username_changed_at ?? row.settings?.username_changed_at ?? null,
     level_changes_used: Number(row.level_changes_used ?? row.settings?.level_changes_used ?? 0) || 0,
     telegram_chat_id: row.telegram_chat_id ?? row.privacy?.telegram_chat_id ?? null,
+    telegram_username: row.telegram_username ?? null,
+    telegram_prefs: normalizeTelegramPrefs(row.telegram_prefs ?? row.privacy?.telegram_prefs, row.privacy),
     telegram_reminder_time: row.telegram_reminder_time ?? row.privacy?.telegram_reminder_time ?? '21:00',
     telegram_reminder_enabled: Boolean(row.telegram_reminder_enabled ?? row.privacy?.telegram_reminder_enabled),
     timezone: row.timezone ?? null,
@@ -900,6 +926,12 @@ export async function followUser(followerId: string, followingId: string): Promi
     try {
       void sendPridayFollowNotificationDb({ followerId, followingId, isMutual })
     } catch {}
+
+    fireTelegramEventNotification({
+      eventType: 'followers',
+      targetUserId: followingId,
+      isMutual,
+    })
 
     return { ok: true, isMutual }
   } catch (err: any) {
@@ -1679,6 +1711,16 @@ export async function createCommentInDb(params: {
     authUid,
     effectivePostAuthorId
   )
+
+  fireTelegramEventNotification({
+    eventType: 'comments',
+    targetKey: params.targetKey,
+    postAuthorId: effectivePostAuthorId,
+    parentId: parentUuid,
+    commentText: trimmed,
+    isGif: Boolean(cleanGifUrl),
+  })
+
   return { ok: true, comment: mapped }
 }
 
@@ -1785,6 +1827,13 @@ export async function toggleCommentReactionInDb(params: {
     if (error) {
       if (error.code === '23505') return { ok: true, reacted: true }
       return { ok: false, error: error.message }
+    }
+    if (cleanEmoji === '🔥' || cleanEmoji === 'fire') {
+      fireTelegramEventNotification({
+        eventType: 'reactions',
+        commentId: params.commentId,
+        emoji: cleanEmoji,
+      })
     }
     return { ok: true, reacted: true }
   }
@@ -2173,6 +2222,8 @@ export async function updateProfileInDb(
     if (patch.level_changes_used !== undefined) updates.level_changes_used = patch.level_changes_used
     if (patch.timezone !== undefined) updates.timezone = patch.timezone
     if (patch.telegram_chat_id !== undefined) updates.telegram_chat_id = patch.telegram_chat_id
+    if (patch.telegram_username !== undefined) updates.telegram_username = patch.telegram_username
+    if (patch.telegram_prefs !== undefined) updates.telegram_prefs = patch.telegram_prefs
     if (patch.telegram_reminder_time !== undefined) updates.telegram_reminder_time = patch.telegram_reminder_time
     if (patch.telegram_reminder_enabled !== undefined) updates.telegram_reminder_enabled = patch.telegram_reminder_enabled
     if (patch.age !== undefined) updates.age = patch.age
@@ -2238,6 +2289,8 @@ export async function updateProfileInDb(
       'phone',
       'level_changes_used',
       'telegram_chat_id',
+      'telegram_username',
+      'telegram_prefs',
       'telegram_reminder_time',
       'telegram_reminder_enabled',
       'timezone',
@@ -3273,6 +3326,16 @@ export async function sendDirectMessageToDb(params: {
       }
       return { ok: false, error: error.message }
     }
+
+    if (!isGroup && !isSaved && finalRecipientId && finalRecipientId !== params.authorId && !params.isSystem) {
+      fireTelegramEventNotification({
+        eventType: 'directMessages',
+        recipientId: finalRecipientId,
+        previewText: params.body,
+        messageType: params.type || 'text',
+      })
+    }
+
     return { ok: true, message: data as DirectMessageRecord }
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Ошибка отправки сообщения' }
@@ -5696,6 +5759,15 @@ export async function toggleDayReactionInDb(params: {
 
       if (error) {
         return { ok: false, active: false, error: error.message || 'Ошибка сохранения реакции' }
+      }
+
+      if (emojiId === 'fire' || emojiId === '🔥') {
+        fireTelegramEventNotification({
+          eventType: 'reactions',
+          targetKey,
+          emojiId,
+          postAuthorId: parsed.ownerId || null,
+        })
       }
     }
   } else {

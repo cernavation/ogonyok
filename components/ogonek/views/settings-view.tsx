@@ -36,7 +36,7 @@ import {
 
 type Props = {
   state: OgonekStoreState
-  initialSection?: SettingsSection | null
+  initialSection?: SettingsSection | 'telegram' | null
   onNavigate: (view: ViewId) => void
   onNotify: (msg: string) => void
   onSetSoundEnabled: (enabled: boolean) => void
@@ -49,6 +49,14 @@ type Props = {
   onImportState: (newState: OgonekStoreState) => void
   onResetToDefaults: () => void
   onUpdateProfile?: (patch: Partial<OgonekProfile>) => void
+}
+
+function normalizeSettingsSection(
+  raw?: SettingsSection | 'telegram' | null
+): SettingsSection | null {
+  if (!raw) return null
+  if (raw === 'telegram') return 'notifications'
+  return raw
 }
 
 export function SettingsView({
@@ -67,12 +75,13 @@ export function SettingsView({
   onUpdateProfile,
 }: Props) {
   const [activeSection, setActiveSection] = useState<SettingsSection | null>(
-    initialSection || 'profile'
+    normalizeSettingsSection(initialSection) || 'profile'
   )
 
   useEffect(() => {
-    if (initialSection) {
-      setActiveSection(initialSection)
+    const normalized = normalizeSettingsSection(initialSection)
+    if (normalized) {
+      setActiveSection(normalized)
     }
   }, [initialSection])
 
@@ -128,6 +137,7 @@ export function SettingsView({
             profile={state.profile}
             soundEnabled={state.soundEnabled}
             soundVolume={state.soundVolume}
+            focusTelegram={initialSection === 'telegram'}
             onSetSoundEnabled={onSetSoundEnabled}
             onSetSoundVolume={onSetSoundVolume}
             onUpdateProfile={onUpdateProfile}

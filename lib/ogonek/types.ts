@@ -1,3 +1,5 @@
+import type { TelegramPrefs } from './telegram-prefs.ts'
+
 export type ViewId =
   | 'home'
   | 'explore'
@@ -275,6 +277,10 @@ export type OgonekProfile = {
   levelHistory?: LevelHistoryEntry[]
   /** Telegram Chat ID для напоминаний */
   telegramChatId?: string | null
+  /** Username пользователя в Telegram (без @) */
+  telegramUsername?: string | null
+  /** Настройки категорий уведомлений в Telegram */
+  telegramPrefs?: TelegramPrefs | null
   /** Время напоминания Telegram в формате HH:MM */
   telegramReminderTime?: string | null
   /** Включены ли ежедневные напоминания Telegram */

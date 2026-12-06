@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase/server'
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
+import { getTelegramBotToken, getTelegramWebhookSecret } from '@/lib/server/telegram'
+import { handleTelegramWebhookUpdate, type TelegramUpdate } from '@/lib/server/telegram-webhook'
+
+export const dynamic = 'force-dynamic'
 
 export async function POST(request: Request) {
   const ip = getClientIp(request)
@@ -9,8 +13,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Too Many Requests' }, { status: 429 })
   }
 
-  // Если задан секрет вебхука — проверяем заголовок от Telegram Bot API
-  const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET
+  const expectedSecret = getTelegramWebhookSecret()
   if (expectedSecret) {
     const headerSecret = request.headers.get('x-telegram-bot-api-secret-token')
     if (headerSecret !== expectedSecret) {
@@ -19,87 +22,22 @@ export async function POST(request: Request) {
   }
 
   try {
-    const token = process.env.TELEGRAM_BOT_TOKEN
+    const token = getTelegramBotToken()
     if (!token) {
       return NextResponse.json({ error: 'Сервис Telegram-бота не настроен' }, { status: 503 })
     }
 
-    const update = (await request.json().catch(() => ({}))) as {
-      message?: {
-        chat?: { id: number }
-        text?: string
-        from?: { first_name?: string }
-      }
-    }
+    const update = (await request.json().catch(() => ({}))) as TelegramUpdate
+    const supabase = getServerSupabase()
 
-    const message = update?.message
-    if (!message || !message.chat || !message.text) {
-      return NextResponse.json({ ok: true })
-    }
+    const result = await handleTelegramWebhookUpdate(update, {
+      supabase,
+      token,
+      unlinkedStartTextBuilder: (chatId) =>
+        `Твой Chat ID для Winlog: <code>${chatId}</code> — скопируй и вставь его в Настройки → Уведомления на winlog.life`,
+    })
 
-    const chatId = message.chat.id
-    const text = message.text.trim()
-
-    // 1. Команда /start <code>
-    if (text.startsWith('/start')) {
-      const parts = text.split(/\s+/)
-      const code = parts[1]?.trim()
-
-      if (code && (code.startsWith('wlg_') || code.startsWith('ogk_'))) {
-        const supabase = getServerSupabase()
-        if (supabase) {
-          const { data: linkRecord } = await supabase
-            .from('telegram_links')
-            .select('*')
-            .eq('code', code)
-            .is('used_at', null)
-            .gt('expires_at', new Date().toISOString())
-            .maybeSingle()
-
-          if (linkRecord) {
-            await supabase
-              .from('profiles')
-              .update({
-                telegram_chat_id: String(chatId),
-                telegram_reminder_enabled: true,
-              })
-              .eq('id', linkRecord.user_id)
-
-            await supabase
-              .from('telegram_links')
-              .update({ used_at: new Date().toISOString() })
-              .eq('id', linkRecord.id)
-
-            await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                chat_id: chatId,
-                text: '🔥 <b>Winlog успешно подключён!</b>\n\nБот @winlog_life_bot теперь будет бережно напоминать тебе о дневнике гордостей и благодарностей в выбранное время — только если день ещё не закрыт.',
-                parse_mode: 'HTML',
-              }),
-            })
-
-            return NextResponse.json({ ok: true, linked: true })
-          }
-        }
-      }
-
-      // Обычный /start без кода или с истекшим кодом
-      await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: `Твой Chat ID для Winlog: <code>${chatId}</code> — скопируй и вставь его в Настройки → Уведомления на winlog.life`,
-          parse_mode: 'HTML',
-        }),
-      })
-
-      return NextResponse.json({ ok: true })
-    }
-
-    return NextResponse.json({ ok: true })
+    return NextResponse.json(result)
   } catch {
     return NextResponse.json({ ok: false, error: 'Webhook processing error' }, { status: 500 })
   }

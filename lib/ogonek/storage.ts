@@ -35,6 +35,7 @@ import {
   sanitizeStoryCanvasData,
 } from './stories.ts'
 import { normalizeVisibility } from './visibility.ts'
+import { normalizeTelegramPrefs } from './telegram-prefs.ts'
 import type {
   AchievementEvidenceFile,
   AchievementEvidenceRequirement,
@@ -553,6 +554,11 @@ export function sanitizeProfile(value: unknown): OgonekProfile {
     showDifficultyLevel: typeof p.showDifficultyLevel === 'boolean' ? p.showDifficultyLevel : false,
     levelHistory: Array.isArray(p.levelHistory) ? p.levelHistory : [],
     telegramChatId: typeof p.telegramChatId === 'string' ? p.telegramChatId : null,
+    telegramUsername:
+      typeof p.telegramUsername === 'string' && p.telegramUsername.trim()
+        ? p.telegramUsername.trim().replace(/^@+/, '').slice(0, 64)
+        : null,
+    telegramPrefs: normalizeTelegramPrefs(p.telegramPrefs, p.privacy),
     telegramReminderTime:
       typeof p.telegramReminderTime === 'string' && /^\d{2}:\d{2}$/.test(p.telegramReminderTime)
         ? p.telegramReminderTime

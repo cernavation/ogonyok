@@ -137,7 +137,7 @@ export function AppShell({
   const [messagesInitialTab, setMessagesInitialTab] = useState<string | null>(
     initialRoute?.messagesTab ?? null
   )
-  const [composer, setComposer] = useState(false)
+  const [composer, setComposer] = useState(Boolean(initialRoute?.compose))
   const [composerAction, setComposerAction] = useState<'photo' | 'date' | null>(null)
   const [editingDay, setEditingDay] = useState<Day | null>(null)
   const [lightbox, setLightbox] = useState<string | null>(null)
@@ -1439,6 +1439,11 @@ export function AppShell({
         setPremiumModalOpen(true)
       } else if (parsed.modal === 'milestone') {
         setMilestoneModal({ isOpen: true, milestoneNumber: parsed.milestone || 100 })
+      }
+      if (parsed.compose) {
+        setEditingDay(null)
+        setComposerAction(null)
+        setComposer(true)
       }
 
       setView(parsed.view)

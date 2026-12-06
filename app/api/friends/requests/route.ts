@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase/server'
+import { runAfterResponse } from '@/lib/server/after-response'
+import { escapeTelegramHtml } from '@/lib/server/telegram'
+import { notifyUserInTelegram } from '@/lib/server/telegram-notify'
 import type { SocialUser, FriendshipStatus } from '@/lib/ogonek/social'
 
 export async function GET(request: Request) {
@@ -216,6 +219,29 @@ export async function POST(request: Request) {
               { follower_id: targetUserId, following_id: currentUid },
             ])
 
+            runAfterResponse(async () => {
+              const { data: actorProf } = await supabase
+                .from('profiles')
+                .select('username, display_name')
+                .eq('id', currentUid)
+                .maybeSingle()
+              const actorName =
+                String(actorProf?.display_name || '').trim() ||
+                (actorProf?.username ? `@${actorProf.username}` : 'Участник Winlog')
+              const handle = actorProf?.username ? String(actorProf.username).replace(/^@+/, '') : currentUid
+              await notifyUserInTelegram(
+                targetUserId,
+                'followers',
+                {
+                  actorUserId: currentUid,
+                  text: `Вы с <b>${escapeTelegramHtml(actorName)}</b> теперь взаимные друзья в Winlog!`,
+                  url: `/u/${encodeURIComponent(handle)}`,
+                  buttonLabel: 'Открыть профиль ↗',
+                },
+                { supabase },
+              )
+            })
+
             return NextResponse.json({ ok: true, status: 'accepted' })
           }
           return NextResponse.json({ ok: true, status: 'outgoing_pending' })
@@ -317,6 +343,29 @@ export async function POST(request: Request) {
         { follower_id: currentUid, following_id: targetUserId },
         { follower_id: targetUserId, following_id: currentUid },
       ])
+
+      runAfterResponse(async () => {
+        const { data: actorProf } = await supabase
+          .from('profiles')
+          .select('username, display_name')
+          .eq('id', currentUid)
+          .maybeSingle()
+        const actorName =
+          String(actorProf?.display_name || '').trim() ||
+          (actorProf?.username ? `@${actorProf.username}` : 'Участник Winlog')
+        const handle = actorProf?.username ? String(actorProf.username).replace(/^@+/, '') : currentUid
+        await notifyUserInTelegram(
+          targetUserId,
+          'followers',
+          {
+            actorUserId: currentUid,
+            text: `Вы с <b>${escapeTelegramHtml(actorName)}</b> теперь взаимные друзья в Winlog!`,
+            url: `/u/${encodeURIComponent(handle)}`,
+            buttonLabel: 'Открыть профиль ↗',
+          },
+          { supabase },
+        )
+      })
 
       return NextResponse.json({ ok: true, status: 'accepted' })
     }

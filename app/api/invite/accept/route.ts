@@ -6,6 +6,9 @@ import {
   normalizeInviteCode,
 } from '@/lib/server/invite-code'
 import { getServerSupabase } from '@/lib/supabase/server'
+import { runAfterResponse } from '@/lib/server/after-response'
+import { escapeTelegramHtml } from '@/lib/server/telegram'
+import { notifyUserInTelegram } from '@/lib/server/telegram-notify'
 
 export async function POST(request: NextRequest) {
   const auth = await getAuthenticatedUser(request)
@@ -221,6 +224,20 @@ export async function POST(request: NextRequest) {
             created_at: nowISO,
           },
         ])
+
+        runAfterResponse(async () => {
+          await notifyUserInTelegram(
+            inviter.id,
+            'followers',
+            {
+              actorUserId: viewerId,
+              text: `Вы с <b>${escapeTelegramHtml(viewerDisplayName)}</b> (@${escapeTelegramHtml(viewerUsername)}) теперь друзья в Winlog по приглашению!`,
+              url: `/u/${encodeURIComponent(viewerUsername)}`,
+              buttonLabel: 'Открыть профиль ↗',
+            },
+            { supabase },
+          )
+        })
       } catch {
         // Non-fatal notification failure
       }

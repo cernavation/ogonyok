@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { getSupabase } from './supabase-client'
 import { notifyMentionsInPublishedDay } from './mentions-client'
+import { normalizeTelegramPrefs } from './telegram-prefs.ts'
 import {
   getProfile,
   updateProfileInDb,
@@ -569,6 +570,8 @@ async function hydrateStateFromSupabaseSession(
       levelChangesUsed: Number(dbProfile?.level_changes_used ?? dbProfile?.settings?.level_changes_used ?? cachedState.profile.levelChangesUsed ?? 0) || 0,
       levelChangedAtISO: dbProfile?.level_changed_at ?? cachedState.profile.levelChangedAtISO ?? null,
       telegramChatId: dbProfile?.telegram_chat_id ?? dbProfile?.privacy?.telegram_chat_id ?? cachedState.profile.telegramChatId ?? null,
+      telegramUsername: dbProfile?.telegram_username ?? cachedState.profile.telegramUsername ?? null,
+      telegramPrefs: normalizeTelegramPrefs(dbProfile?.telegram_prefs ?? dbProfile?.privacy?.telegram_prefs ?? cachedState.profile.telegramPrefs, dbProfile?.privacy),
       telegramReminderTime: dbProfile?.telegram_reminder_time ?? dbProfile?.privacy?.telegram_reminder_time ?? cachedState.profile.telegramReminderTime ?? '21:00',
       telegramReminderEnabled:
         typeof dbProfile?.telegram_reminder_enabled === 'boolean'
@@ -3476,6 +3479,7 @@ export function useOgonekStore() {
               ...(nextProfile.country ? { country: nextProfile.country } : {}),
               ...(nextProfile.phone ? { phone: nextProfile.phone } : {}),
               ...(nextProfile.telegramChatId !== undefined ? { telegram_chat_id: nextProfile.telegramChatId } : {}),
+              ...(nextProfile.telegramPrefs !== undefined ? { telegram_prefs: nextProfile.telegramPrefs } : {}),
               ...(nextProfile.telegramReminderTime ? { telegram_reminder_time: nextProfile.telegramReminderTime } : {}),
               ...(nextProfile.telegramReminderEnabled !== undefined
                 ? { telegram_reminder_enabled: Boolean(nextProfile.telegramReminderEnabled) }
@@ -3516,6 +3520,12 @@ export function useOgonekStore() {
             }
             if (nextProfile.telegramChatId !== undefined) {
               payload.telegram_chat_id = nextProfile.telegramChatId
+            }
+            if (nextProfile.telegramUsername !== undefined) {
+              payload.telegram_username = nextProfile.telegramUsername
+            }
+            if (nextProfile.telegramPrefs !== undefined) {
+              payload.telegram_prefs = nextProfile.telegramPrefs
             }
             if (nextProfile.telegramReminderTime !== undefined) {
               payload.telegram_reminder_time = nextProfile.telegramReminderTime
@@ -8486,6 +8496,8 @@ export function useOgonekStore() {
       let dbTourCompleted: boolean | null = null
       let dbOnboardingCompleted: boolean | null = null
       let dbTelegramChatId: string | null = null
+      let dbTelegramUsername: string | null = null
+      let dbTelegramPrefs: any = null
       let dbTelegramReminderTime: string | null = null
       let dbTelegramReminderEnabled: boolean | null = null
       let dbTimezone: string | null = null
@@ -8571,6 +8583,10 @@ export function useOgonekStore() {
             if (typeof dbProfile.is_anonymous === 'boolean') dbIsAnon = dbProfile.is_anonymous
             if (dbProfile.telegram_chat_id !== undefined) dbTelegramChatId = dbProfile.telegram_chat_id
             else if (dbProfile.privacy?.telegram_chat_id) dbTelegramChatId = dbProfile.privacy.telegram_chat_id
+            if (typeof dbProfile.telegram_username === 'string') dbTelegramUsername = dbProfile.telegram_username
+            if (dbProfile.telegram_prefs || dbProfile.privacy?.telegram_prefs) {
+              dbTelegramPrefs = normalizeTelegramPrefs(dbProfile.telegram_prefs ?? dbProfile.privacy?.telegram_prefs, dbProfile.privacy)
+            }
             if (dbProfile.telegram_reminder_time) dbTelegramReminderTime = dbProfile.telegram_reminder_time
             else if (dbProfile.privacy?.telegram_reminder_time) dbTelegramReminderTime = dbProfile.privacy.telegram_reminder_time
             if (typeof dbProfile.telegram_reminder_enabled === 'boolean') dbTelegramReminderEnabled = dbProfile.telegram_reminder_enabled
@@ -8693,6 +8709,8 @@ export function useOgonekStore() {
             website: dbWebsite !== null ? dbWebsite : (existing && !isSwitchingAccount ? baseProfile.website : ''),
             phone: dbPhone !== null ? dbPhone : (existing && !isSwitchingAccount ? (baseProfile.phone ?? null) : null),
             telegramChatId: dbTelegramChatId !== null ? dbTelegramChatId : (existing && !isSwitchingAccount ? (baseProfile.telegramChatId ?? null) : null),
+            telegramUsername: dbTelegramUsername !== null ? dbTelegramUsername : (existing && !isSwitchingAccount ? (baseProfile.telegramUsername ?? null) : null),
+            telegramPrefs: dbTelegramPrefs !== null ? dbTelegramPrefs : normalizeTelegramPrefs(existing && !isSwitchingAccount ? baseProfile.telegramPrefs : undefined, dbPrivacy),
             telegramReminderTime: dbTelegramReminderTime !== null ? dbTelegramReminderTime : (existing && !isSwitchingAccount ? (baseProfile.telegramReminderTime ?? '21:00') : '21:00'),
             telegramReminderEnabled: dbTelegramReminderEnabled !== null ? dbTelegramReminderEnabled : (existing && !isSwitchingAccount ? Boolean(baseProfile.telegramReminderEnabled) : false),
             timezone: dbTimezone !== null ? dbTimezone : (existing && !isSwitchingAccount ? (baseProfile.timezone ?? null) : null),
@@ -9000,6 +9018,8 @@ export function useOgonekStore() {
             levelChangesUsed: Number(dbProfile.level_changes_used ?? dbProfile.settings?.level_changes_used ?? prev.profile.levelChangesUsed ?? 0) || 0,
             levelChangedAtISO: dbProfile.level_changed_at ?? prev.profile.levelChangedAtISO ?? null,
             telegramChatId: dbProfile.telegram_chat_id ?? dbProfile.privacy?.telegram_chat_id ?? prev.profile.telegramChatId ?? null,
+            telegramUsername: dbProfile.telegram_username ?? prev.profile.telegramUsername ?? null,
+            telegramPrefs: normalizeTelegramPrefs(dbProfile.telegram_prefs ?? dbProfile.privacy?.telegram_prefs ?? prev.profile.telegramPrefs, dbProfile.privacy),
             telegramReminderTime: dbProfile.telegram_reminder_time ?? dbProfile.privacy?.telegram_reminder_time ?? prev.profile.telegramReminderTime ?? '21:00',
             telegramReminderEnabled:
               typeof dbProfile.telegram_reminder_enabled === 'boolean'

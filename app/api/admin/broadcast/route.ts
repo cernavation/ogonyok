@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { authorizeFounder } from '@/lib/server/founder'
+import { runAfterResponse } from '@/lib/server/after-response'
+import { sanitizeTelegramSnippet } from '@/lib/server/telegram'
+import { notifyUsersBatchInTelegram } from '@/lib/server/telegram-notify'
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -124,6 +127,36 @@ export async function POST(request: Request) {
   } catch {}
 
   const totalUsers = await countAllProfiles(auth.supabase)
+
+  runAfterResponse(async () => {
+    try {
+      const { data: recipients } = await auth.supabase
+        .from('profiles')
+        .select('id, username, display_name, telegram_chat_id, telegram_prefs, timezone, last_seen_at, privacy')
+        .not('telegram_chat_id', 'is', null)
+
+      if (!Array.isArray(recipients) || recipients.length === 0) return
+      const newsSnippet = cleanText
+        ? sanitizeTelegramSnippet(cleanText, 240)
+        : 'Новое объявление от команды Winlog'
+
+      await notifyUsersBatchInTelegram(
+        recipients.map((rec: any) => ({
+          targetUserId: String(rec.id),
+          eventType: 'officialNews' as const,
+          payload: {
+            skipBlockCheck: true,
+            recipientProfile: rec,
+            text: `✦ <b>Новости Winlog</b>\n\n${newsSnippet}`,
+            url: '/messages/winlog',
+            buttonLabel: 'Открыть в Winlog ↗',
+          },
+        })),
+        { supabase: auth.supabase },
+        { batchSize: 20, delayMs: 350 },
+      )
+    } catch {}
+  })
 
   return NextResponse.json({
     ok: true,

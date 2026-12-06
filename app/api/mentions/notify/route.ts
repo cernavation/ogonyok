@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server'
 import { getAuthenticatedUser } from '@/lib/server/auth'
 import { getServerSupabase } from '@/lib/supabase/server'
 import { checkRateLimit } from '@/lib/server/rate-limit'
+import { runAfterResponse } from '@/lib/server/after-response'
+import { escapeTelegramHtml, sanitizeTelegramSnippet } from '@/lib/server/telegram'
+import { notifyUsersBatchInTelegram } from '@/lib/server/telegram-notify'
 import { normalizeVisibility } from '@/lib/ogonek/visibility'
 import {
   MAX_MENTIONS_PER_BATCH,
@@ -57,9 +60,13 @@ export async function POST(request: Request) {
 
     // Собираем упомянутых пользователей строго из не-приватных пунктов дня
     const mentionContextMap = new Map<string, MentionTargetContext>()
+    const mentionSnippetByUsername = new Map<string, string>()
 
-    const registerMention = (uname: string, vis: VisibilityLevel, gid: string | null) => {
+    const registerMention = (uname: string, vis: VisibilityLevel, gid: string | null, snippet?: string) => {
       if (vis === 'private') return
+      if (snippet && !mentionSnippetByUsername.has(uname)) {
+        mentionSnippetByUsername.set(uname, snippet)
+      }
       const existing = mentionContextMap.get(uname)
       if (!existing) {
         const groupIds = new Set<string>()
@@ -88,7 +95,7 @@ export async function POST(request: Request) {
             ? rawEntry.groupId
             : defaultGroupId
         for (const uname of extractMentionUsernames(rawEntry.text)) {
-          registerMention(uname, entryVis, entryGid)
+          registerMention(uname, entryVis, entryGid, rawEntry.text)
         }
       }
     } else if (dayVisibility !== 'private' && Array.isArray(body.usernames)) {
@@ -294,6 +301,41 @@ export async function POST(request: Request) {
     if (insErr) {
       return NextResponse.json({ ok: false, notified: 0, error: insErr.message })
     }
+
+    const snippetByRecipientId = new Map<string, string>()
+    for (const [uname, targetId] of targetIdByUsername.entries()) {
+      const raw = mentionSnippetByUsername.get(uname)
+      if (raw && !snippetByRecipientId.has(targetId)) {
+        snippetByRecipientId.set(targetId, sanitizeTelegramSnippet(raw, 120))
+      }
+    }
+
+    runAfterResponse(async () => {
+      const safeActor = escapeTelegramHtml(actorName)
+      await notifyUsersBatchInTelegram(
+        toNotify.map((recipientId) => {
+          const vis = eligibleByRecipientId.get(recipientId) || 'friends'
+          const snippet = snippetByRecipientId.get(recipientId) || ''
+          const feedUrl =
+            vis === 'public'
+              ? `/feed/following?highlightDay=${dayId}&authorId=${encodeURIComponent(uid)}`
+              : vis === 'group' && defaultGroupId
+              ? `/feed/friends?group=${encodeURIComponent(defaultGroupId)}&highlightDay=${dayId}&authorId=${encodeURIComponent(uid)}`
+              : `/feed/friends?highlightDay=${dayId}&authorId=${encodeURIComponent(uid)}`
+          return {
+            targetUserId: recipientId,
+            eventType: 'mentions' as const,
+            payload: {
+              actorUserId: uid,
+              text: `<b>${safeActor}</b> отметил(а) тебя в Дне #${dayId}${snippet ? `\n\n«${snippet}»` : ''}`,
+              url: feedUrl,
+              buttonLabel: 'Открыть ↗',
+            },
+          }
+        }),
+        { supabase },
+      )
+    })
 
     return NextResponse.json({ ok: true, notified: toNotify.length })
   } catch (err: any) {
