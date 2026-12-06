@@ -16,6 +16,7 @@ import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type Touch } from 'react'
 import type { GratitudeEntry, PrideEntry } from '@/lib/ogonek/types'
 import { formatPhotoAttachmentCaption, type AttachedPhotoTarget } from '@/lib/ogonek/attached-targets'
+import { richTextToPlainText } from '@/lib/ogonek/rich-text'
 
 export type MediaLightboxItem = {
   src: string
@@ -121,7 +122,12 @@ function normalizeItems(props: MediaLightboxProps): MediaLightboxItem[] {
 
 function prideTextsFromPrides(prides: (PrideEntry | string)[] | null | undefined): string[] {
   if (!Array.isArray(prides)) return []
-  return prides.map((p) => (typeof p === 'string' ? p : p?.text)).filter(Boolean) as string[]
+  return prides
+    .map((p) => {
+      const raw = typeof p === 'string' ? p : p?.text
+      return raw ? richTextToPlainText(raw) : ''
+    })
+    .filter(Boolean) as string[]
 }
 
 export function MediaLightbox(props: MediaLightboxProps) {

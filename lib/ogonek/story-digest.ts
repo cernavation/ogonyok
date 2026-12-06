@@ -11,6 +11,7 @@
  */
 
 import type { FriendProfile } from './friends'
+import { richTextToPlainText } from './rich-text.ts'
 import { getGratitudeText, type Day } from './types.ts'
 
 /** Плитка фото-сетки: настоящая фотография дня или процедурный «кадр» дня */
@@ -209,8 +210,12 @@ export function buildMyDigest(
     }
   }
 
-  const prides = (day.prides ?? []).map((p) => p.text).filter(Boolean)
-  const gratitudes = (day.gratitudes ?? []).map(getGratitudeText).filter(Boolean)
+  const prides = (day.prides ?? [])
+    .map((p) => richTextToPlainText(p.text || '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+  const gratitudes = (day.gratitudes ?? [])
+    .map((g) => richTextToPlainText(getGratitudeText(g) || '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
   const realPhotos = (day.photos ?? []).filter(Boolean)
   const seed = hashString(`day-${day.id}`)
   const shift = Math.floor(seed / 5)

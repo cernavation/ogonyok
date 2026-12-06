@@ -15,6 +15,7 @@ import { getAuthenticatedUser } from '@/lib/server/auth'
 import { apiErrorResponse, validateJsonBody, EvaluateDaySchema } from '@/lib/server/api-validator'
 import { getEffectiveTier } from '@/lib/server/tier'
 import { evaluateDayWithAI } from '@/lib/server/ai'
+import { richTextToPlainText } from '@/lib/ogonek/rich-text'
 
 export async function POST(request: Request) {
   const authUser = await getAuthenticatedUser(request)
@@ -59,17 +60,23 @@ export async function POST(request: Request) {
     )
   }
 
-  const prides: string[] = Array.isArray(body.prides)
-    ? body.prides.filter((p: unknown): p is string => typeof p === 'string' && p.trim().length > 0 && p.trim() !== '—')
+  const rawPrides: string[] = Array.isArray(body.prides)
+    ? body.prides.filter((p: unknown): p is string => typeof p === 'string')
     : Array.isArray(body.items)
-    ? body.items.filter((p: unknown): p is string => typeof p === 'string' && p.trim().length > 0 && p.trim() !== '—')
+    ? body.items.filter((p: unknown): p is string => typeof p === 'string')
     : []
+  const prides: string[] = rawPrides
+    .map((p) => richTextToPlainText(p).trim())
+    .filter((p) => p.length > 0 && p !== '—')
 
-  const gratitudes: string[] = Array.isArray(body.gratitudes)
+  const rawGrats: string[] = Array.isArray(body.gratitudes)
     ? body.gratitudes
         .map((g: unknown) => (typeof g === 'string' ? g : (g as any)?.text))
-        .filter((g: unknown): g is string => typeof g === 'string' && g.trim().length > 0 && g.trim() !== '—')
+        .filter((g: unknown): g is string => typeof g === 'string')
     : []
+  const gratitudes: string[] = rawGrats
+    .map((g) => richTextToPlainText(g).trim())
+    .filter((g) => g.length > 0 && g !== '—')
 
   if (prides.length === 0 && gratitudes.length === 0) {
     return NextResponse.json(

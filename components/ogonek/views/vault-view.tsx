@@ -34,8 +34,9 @@ import {
   type VaultFilterId,
   type VaultSortId,
 } from '@/lib/ogonek/vault-2'
+import { richTextToPlainText } from '@/lib/ogonek/rich-text'
 import { DayDetailModal } from '../analytics/day-detail-modal'
-import { InlineMentionText } from '../inline-mention-text'
+import { RichTextContent } from '../rich-text-content'
 import { Lightbox } from '../lightbox'
 import { HallOfFame, RandomProofModal, VaultPhotoThumb } from '../vault'
 
@@ -648,35 +649,47 @@ export function VaultView({
                   </div>
 
                   {/* Main pride text */}
-                  <p className="text-[15px] font-medium text-white leading-relaxed break-words">
+                  <div className="text-[15px] font-medium text-white leading-relaxed break-words w-full min-w-0">
                     {isItemLocked ? (
-                      item.text
+                      richTextToPlainText(item.text)
                     ) : (
-                      <InlineMentionText text={item.text} highlightQuery={search} />
+                      <RichTextContent
+                        text={item.text}
+                        highlightQuery={search}
+                        onImageClick={(src) => setLightboxSrc(src)}
+                      />
                     )}
-                  </p>
+                  </div>
 
                   {item.description && (
-                    <p className="text-[14px] text-white/65 leading-normal break-words">
+                    <div className="text-[14px] text-white/65 leading-normal break-words w-full min-w-0">
                       {isItemLocked ? (
-                        item.description
+                        richTextToPlainText(item.description)
                       ) : (
-                        <InlineMentionText text={item.description} highlightQuery={search} />
+                        <RichTextContent
+                          text={item.description}
+                          highlightQuery={search}
+                          onImageClick={(src) => setLightboxSrc(src)}
+                        />
                       )}
-                    </p>
+                    </div>
                   )}
 
                   {/* Gratitude match snippet when searching */}
                   {matchedGrat && (
                     <div className="rounded-xl bg-black border border-white/[0.08] px-3 py-2 flex items-start gap-2 text-[13px] text-white/75">
                       <Heart size={14} className="text-rose-400 fill-rose-400 shrink-0 mt-0.5" />
-                      <span className="break-words">
+                      <div className="break-words min-w-0 flex-1">
                         {isItemLocked ? (
-                          matchedGrat
+                          richTextToPlainText(matchedGrat)
                         ) : (
-                          <InlineMentionText text={matchedGrat} highlightQuery={search} />
+                          <RichTextContent
+                            text={matchedGrat}
+                            highlightQuery={search}
+                            onImageClick={(src) => setLightboxSrc(src)}
+                          />
                         )}
-                      </span>
+                      </div>
                     </div>
                   )}
 

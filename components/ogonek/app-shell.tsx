@@ -1661,11 +1661,20 @@ export function AppShell({
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (locked) return
-      const activeTag = document.activeElement?.tagName?.toLowerCase()
-      if (activeTag === 'input' || activeTag === 'textarea') return
+      const activeEl = document.activeElement
+      const activeTag = activeEl?.tagName?.toLowerCase()
+      if (
+        activeTag === 'input' ||
+        activeTag === 'textarea' ||
+        activeTag === 'select' ||
+        (activeEl instanceof HTMLElement &&
+          (activeEl.isContentEditable || Boolean(activeEl.closest('[contenteditable="true"], [role="dialog"]'))))
+      ) {
+        return
+      }
 
       if (e.key === 'p' || e.key === 'P' || e.key === 'з' || e.key === 'З') {
-        if (!e.metaKey && !e.ctrlKey) {
+        if (!e.metaKey && !e.ctrlKey && !e.altKey) {
           e.preventDefault()
           navigate('profile')
         }

@@ -30,13 +30,14 @@ import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
 import { formatPhotoAttachmentCaption } from '@/lib/ogonek/attached-targets'
 import { getInitials } from '@/lib/ogonek/initials'
 import { normalizeVisibility, visibilityMeta } from '@/lib/ogonek/visibility'
+import { richTextToPlainText } from '@/lib/ogonek/rich-text'
 import type { ChatAttachment, Day } from '@/lib/ogonek/types'
 import { useOgonekStore, syncDayToSupabase } from '@/lib/ogonek/use-ogonek-store'
 import dynamic from 'next/dynamic'
 import { IconButton, UserAvatar, VerifiedBadge } from './ui'
 import { DayEntries } from './day-entries'
 import { CommentsThread } from './comments-thread'
-import { InlineMentionText } from './inline-mention-text'
+import { RichTextContent } from './rich-text-content'
 import { ReactionBar } from './reaction-bar'
 import { Tooltip } from './tooltip'
 import { VisibilitySwitcher } from './visibility-switcher'
@@ -533,7 +534,7 @@ function DayCardComponent({
         data-day-number={day.id}
         data-day-author={postAuthorId || ''}
       >
-        <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 md:flex md:gap-3">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2.5">
           {/* Avatar with unified component */}
           <div className="flex-none pt-0.5 col-start-1 row-start-1">
             <UserAvatar
@@ -547,10 +548,8 @@ function DayCardComponent({
             />
           </div>
 
-          {/* Content */}
-          <div className="contents md:block md:flex-1 md:min-w-0">
-            {/* Header row: 2 clean rows on mobile (< md) at avatar height; inline wrap on desktop (>= md) */}
-            <div className="col-start-2 row-start-1 min-w-0 mb-2">
+          {/* Header (Row 1 beside avatar across both mobile & desktop; body below spans full symmetrical card width) */}
+          <div className="col-start-2 row-start-1 min-w-0 self-center">
               {/* Row 1: Name + VerifiedBadge on left, День #id + ⋯ on right */}
               <div className="flex items-center justify-between gap-1.5 md:gap-2 min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 md:flex-wrap">
@@ -650,9 +649,9 @@ function DayCardComponent({
               </div>
             </div>
 
-            {/* Body wrapper: 100% card width on < md, normal column child on >= md */}
+            {/* Body wrapper: 100% symmetrical card width on all viewports (no right-side badge column) */}
             <div className="col-span-2 min-w-0 w-full">
-              {/* Post body — ТЕКСТ ПОСТОВ */}
+              {/* Post body — ТЕКСТ ПОСТОВ НА ВСЮ ШИРИНУ */}
               {(() => {
                 const hasFirstScore =
                   !!firstPride &&
@@ -664,22 +663,24 @@ function DayCardComponent({
                   : 'public'
                 const nextFirstVis = effectiveFirstVis === 'private' ? 'public' : 'private'
                 return (
-                  <div className="flex flex-col-reverse md:flex-row md:items-start md:justify-between gap-1.5 md:gap-3 mt-1 mb-2 min-w-0">
-                    <p className="winlog-post-text w-full md:w-auto md:flex-1 text-[15px] leading-[1.45] md:leading-relaxed text-[var(--text-primary)] break-words [overflow-wrap:anywhere]">
-                      <InlineMentionText
-                        text={firstPride?.text || day.title}
-                        onOpenProfile={onOpenProfile}
-                      />
-                    </p>
+                  <div
+                    data-testid="day-card-first-pride"
+                    className="flex flex-col gap-1.5 mt-0.5 mb-2.5 min-w-0 w-full"
+                  >
                     {showFirstBadges && (
-                      <div className="flex items-center justify-between md:justify-end gap-2 w-full md:w-auto flex-none mb-1 md:mb-0">
-                        {hasFirstScore && firstPride && (
-                          <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
-                            {Number(firstPride.score ?? firstPride.scale).toFixed(1)}★
-                          </span>
-                        )}
+                      <div
+                        data-testid="day-card-first-pride-header"
+                        className="flex items-center justify-between gap-2 w-full min-w-0"
+                      >
+                        <div className="inline-flex items-center gap-1.5 min-w-0">
+                          {hasFirstScore && firstPride && (
+                            <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums">
+                              {Number(firstPride.score ?? firstPride.scale).toFixed(1)}★
+                            </span>
+                          )}
+                        </div>
                         {isOwner && firstPride && (
-                          <span className="ml-auto md:ml-0 flex-none">
+                          <div className="ml-auto flex-none">
                             <PrideVisibilityPill
                               visibility={effectiveFirstVis}
                               onClick={() => {
@@ -693,10 +694,20 @@ function DayCardComponent({
                                 )
                               }}
                             />
-                          </span>
+                          </div>
                         )}
                       </div>
                     )}
+                    <div
+                      data-testid="day-card-first-pride-body"
+                      className="winlog-post-text w-full min-w-0 text-[15px] leading-[1.55] text-[var(--text-primary)] break-words [overflow-wrap:anywhere]"
+                    >
+                      <RichTextContent
+                        text={firstPride?.text || day.title}
+                        onOpenProfile={onOpenProfile}
+                        onImageClick={(src) => onLightbox(src)}
+                      />
+                    </div>
                   </div>
                 )
               })()}
@@ -720,10 +731,10 @@ function DayCardComponent({
                     </span>
                   </button>
                 ) : (
-                  <div className="flex flex-col gap-2 pt-2 border-t border-[var(--line)]">
+                  <div className="flex flex-col gap-2.5 pt-2.5 border-t border-[var(--line)] w-full min-w-0">
                     {otherPrides.length > 0 && (
-                      <div className="flex flex-col gap-1.5">
-                        <span className="text-[13px] font-bold text-[var(--accent)] flex items-center gap-1">
+                      <div className="flex flex-col divide-y divide-white/[0.06] w-full min-w-0">
+                        <span className="text-[13px] font-bold text-[var(--accent)] flex items-center gap-1 pb-1.5">
                           <Flame size={13} /> Другие гордости дня:
                         </span>
                         {otherPrides.map((p, pIdx) => {
@@ -731,43 +742,50 @@ function DayCardComponent({
                           const effectiveVisibility = normalizeVisibility(p.visibility || day.visibility || 'public')
                           const isPrivate = effectiveVisibility === 'private'
                           const nextVis = isPrivate ? 'public' : 'private'
+                          const hasItemScore =
+                            (typeof p.score === 'number' && p.score > 0) ||
+                            (typeof p.scale === 'number' && p.scale > 0)
                           return (
                             <div
                               key={p.num || pIdx}
-                              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2 md:flex-nowrap md:items-start md:justify-start md:gap-2 md:py-1 winlog-post-text text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text-primary)]"
+                              data-testid={`day-card-expanded-pride-${p.num || pIdx + 2}`}
+                              className="flex flex-col gap-1.5 py-2.5 w-full min-w-0"
                             >
-                              <div className="flex items-center gap-2 md:contents">
-                                <span className="font-mono text-[var(--text-secondary)] text-[13px] font-normal md:w-4 md:text-right flex-none md:pt-0.5 md:order-1">
-                                  <span className="md:hidden">#</span>
-                                  {p.num || pIdx + 2}
+                              <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                                <span className="inline-flex items-center gap-1.5 font-mono text-[var(--text-secondary)] text-[13px] font-semibold">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#d76737] shrink-0" />
+                                  <span>#{p.num || pIdx + 2}</span>
                                 </span>
-                                {((typeof p.score === 'number' && p.score > 0) ||
-                                  (typeof p.scale === 'number' && p.scale > 0)) && (
-                                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] md:order-3">
-                                    {Number(p.score ?? p.scale).toFixed(1)}★
-                                  </span>
-                                )}
+                                <div className="inline-flex items-center gap-1.5 ml-auto shrink-0">
+                                  {hasItemScore && (
+                                    <span className="px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums">
+                                      {Number(p.score ?? p.scale).toFixed(1)}★
+                                    </span>
+                                  )}
+                                  {isOwner && (
+                                    <PrideVisibilityPill
+                                      visibility={effectiveVisibility}
+                                      compact
+                                      onClick={() => {
+                                        playClick(soundEnabled)
+                                        void setPrideVisibility(day.id, actualIndex >= 0 ? actualIndex : pIdx + 1, nextVis)
+                                        onNotify?.(
+                                          `Гордость #${p.num || pIdx + 2}: ${
+                                            nextVis === 'public' ? 'Публично 🌐' : 'Лично 🔒'
+                                          }`
+                                        )
+                                      }}
+                                    />
+                                  )}
+                                </div>
                               </div>
-                              {isOwner && (
-                                <span className="md:order-4 flex-none">
-                                  <PrideVisibilityPill
-                                    visibility={effectiveVisibility}
-                                    compact
-                                    onClick={() => {
-                                      playClick(soundEnabled)
-                                      void setPrideVisibility(day.id, actualIndex >= 0 ? actualIndex : pIdx + 1, nextVis)
-                                      onNotify?.(
-                                        `Гордость #${p.num || pIdx + 2}: ${
-                                          nextVis === 'public' ? 'Публично 🌐' : 'Лично 🔒'
-                                        }`
-                                      )
-                                    }}
-                                  />
-                                </span>
-                              )}
-                              <span className="w-full basis-full md:basis-auto md:w-auto md:flex-1 break-words [overflow-wrap:anywhere] winlog-post-text text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text-primary)] md:order-2">
-                                <InlineMentionText text={p.text} onOpenProfile={onOpenProfile} />
-                              </span>
+                              <div className="w-full min-w-0 break-words [overflow-wrap:anywhere] winlog-post-text text-[15px] leading-[1.55] font-normal text-[var(--text-primary)]">
+                                <RichTextContent
+                                  text={p.text}
+                                  onOpenProfile={onOpenProfile}
+                                  onImageClick={(src) => onLightbox(src)}
+                                />
+                              </div>
                             </div>
                           )
                         })}
@@ -775,8 +793,8 @@ function DayCardComponent({
                     )}
 
                     {otherGratitudes.length > 0 && (
-                      <div className="flex flex-col gap-1.5 pt-2">
-                        <span className="text-[13px] font-bold text-rose-500 flex items-center gap-1">
+                      <div className="flex flex-col divide-y divide-white/[0.06] pt-2 w-full min-w-0">
+                        <span className="text-[13px] font-bold text-rose-500 flex items-center gap-1 pb-1.5">
                           <Heart size={13} /> Благодарности дня:
                         </span>
                         {otherGratitudes.map((g, gIdx) => {
@@ -784,15 +802,21 @@ function DayCardComponent({
                           return (
                             <div
                               key={gIdx}
-                              className="flex flex-col gap-0.5 py-1.5 md:flex-row md:items-start md:gap-2 md:py-0.5 text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)]"
+                              className="flex flex-col gap-1 py-2 w-full min-w-0"
                             >
-                              <span className="font-mono text-[var(--muted)] text-[13px] font-normal md:w-4 md:text-right flex-none md:pt-0.5">
-                                <span className="md:hidden">#</span>
-                                {gIdx + 1}
-                              </span>
-                              <span className="w-full md:flex-1 break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45] md:leading-6 font-normal text-[var(--text)]">
-                                <InlineMentionText text={text} onOpenProfile={onOpenProfile} />
-                              </span>
+                              <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                                <span className="inline-flex items-center gap-1.5 font-mono text-[var(--muted)] text-[13px] font-semibold">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                                  <span>#{gIdx + 1}</span>
+                                </span>
+                              </div>
+                              <div className="w-full min-w-0 break-words [overflow-wrap:anywhere] text-[15px] leading-[1.55] font-normal text-[var(--text)]">
+                                <RichTextContent
+                                  text={text}
+                                  onOpenProfile={onOpenProfile}
+                                  onImageClick={(src) => onLightbox(src)}
+                                />
+                              </div>
                             </div>
                           )
                         })}
@@ -921,7 +945,6 @@ function DayCardComponent({
                 />
               </div>
             )}
-            </div>
           </div>
         </div>
       </article>
@@ -969,7 +992,7 @@ function DayCardComponent({
         typeof document !== 'undefined' &&
         createPortal(
           <PublishPrideStoryModal
-            prideText={day.prides[storyPrideIndex]?.text ?? ''}
+            prideText={richTextToPlainText(day.prides[storyPrideIndex]?.text ?? '')}
             prideIndex={storyPrideIndex}
             scale={day.prides[storyPrideIndex]?.scale}
             dayId={day.id}

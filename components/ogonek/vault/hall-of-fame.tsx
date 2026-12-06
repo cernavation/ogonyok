@@ -1,6 +1,7 @@
 'use client'
 
 import { Award, ChevronRight } from 'lucide-react'
+import { richTextToPlainText } from '@/lib/ogonek/rich-text'
 import type { VaultEntry } from '@/lib/ogonek/vault-2'
 
 type Props = {
@@ -56,7 +57,7 @@ export function HallOfFame({ items, onOpenDay }: Props) {
             </div>
 
             <p className="text-[14px] font-semibold text-white leading-snug line-clamp-3 break-words">
-              {item.text}
+              {richTextToPlainText(item.text)}
             </p>
 
             <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-white/[0.08] text-[13px] text-white/60">

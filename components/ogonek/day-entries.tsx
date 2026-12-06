@@ -17,7 +17,7 @@ import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { normalizeVisibility } from '@/lib/ogonek/visibility'
 import { canRequestAiEvaluation, normalizeTier } from '@/lib/ogonek/permissions'
 import { CommentsThread } from './comments-thread'
-import { InlineMentionText } from './inline-mention-text'
+import { RichTextContent } from './rich-text-content'
 import { ReactionBar } from './reaction-bar'
 import { StarRating } from './star-rating'
 import { Tooltip } from './tooltip'
@@ -297,17 +297,15 @@ function DayEntriesComponent({
             const isExpanded = activePrideIndex === index
 
             return (
-              <div className="flex flex-col py-1.5 border-b border-[var(--border-subtle)] last:border-0" key={p.num}>
-                <div className="relative flex items-start gap-2.5">
+              <div className="flex flex-col gap-1.5 py-2.5 border-b border-[var(--border-subtle)] last:border-0 w-full min-w-0" key={p.num}>
+                <div className="relative flex items-center justify-between gap-2 w-full min-w-0">
                   {sparkingNum === p.num && <VaultSpark active={true} />}
-                  <span className="text-[13px] leading-[22px] font-mono font-bold text-[var(--text-3)] flex-none w-5 text-right pt-0.5">
-                    {p.num}
-                  </span>
-                  <span className="flex-1 min-w-0 break-words winlog-post-text text-[var(--text-primary)] tracking-[-0.015em]">
-                    <InlineMentionText text={p.text} />
+                  <span className="inline-flex items-center gap-1.5 text-[13px] leading-[22px] font-mono font-bold text-[var(--text-3)]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#d76737] shrink-0" />
+                    <span>#{p.num}</span>
                   </span>
 
-                  <div className="flex items-center gap-1.5 flex-none" role="group" aria-label={`Опции гордости #${p.num}`}>
+                  <div className="flex items-center gap-1.5 flex-none ml-auto" role="group" aria-label={`Опции гордости #${p.num}`}>
                     {interactive ? (
                       <StarRating
                         value={rating}
@@ -349,9 +347,13 @@ function DayEntriesComponent({
                   </div>
                 </div>
 
+                <div className="w-full min-w-0 break-words winlog-post-text text-[15px] leading-[1.55] text-[var(--text-primary)] tracking-[-0.015em]">
+                  <RichTextContent text={p.text} />
+                </div>
+
                 {/* Раскрывающийся блок реакций и опций гордости */}
                 {isExpanded && canReact && (
-                  <div className="mt-2 pl-7 pt-2 pb-1 border-t border-[var(--border-subtle)] flex flex-col gap-2.5 bg-[var(--bg-elev)] rounded-xl p-2.5">
+                  <div className="mt-1 pt-2 pb-1 border-t border-[var(--border-subtle)] flex flex-col gap-2.5 bg-[var(--bg-elev)] rounded-xl p-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2" role="group" aria-label="Реакции на гордость">
                       <ReactionBar
                         target={prideTarget(dayId as number, index)}
@@ -434,16 +436,14 @@ function DayEntriesComponent({
             const isExpanded = activeGratitudeIndex === idx
 
             return (
-              <div className="flex flex-col py-1.5 border-b border-[var(--border-subtle)] last:border-0" key={`${idx}-${text.slice(0, 30)}`}>
-                <div className="relative flex items-start gap-2.5">
-                  <span className="text-[13px] leading-[22px] font-mono font-bold text-[#ff73ab]/80 flex-none w-5 text-right pt-0.5">
-                    {num}
-                  </span>
-                  <span className="flex-1 min-w-0 break-words winlog-post-text text-[var(--text-primary)] tracking-[-0.015em]">
-                    <InlineMentionText text={text} />
+              <div className="flex flex-col gap-1.5 py-2.5 border-b border-[var(--border-subtle)] last:border-0 w-full min-w-0" key={`${idx}-${text.slice(0, 30)}`}>
+                <div className="relative flex items-center justify-between gap-2 w-full min-w-0">
+                  <span className="inline-flex items-center gap-1.5 text-[13px] leading-[22px] font-mono font-bold text-[#ff73ab]/85">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff73ab] shrink-0" />
+                    <span>#{num}</span>
                   </span>
 
-                  <div className="flex items-center gap-1.5 flex-none" role="group" aria-label={`Опции благодарности #${num}`}>
+                  <div className="flex items-center gap-1.5 flex-none ml-auto" role="group" aria-label={`Опции благодарности #${num}`}>
                     {interactive ? (
                       <StarRating
                         value={rating}
@@ -477,7 +477,7 @@ function DayEntriesComponent({
                         size="sm"
                         icon={isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                         label="Реакции"
-                        tooltip={isExpanded ? 'Скрыть реакции' : 'Поставить реакцию'}
+                        tooltip={isExpanded ? 'Скрыть реакции' : 'Поставить реакции'}
                         active={isExpanded}
                         onClick={() => setActiveGratitudeIndex((prev) => (prev === idx ? null : idx))}
                       />
@@ -485,8 +485,12 @@ function DayEntriesComponent({
                   </div>
                 </div>
 
+                <div className="w-full min-w-0 break-words winlog-post-text text-[15px] leading-[1.55] text-[var(--text-primary)] tracking-[-0.015em]">
+                  <RichTextContent text={text} />
+                </div>
+
                 {isExpanded && canReact && (
-                  <div className="mt-2 pl-7 pt-2 pb-1 border-t border-[var(--border-subtle)] bg-[var(--bg-elev)] rounded-xl p-2.5">
+                  <div className="mt-1 pt-2 pb-1 border-t border-[var(--border-subtle)] bg-[var(--bg-elev)] rounded-xl p-2.5">
                     <ReactionBar
                       target={gratitudeTarget(dayId as number, idx)}
                       compact

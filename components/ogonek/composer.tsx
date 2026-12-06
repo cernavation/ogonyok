@@ -58,6 +58,20 @@ import {
   formatCharCount,
 } from '@/lib/ogonek/smart-composer'
 import dynamic from 'next/dynamic'
+import {
+  RichTextEditor,
+  type EditorCursorTriggerContext,
+  type RichTextEditorHandle,
+} from '@/components/ui/rich-text-editor'
+import {
+  countRichTextImages,
+  isRichTextEmpty,
+  isRichTextHtml,
+  MAX_INLINE_IMAGES_PER_ENTRY,
+  richTextToPlainText,
+  sanitizeRichTextHtml,
+  sanitizeRichTextUrl,
+} from '@/lib/ogonek/rich-text'
 import { ComposerMentionMenu } from './composer-mention-menu'
 import { buildComposerTagFlatList, ComposerTagMenu } from './composer-tag-menu'
 import { ModalShell } from './modal-shell'
@@ -814,8 +828,8 @@ export function Composer({
   useEffect(() => {
     if (activeEditingDay || didSubmitSuccess) return
     const hasAnyContent =
-      prides.some((p) => p.trim().length > 0) ||
-      gratitudes.some((g) => g.trim().length > 0) ||
+      prides.some((p) => !isRichTextEmpty(p)) ||
+      gratitudes.some((g) => !isRichTextEmpty(g)) ||
       Boolean(preview)
 
     if (hasAnyContent) {
@@ -918,8 +932,12 @@ export function Composer({
   const currentValues = tab === 'pride' ? prides : gratitudes
   const visibleValues = currentValues.slice(0, extra ? 6 : 5)
 
-  const filledPrides = prides.filter((p) => p.trim().length > 0)
-  const filledGratitudes = gratitudes.filter((g) => g.trim().length > 0)
+  const filledPrides = prides
+    .filter((p) => !isRichTextEmpty(p))
+    .map((p) => (isRichTextHtml(p) ? sanitizeRichTextHtml(p) : p.trim()))
+  const filledGratitudes = gratitudes
+    .filter((g) => !isRichTextEmpty(g))
+    .map((g) => (isRichTextHtml(g) ? sanitizeRichTextHtml(g) : g.trim()))
   const totalFilled = filledPrides.length + filledGratitudes.length
 
   const targetLevel = Math.max(
@@ -934,7 +952,7 @@ export function Composer({
   const highestFilledPride = useMemo(() => {
     let max = 0
     for (let i = 0; i < 5; i++) {
-      if ((prides[i] || '').trim().length > 0) max = i + 1
+      if (!isRichTextEmpty(prides[i])) max = i + 1
     }
     return max
   }, [prides])
@@ -942,7 +960,7 @@ export function Composer({
   const highestFilledGratitude = useMemo(() => {
     let max = 0
     for (let i = 0; i < 5; i++) {
-      if ((gratitudes[i] || '').trim().length > 0) max = i + 1
+      if (!isRichTextEmpty(gratitudes[i])) max = i + 1
     }
     return max
   }, [gratitudes])
@@ -993,7 +1011,10 @@ export function Composer({
 
   // Validation: ensure no pride or gratitude exceeds maxChars
   const hasOverlongItem = useMemo(() => {
-    return prides.some((p) => p.length > maxChars) || gratitudes.some((g) => g.length > maxChars)
+    return (
+      prides.some((p) => richTextToPlainText(p).length > maxChars) ||
+      gratitudes.some((g) => richTextToPlainText(g).length > maxChars)
+    )
   }, [prides, gratitudes, maxChars])
 
   // Validation: require at least level entries to publish (Правило 1 ТЗ) and within char limits
@@ -1016,6 +1037,13 @@ export function Composer({
         '94e9eaf7-ec74-4366-9ce3-7de1e670f52b'
 
       try {
+        const plainPrides = filledPrides
+          .map((p) => richTextToPlainText(p))
+          .filter((t) => t.trim().length > 0)
+        const plainGratitudes = filledGratitudes
+          .map((g) => richTextToPlainText(g))
+          .filter((t) => t.trim().length > 0)
+
         const res = await fetch('/api/evaluate', {
           method: 'POST',
           headers: {
@@ -1023,8 +1051,8 @@ export function Composer({
             'x-user-id': currentUserId,
           },
           body: JSON.stringify({
-            prides: filledPrides,
-            gratitudes: filledGratitudes,
+            prides: plainPrides.length > 0 ? plainPrides : ['Фото дня'],
+            gratitudes: plainGratitudes,
             userId: currentUserId,
           }),
         })
@@ -1039,7 +1067,7 @@ export function Composer({
           if (list) {
             let filledIdx = 0
             prides.forEach((p, origIdx) => {
-              if (p.trim().length > 0 && list[filledIdx]) {
+              if (!isRichTextEmpty(p) && list[filledIdx]) {
                 const item = list[filledIdx]
                 const sc = typeof item.score === 'number' ? item.score : (typeof item.scale === 'number' ? item.scale : 8)
                 if (!nextEvalMap[origIdx]) {
@@ -1070,9 +1098,7 @@ export function Composer({
     const q = questions[hintIndex % questions.length]
     setHintIndex((prev) => prev + 1)
     setCustomPlaceholder(q)
-    if (textareaRef.current) {
-      textareaRef.current.focus()
-    }
+    richEditorRef.current?.focus()
     onNotify?.(`💡 Подсказка: ${q}`)
   }
 
@@ -1115,7 +1141,7 @@ export function Composer({
     const ratings: Record<number, { scale: number; score?: number; overcome: OvercomeLevel; comment?: string }> = {}
     let filledIdx = 0
     prides.forEach((p, origIdx) => {
-      if (p.trim().length === 0) return
+      if (isRichTextEmpty(p)) return
       const ev = evalMap[origIdx]
       if (ev && ((typeof ev.score === 'number' && ev.score > 0) || ev.scale > 0)) {
         const sc = typeof ev.score === 'number' && ev.score > 0 ? ev.score : ev.scale
@@ -1134,7 +1160,7 @@ export function Composer({
     const prideGroupNames: Record<number, string | undefined> = {}
     let visIdx = 0
     prides.forEach((p, origIdx) => {
-      if (p.trim().length === 0) return
+      if (isRichTextEmpty(p)) return
       prideVisibilities[visIdx] = normalizeVisibility(prideVis[origIdx] ?? dayVisibility)
       prideGroupIds[visIdx] = prideGroupMap[origIdx]?.id || null
       prideGroupNames[visIdx] = prideGroupMap[origIdx]?.name
@@ -1146,7 +1172,7 @@ export function Composer({
     const gratitudeGroupNames: Record<number, string | undefined> = {}
     let gVisIdx = 0
     gratitudes.forEach((g, origIdx) => {
-      if (g.trim().length === 0) return
+      if (isRichTextEmpty(g)) return
       gratitudeVisibilities[gVisIdx] = normalizeVisibility(gratitudeVis[origIdx] ?? dayVisibility)
       gratitudeGroupIds[gVisIdx] = gratitudeGroupMap[origIdx]?.id || null
       gratitudeGroupNames[gVisIdx] = gratitudeGroupMap[origIdx]?.name
@@ -1319,7 +1345,8 @@ export function Composer({
     setCustomPlaceholder(null)
   }, [tab, activeSlot])
   const activeValue = currentValues[activeSlot] || ''
-  const currentLength = activeValue.length
+  const plainActiveText = useMemo(() => richTextToPlainText(activeValue), [activeValue])
+  const currentLength = plainActiveText.length
   const charRatio = maxChars > 0 ? currentLength / maxChars : 0
   const isOverLimit = currentLength > maxChars
   const showCharCounter = charRatio > 0.7 || isOverLimit
@@ -1344,9 +1371,51 @@ export function Composer({
     }))
   }
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const cursorRef = useRef<number | null>(null)
-  const pendingCursorPosRef = useRef<'start' | 'end' | null>(null)
+  const richEditorRef = useRef<RichTextEditorHandle | null>(null)
+  const editorWrapperRef = useRef<HTMLDivElement | null>(null)
+  const [uploadingInlineImages, setUploadingInlineImages] = useState(false)
+
+  const handleUploadInlineImages = useCallback(
+    async (files: File[]) => {
+      const validFiles = files.filter((f) => f && f.type.startsWith('image/'))
+      if (validFiles.length === 0) return
+
+      const existingCount = countRichTextImages(activeValue)
+      const remaining = Math.max(0, MAX_INLINE_IMAGES_PER_ENTRY - existingCount)
+      if (remaining === 0) {
+        onNotify?.(`Максимум ${MAX_INLINE_IMAGES_PER_ENTRY} изображений в одной записи`)
+        return
+      }
+
+      const queue = validFiles.slice(0, remaining)
+      if (validFiles.length > remaining) {
+        onNotify?.(`Будут добавлены первые ${remaining} фото (лимит ${MAX_INLINE_IMAGES_PER_ENTRY} на запись)`)
+      }
+
+      setUploadingInlineImages(true)
+      let inserted = 0
+      try {
+        for (const file of queue) {
+          const res = await uploadDayPhotoToStorage(file, file.name)
+          const safeUrl = res.ok && res.url ? sanitizeRichTextUrl(res.url) : null
+          if (safeUrl) {
+            richEditorRef.current?.insertImageUrl(safeUrl, file.name || 'Фото')
+            inserted += 1
+          } else {
+            onNotify?.(res.error || 'Не удалось загрузить фото в хранилище')
+          }
+        }
+        if (inserted > 0) {
+          playSuccess(soundEnabled)
+        }
+      } catch (err: any) {
+        onNotify?.(err?.message || 'Ошибка загрузки изображения')
+      } finally {
+        setUploadingInlineImages(false)
+      }
+    },
+    [activeValue, onNotify, soundEnabled],
+  )
 
   // ── @-упоминания друзей и участников Winlog ───────────────────────────
   const [mentionTrigger, setMentionTrigger] = useState<ActiveMentionQuery | null>(null)
@@ -1577,28 +1646,26 @@ export function Composer({
     }
   }, [mentionHighlightIdx, rankedMentionCandidates.length])
 
-  const syncMentionFromTextarea = useCallback((val: string, caretPos: number | null) => {
-    if (caretPos === null || caretPos < 0) {
-      setMentionTrigger(null)
-      return
-    }
-    setMentionTrigger(findActiveMentionQuery(val, caretPos))
-  }, [])
-
   const handleSelectMentionCandidate = useCallback(
     (candidate: MentionCandidate) => {
       if (!mentionTrigger) return
       playClick(soundEnabled)
-      const { nextText, nextCaretPos } = applyMentionReplacement(
-        activeValue,
-        mentionTrigger.startIndex,
-        mentionTrigger.endIndex,
-        candidate.username
-      )
-      if (tab === 'pride') {
-        setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+      const replaceLen = Math.max(1, mentionTrigger.endIndex - mentionTrigger.startIndex)
+      if (richEditorRef.current?.getEditor()) {
+        richEditorRef.current.replaceRangeWithText(replaceLen, `@${candidate.username} `)
+        richEditorRef.current.focus()
       } else {
-        setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+        const { nextText } = applyMentionReplacement(
+          activeValue,
+          mentionTrigger.startIndex,
+          mentionTrigger.endIndex,
+          candidate.username
+        )
+        if (tab === 'pride') {
+          setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+        } else {
+          setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+        }
       }
       seedMentionProfile({
         id: candidate.id,
@@ -1616,50 +1683,21 @@ export function Composer({
       })
       setMentionTrigger(null)
       setMentionHighlightIdx(0)
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (!el) return
-        try {
-          el.focus()
-          el.setSelectionRange(nextCaretPos, nextCaretPos)
-          cursorRef.current = nextCaretPos
-        } catch {}
-      })
     },
     [mentionTrigger, soundEnabled, activeValue, tab, activeSlot]
   )
 
   const handleInsertMentionTrigger = useCallback(() => {
     playClick(soundEnabled)
-    const el = textareaRef.current
-    const start = el?.selectionStart ?? activeValue.length
-    const end = el?.selectionEnd ?? activeValue.length
-    const charBefore = start > 0 ? activeValue[start - 1] : ''
-    const needsLeadingSpace = Boolean(charBefore && !/[\s([{"«—–-]/.test(charBefore))
-    const prefix = needsLeadingSpace ? ' @' : '@'
-    const nextText = `${activeValue.slice(0, start)}${prefix}${activeValue.slice(end)}`
-    const caretPos = start + prefix.length
-    const atIndex = caretPos - 1
-
-    if (tab === 'pride') {
-      setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
-    } else {
-      setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
-    }
     setTagTrigger(null)
     setMentionHighlightIdx(0)
-    setMentionTrigger({ query: '', startIndex: atIndex, endIndex: caretPos })
-
-    requestAnimationFrame(() => {
-      const node = textareaRef.current
-      if (!node) return
-      try {
-        node.focus()
-        node.setSelectionRange(caretPos, caretPos)
-        cursorRef.current = caretPos
-      } catch {}
-    })
-  }, [soundEnabled, activeValue, tab, activeSlot])
+    if (richEditorRef.current?.getEditor()) {
+      richEditorRef.current.insertTextAtCursor('@')
+      richEditorRef.current.focus()
+    } else {
+      setMentionTrigger({ query: '', startIndex: 0, endIndex: 1 })
+    }
+  }, [soundEnabled])
 
   // ── #-теги и карточки проектов ─────────────────────────────────────────
   const [tagTrigger, setTagTrigger] = useState<ActiveTagQuery | null>(null)
@@ -1771,82 +1809,60 @@ export function Composer({
     }
   }, [tagHighlightIdx, flatTagCandidates.length])
 
-  const syncInlineTriggersFromTextarea = useCallback((val: string, caretPos: number | null) => {
-    syncMentionFromTextarea(val, caretPos)
-    if (caretPos === null || caretPos < 0) {
+  const handleCursorContextChange = useCallback((ctx: EditorCursorTriggerContext) => {
+    if (ctx.isInsideCodeOrLink) {
+      setMentionTrigger(null)
       setTagTrigger(null)
       return
     }
-    const nextMention = findActiveMentionQuery(val, caretPos)
+    const nextMention = findActiveMentionQuery(ctx.textBefore, ctx.caretOffsetInBlock)
+    setMentionTrigger(nextMention)
     if (nextMention) {
       setTagTrigger(null)
       return
     }
-    setTagTrigger(findActiveTagQuery(val, caretPos))
-  }, [syncMentionFromTextarea])
+    setTagTrigger(findActiveTagQuery(ctx.textBefore, ctx.caretOffsetInBlock))
+  }, [])
 
   const handleSelectTagCandidate = useCallback(
     (tag: WinlogTag, explicitTrigger?: ActiveTagQuery | null) => {
       const targetTrigger = explicitTrigger ?? tagTrigger
       if (!targetTrigger) return
       playClick(soundEnabled)
-      const { nextText, nextCursor } = applyTagReplacement(
-        activeValue,
-        targetTrigger,
-        tag.slug
-      )
-      if (tab === 'pride') {
-        setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+      const replaceLen = Math.max(1, targetTrigger.endIndex - targetTrigger.startIndex)
+      if (richEditorRef.current?.getEditor()) {
+        richEditorRef.current.replaceRangeWithText(replaceLen, `#${tag.slug} `)
+        richEditorRef.current.focus()
       } else {
-        setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+        const { nextText } = applyTagReplacement(
+          activeValue,
+          targetTrigger,
+          tag.slug
+        )
+        if (tab === 'pride') {
+          setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+        } else {
+          setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
+        }
       }
       seedResolvedTag(tag, currentUid)
       setTagTrigger(null)
       setTagHighlightIdx(0)
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (!el) return
-        try {
-          el.focus()
-          el.setSelectionRange(nextCursor, nextCursor)
-          cursorRef.current = nextCursor
-        } catch {}
-      })
     },
     [tagTrigger, soundEnabled, activeValue, tab, activeSlot, currentUid]
   )
 
   const handleInsertTagTrigger = useCallback(() => {
     playClick(soundEnabled)
-    const el = textareaRef.current
-    const start = el?.selectionStart ?? activeValue.length
-    const end = el?.selectionEnd ?? activeValue.length
-    const charBefore = start > 0 ? activeValue[start - 1] : ''
-    const needsLeadingSpace = Boolean(charBefore && !/[\s([{"«—–-]/.test(charBefore))
-    const prefix = needsLeadingSpace ? ' #' : '#'
-    const nextText = `${activeValue.slice(0, start)}${prefix}${activeValue.slice(end)}`
-    const caretPos = start + prefix.length
-    const hashIndex = caretPos - 1
-
-    if (tab === 'pride') {
-      setPrides((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
-    } else {
-      setGratitudes((prev) => prev.map((item, i) => (i === activeSlot ? nextText : item)))
-    }
     setMentionTrigger(null)
     setTagHighlightIdx(0)
-    setTagTrigger({ query: '', startIndex: hashIndex, endIndex: caretPos })
-
-    requestAnimationFrame(() => {
-      const node = textareaRef.current
-      if (!node) return
-      try {
-        node.focus()
-        node.setSelectionRange(caretPos, caretPos)
-        cursorRef.current = caretPos
-      } catch {}
-    })
-  }, [soundEnabled, activeValue, tab, activeSlot])
+    if (richEditorRef.current?.getEditor()) {
+      richEditorRef.current.insertTextAtCursor('#')
+      richEditorRef.current.focus()
+    } else {
+      setTagTrigger({ query: '', startIndex: 0, endIndex: 1 })
+    }
+  }, [soundEnabled])
 
   const handleOpenCreateTagFromMenu = useCallback(
     (seedSlug: string) => {
@@ -1917,7 +1933,8 @@ export function Composer({
   const handleSplitRemainder = () => {
     playClick(soundEnabled)
     const activeValues = tab === 'pride' ? prides : gratitudes
-    const result = splitRemainder(activeValues, activeSlot, maxChars)
+    const plainValues = activeValues.map((v) => richTextToPlainText(v))
+    const result = splitRemainder(plainValues, activeSlot, maxChars)
 
     if (tab === 'pride') {
       setPrides(result.newValues)
@@ -1926,77 +1943,11 @@ export function Composer({
     }
 
     setActiveSlot(result.remainderSlot)
-    pendingCursorPosRef.current = 'start'
     const labelItem = tab === 'pride' ? 'гордость' : 'благодарность'
     showSmartToast(`Остаток перенесён в ${labelItem} №${result.remainderSlot + 1}`)
   }
 
-  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    // 1. Проверяем изображение в буфере (Part 2)
-    const items = e.clipboardData?.items
-    if (items) {
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]
-        if (item.type.startsWith('image/')) {
-          e.preventDefault()
-          const file = item.getAsFile()
-          if (file) {
-            handleImagePaste(file)
-          }
-          return
-        }
-      }
-    }
-
-    // 2. Получаем вставленный текст
-    const pastedText = e.clipboardData?.getData('text')
-    if (!pastedText) return
-
-    // (c) Одиночная ссылка отдельно: остаётся ссылкой, слот не переключается
-    if (isSingleUrl(pastedText)) {
-      return
-    }
-
-    // (b) Список (нумерация, маркеры или несколько абзацев): раскладываем по слотам (до 3)
-    const listItems = parseListItems(pastedText)
-    if (listItems && listItems.length >= 2) {
-      e.preventDefault()
-      const prevPrides = [...prides]
-      const prevGratitudes = [...gratitudes]
-      const prevSlot = activeSlot
-      const activeValues = tab === 'pride' ? prides : gratitudes
-
-      const distResult = distributeListItems(activeValues, activeSlot, listItems)
-
-      if (tab === 'pride') {
-        setPrides(distResult.newValues)
-      } else {
-        setGratitudes(distResult.newValues)
-      }
-
-      setActiveSlot(distResult.nextFocusSlot)
-
-      const labelPlural = tab === 'pride' ? 'гордостям' : 'благодарностям'
-      showSmartToast(`Разложил по ${distResult.distributedCount} ${labelPlural}`, () => {
-        if (tab === 'pride') {
-          setPrides(prevPrides)
-        } else {
-          setGratitudes(prevGratitudes)
-        }
-        setActiveSlot(prevSlot)
-        onNotify?.('Вставка списка отменена')
-      })
-      return
-    }
-
-    // Для обычного текста (включая длинный) позволяем браузеру вставить текст нативно,
-    // чтобы сохранить целостность нативного стека отмены (Cmd+Z / Ctrl+Z).
-  }
-
   const handleActiveChange = (val: string) => {
-    if (textareaRef.current) {
-      cursorRef.current = textareaRef.current.selectionStart
-    }
     if (tab === 'pride') {
       setPrides((prev) => {
         const next = [...prev]
@@ -2012,20 +1963,6 @@ export function Composer({
     }
   }
 
-  // Защита позиции курсора при смене слота клавиатурой (↑ в конец, ↓ в начало)
-  useEffect(() => {
-    if (textareaRef.current && pendingCursorPosRef.current) {
-      const posType = pendingCursorPosRef.current
-      pendingCursorPosRef.current = null
-      const len = textareaRef.current.value.length
-      const pos = posType === 'end' ? len : 0
-      try {
-        textareaRef.current.focus()
-        textareaRef.current.setSelectionRange(pos, pos)
-      } catch {}
-    }
-  }, [activeSlot])
-
   const handleSwitchTab = (nextTab: Mode) => {
     playClick(soundEnabled)
     setTab(nextTab)
@@ -2033,7 +1970,7 @@ export function Composer({
     const nextLimit = nextTab === 'gratitude' ? gratitudeVisibleSlots : prideVisibleSlots
     const firstEmptyIdx = targetList
       .slice(0, nextLimit)
-      .findIndex((item) => !item || item.trim().length === 0)
+      .findIndex((item) => isRichTextEmpty(item))
     setActiveSlot(firstEmptyIdx >= 0 ? firstEmptyIdx : 0)
   }
 
@@ -2170,7 +2107,7 @@ export function Composer({
       onClose={onClose}
       hideHeader
       closeOnEscape={storyModalIndex === null && !dateMenuOpen && !audienceMenuOpen && !showPublicWarning && !mentionMenuOpen && !tagMenuOpen && createTagModalSlug === null}
-      modalClassName="w-full! max-w-[min(100vw-20px,600px)]! sm:max-w-[600px]! overflow-x-hidden! box-border! p-2.5! min-[375px]:p-3.5! sm:p-[23px]! rounded-2xl! bg-[var(--bg-surface)]! border! border-[var(--border-subtle)]!"
+      modalClassName="w-full! max-w-[min(100vw-20px,680px)]! sm:max-w-[680px]! md:max-w-[680px]! overflow-x-hidden! box-border! p-2.5! min-[375px]:p-3.5! sm:p-[23px]! rounded-2xl! bg-[var(--bg-surface)]! border! border-[var(--border-subtle)]!"
     >
       <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[100vw] overflow-x-hidden box-border">
       {/* ── X.COM CANONICAL COMPOSER ────────────────────────────────────────── */}
@@ -2286,7 +2223,8 @@ export function Composer({
         >
           {Array.from({ length: currentVisibleSlots }, (_, slot) => {
             const val = currentValues[slot] || ''
-            const isFilled = val.trim().length > 0
+            const isFilled = !isRichTextEmpty(val)
+            const plainVal = richTextToPlainText(val)
             const isActive = activeSlot === slot
             const isOptional = slot >= targetLevel
             const slotVis: VisibilityLevel =
@@ -2314,7 +2252,7 @@ export function Composer({
                     ? 'bg-white/[0.02] text-white/55 border border-dashed border-white/[0.16] hover:bg-white/[0.07]'
                     : 'bg-white/[0.03] text-white/50 border border-white/[0.09] hover:bg-white/[0.07]'
                 }`}
-                title={`Пункт ${slot + 1}${isOptional ? ' (доп. сверх темпа)' : ''}${isFilled ? ': ' + val : ' (пусто)'}${isItemPrivate ? ' (🔒 лично)' : ''}`}
+                title={`Пункт ${slot + 1}${isOptional ? ' (доп. сверх темпа)' : ''}${isFilled ? ': ' + (plainVal || 'изображение') : ' (пусто)'}${isItemPrivate ? ' (🔒 лично)' : ''}`}
               >
                 <span>{slot + 1}</span>
                 {isOptional && (
@@ -2798,177 +2736,125 @@ export function Composer({
         </div>
       )}
 
-      {/* 2. Большое поле 20px без рамки */}
-      <textarea
-        key={`${tab}-${activeSlot}`}
-        ref={textareaRef}
-        id="composer-slot-textarea"
+      {/* 2. Rich Text редактор Tiptap в стиле Winlog Pure Black */}
+      <div
+        ref={editorWrapperRef}
         data-tour="composer-pride"
-        autoFocus
-        rows={4}
-        value={activeValue}
-        onChange={(e) => {
-          handleActiveChange(e.target.value)
-          syncInlineTriggersFromTextarea(e.target.value, e.target.selectionStart)
-        }}
-        onClick={(e) => {
-          syncInlineTriggersFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)
-        }}
-        onKeyUp={(e) => {
-          if (
-            (mentionMenuOpen || tagMenuOpen) &&
-            (e.key === 'ArrowDown' ||
-              e.key === 'ArrowUp' ||
-              e.key === 'Enter' ||
-              e.key === 'Tab' ||
-              e.key === 'Escape')
-          ) {
-            return
+        className="my-2.5 w-full min-w-0"
+      >
+        <RichTextEditor
+          key={`${tab}-${activeSlot}`}
+          ref={richEditorRef}
+          value={activeValue}
+          onValueChange={handleActiveChange}
+          onCursorContextChange={handleCursorContextChange}
+          onUploadImages={handleUploadInlineImages}
+          uploadingImages={uploadingInlineImages}
+          placeholder={
+            customPlaceholder ||
+            (tab === 'pride'
+              ? 'Что получилось? Чем гордишься сегодня?'
+              : 'За что благодарен сегодня?')
           }
-          syncInlineTriggersFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)
-        }}
-        onPaste={handlePaste}
-        onKeyDown={(e) => {
-          // 0. Навигация в открытом @-меню автодополнения
-          if (mentionMenuOpen) {
-            if (e.key === 'Escape') {
-              e.preventDefault()
-              e.stopPropagation()
-              e.nativeEvent.stopPropagation()
-              setMentionTrigger(null)
-              return
-            }
-            if (rankedMentionCandidates.length > 0) {
-              if (e.key === 'ArrowDown') {
+          editorTestId="composer-richtext-editor"
+          editorAriaLabel={`Пункт ${activeSlot + 1}`}
+          onEditorKeyDown={(e) => {
+            if (mentionMenuOpen) {
+              if (e.key === 'Escape') {
                 e.preventDefault()
                 e.stopPropagation()
-                setMentionHighlightIdx((prev) => (prev + 1) % rankedMentionCandidates.length)
-                return
+                setMentionTrigger(null)
+                return true
               }
-              if (e.key === 'ArrowUp') {
-                e.preventDefault()
-                e.stopPropagation()
-                setMentionHighlightIdx(
-                  (prev) => (prev - 1 + rankedMentionCandidates.length) % rankedMentionCandidates.length
-                )
-                return
-              }
-              if (
-                e.key === 'Tab' ||
-                (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey)
-              ) {
-                e.preventDefault()
-                e.stopPropagation()
-                e.nativeEvent.stopPropagation()
-                const chosen = rankedMentionCandidates[mentionHighlightIdx] || rankedMentionCandidates[0]
-                if (chosen) {
-                  handleSelectMentionCandidate(chosen)
+              if (rankedMentionCandidates.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setMentionHighlightIdx((prev) => (prev + 1) % rankedMentionCandidates.length)
+                  return true
                 }
-                return
-              }
-            }
-          }
-
-          // 0b. Навигация в открытом #-меню тегов и проектов
-          if (tagMenuOpen) {
-            if (e.key === 'Escape') {
-              e.preventDefault()
-              e.stopPropagation()
-              e.nativeEvent.stopPropagation()
-              setTagTrigger(null)
-              return
-            }
-            if (flatTagCandidates.length > 0) {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault()
-                e.stopPropagation()
-                setTagHighlightIdx((prev) => (prev + 1) % flatTagCandidates.length)
-                return
-              }
-              if (e.key === 'ArrowUp') {
-                e.preventDefault()
-                e.stopPropagation()
-                setTagHighlightIdx(
-                  (prev) => (prev - 1 + flatTagCandidates.length) % flatTagCandidates.length
-                )
-                return
-              }
-              if (
-                e.key === 'Tab' ||
-                (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey)
-              ) {
-                e.preventDefault()
-                e.stopPropagation()
-                e.nativeEvent.stopPropagation()
-                const chosen = flatTagCandidates[tagHighlightIdx] || flatTagCandidates[0]
-                if (chosen) {
-                  handleSelectTagCandidate(chosen)
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setMentionHighlightIdx(
+                    (prev) => (prev - 1 + rankedMentionCandidates.length) % rankedMentionCandidates.length
+                  )
+                  return true
                 }
-                return
+                if (
+                  e.key === 'Tab' ||
+                  (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey)
+                ) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const chosen = rankedMentionCandidates[mentionHighlightIdx] || rankedMentionCandidates[0]
+                  if (chosen) handleSelectMentionCandidate(chosen)
+                  return true
+                }
               }
             }
-          }
 
-          // 1. Ctrl/Cmd+Enter = Записать
-          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-            e.preventDefault()
-            handlePublish()
-            return
-          }
-
-          // 2. Tab / Shift+Tab между доступными слотами
-          if (e.key === 'Tab') {
-            e.preventDefault()
-            const count = Math.max(1, currentVisibleSlots)
-            const next = e.shiftKey ? (activeSlot + count - 1) % count : (activeSlot + 1) % count
-            setActiveSlot(next)
-            return
-          }
-
-          // 3. ↑ в начале поля = предыдущий слот (курсор в конец)
-          if (e.key === 'ArrowUp') {
-            const isAtStart = e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0
-            if (isAtStart && activeSlot > 0) {
-              e.preventDefault()
-              pendingCursorPosRef.current = 'end'
-              setActiveSlot(activeSlot - 1)
-              return
+            if (tagMenuOpen) {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                setTagTrigger(null)
+                return true
+              }
+              if (flatTagCandidates.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setTagHighlightIdx((prev) => (prev + 1) % flatTagCandidates.length)
+                  return true
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setTagHighlightIdx(
+                    (prev) => (prev - 1 + flatTagCandidates.length) % flatTagCandidates.length
+                  )
+                  return true
+                }
+                if (
+                  e.key === 'Tab' ||
+                  (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey)
+                ) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const chosen = flatTagCandidates[tagHighlightIdx] || flatTagCandidates[0]
+                  if (chosen) handleSelectTagCandidate(chosen)
+                  return true
+                }
+              }
             }
-          }
 
-          // 4. ↓ в конце поля = следующий слот (курсор в начало)
-          if (e.key === 'ArrowDown') {
-            const isAtEnd =
-              e.currentTarget.selectionStart === activeValue.length &&
-              e.currentTarget.selectionEnd === activeValue.length
-            if (isAtEnd && activeSlot < currentVisibleSlots - 1) {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
               e.preventDefault()
-              pendingCursorPosRef.current = 'start'
-              setActiveSlot(activeSlot + 1)
-              return
+              void handlePublish()
+              return true
             }
-          }
 
-          // 5. Enter без Shift в заполненном поле -> следующий слот
-          if (e.key === 'Enter' && !e.shiftKey && activeValue.trim().length > 0 && activeSlot < currentVisibleSlots - 1) {
-            e.preventDefault()
-            setActiveSlot(activeSlot + 1)
-            return
-          }
-        }}
-        placeholder={
-          customPlaceholder ||
-          (tab === 'pride'
-            ? 'Что получилось? Чем гордишься сегодня?'
-            : 'За что благодарен сегодня?')
-        }
-        className="w-full bg-transparent text-[20px] leading-[28px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] border-0 outline-none resize-none px-1.5 py-1 focus:ring-0 my-3 min-h-[190px] sm:min-h-[210px]"
-        aria-label={`Пункт ${activeSlot + 1}`}
-      />
+            if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              const ed = richEditorRef.current?.getEditor()
+              if (ed && (ed.isActive('bulletList') || ed.isActive('orderedList'))) {
+                return false
+              }
+              e.preventDefault()
+              const count = Math.max(1, currentVisibleSlots)
+              const next = e.shiftKey ? (activeSlot + count - 1) % count : (activeSlot + 1) % count
+              setActiveSlot(next)
+              return true
+            }
+
+            return false
+          }}
+        />
+      </div>
 
       <ComposerMentionMenu
         isOpen={mentionMenuOpen}
-        anchorRef={textareaRef}
+        anchorRef={editorWrapperRef}
         candidates={rankedMentionCandidates}
         highlightedIndex={mentionHighlightIdx}
         loading={mentionSearchLoading}
@@ -2980,7 +2866,7 @@ export function Composer({
 
       <ComposerTagMenu
         isOpen={tagMenuOpen}
-        anchorRef={textareaRef}
+        anchorRef={editorWrapperRef}
         myTags={tagAutocompleteData.myTags}
         recentTags={tagAutocompleteData.recentTags}
         publicTags={tagAutocompleteData.publicTags}
@@ -3209,34 +3095,28 @@ export function Composer({
       {/* 3. Нижняя панель: слева только фото, справа компактная ?-подсказка и 1/5 */}
       <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border)] w-full max-w-[100vw] overflow-x-hidden box-border">
         <div className="flex items-center gap-1.5" role="group" aria-label="Инструменты записи">
-          {/* Фото / Медиа */}
-          <label
+          {/* Фото / Вставить изображение в текст */}
+          <button
+            type="button"
             id="composer-attach-photo-btn"
-            onClick={(e) => {
-              if (tierLimits.maxPhotosPerDay === 0) {
-                e.preventDefault()
-                playClick(soundEnabled)
-                window.dispatchEvent(
-                  new CustomEvent('ogonek:open-upgrade', {
-                    detail: { feature: 'photos', force: true },
-                  })
-                )
-                onNotify?.('Прикрепление фото доступно на тарифе Премиум (на Базовом — 0 фото/день)')
-              }
+            data-testid="composer-attach-photo-btn"
+            onClick={() => {
+              playClick(soundEnabled)
+              richEditorRef.current?.openImagePicker()
             }}
             className="w-9 h-9 min-w-[36px]! min-h-[36px]! rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
-            title="Прикрепить фото дня"
-            aria-label="Прикрепить фото дня"
+            title="Вставить фото в текст"
+            aria-label="Вставить фото в текст"
           >
             <ImagePlus size={18} />
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleFileChange}
-              className="sr-only"
-            />
-          </label>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFileChange}
+            className="sr-only"
+          />
 
           {/* Упомянуть друга (@) */}
           <Tooltip content="Упомянуть друга">
@@ -3348,8 +3228,8 @@ export function Composer({
         createPortal(
           <EvaluationCeremonyModal
             isOpen={showCeremonyModal}
-            prides={filledPrides}
-            gratitudes={filledGratitudes}
+            prides={filledPrides.map((p) => richTextToPlainText(p) || 'Фото дня')}
+            gratitudes={filledGratitudes.map((g) => richTextToPlainText(g))}
             dayNumber={activeEditingDay?.id ?? displayDayId ?? 1}
             soundEnabled={soundEnabled}
             onClose={() => setShowCeremonyModal(false)}

@@ -1,4 +1,5 @@
 import type { VisibilityLevel } from './types.ts'
+import { isRichTextEmpty, isRichTextHtml, richTextToPlainText } from './rich-text.ts'
 import {
   isLikelyHexColor,
   MAX_TAGS_PER_BATCH,
@@ -307,9 +308,11 @@ export function parseMentionSegments(text: string): MentionSegment[] {
  */
 export function extractTagSlugs(text: string, limit = MAX_TAGS_PER_BATCH): string[] {
   if (!text || !text.includes('#')) return []
+  const source = isRichTextHtml(text) ? richTextToPlainText(text) : text
+  if (!source || !source.includes('#')) return []
   const out: string[] = []
   const seen = new Set<string>()
-  for (const seg of parseInlineSegments(text)) {
+  for (const seg of parseInlineSegments(source)) {
     if (seg.type !== 'tag') continue
     if (seen.has(seg.key)) continue
     seen.add(seg.key)
@@ -345,9 +348,11 @@ export function extractTagSlugsFromTexts(
  */
 export function extractMentionUsernames(text: string, limit = MAX_MENTIONS_PER_BATCH): string[] {
   if (!text || !text.includes('@')) return []
+  const source = isRichTextHtml(text) ? richTextToPlainText(text) : text
+  if (!source || !source.includes('@')) return []
   const out: string[] = []
   const seen = new Set<string>()
-  for (const seg of parseMentionSegments(text)) {
+  for (const seg of parseMentionSegments(source)) {
     if (seg.type !== 'mention') continue
     if (seen.has(seg.key)) continue
     seen.add(seg.key)
@@ -498,7 +503,7 @@ export function selectLatestVisiblePride(params: {
       .filter((p) => {
         if (!p || !p.text) return false
         const cleanText = String(p.text).trim()
-        if (!cleanText || cleanText === '—') return false
+        if (!cleanText || cleanText === '—' || isRichTextEmpty(cleanText)) return false
 
         const matchesDay =
           (dayIdStr && p.day_id != null && String(p.day_id) === dayIdStr) ||
@@ -524,7 +529,7 @@ export function selectLatestVisiblePride(params: {
       const dateKey = extractDayDateKey(day)
       const rawDate = day.date_iso || day.day_date || day.created_at || null
       return {
-        text: String(top.text).trim(),
+        text: richTextToPlainText(String(top.text)).trim() || 'Фото дня',
         dayNumber: typeof day.day_number === 'number' ? day.day_number : null,
         dateISO: rawDate ? String(rawDate) : null,
         isToday: dateKey === todayKey,

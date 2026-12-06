@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { normalizeHHMM } from '../ogonek/telegram-prefs.ts'
+import { isRichTextHtml, richTextToPlainText } from '../ogonek/rich-text.ts'
 
 export const DEFAULT_TELEGRAM_BOT_USERNAME = 'winlog_life_bot'
 export const DEFAULT_TELEGRAM_TIMEZONE = 'Europe/Chisinau'
@@ -113,7 +114,10 @@ export function escapeTelegramHtml(input: string | null | undefined): string {
 }
 
 export function sanitizeTelegramSnippet(input: string | null | undefined, maxLen = 140): string {
-  const collapsed = String(input ?? '')
+  const raw = String(input ?? '')
+  const isTiptapDocument = /^\s*<(?:p|div|h[1-6]|ul|ol|blockquote|pre)\b[^>]*>/i.test(raw)
+  const normalized = isTiptapDocument && isRichTextHtml(raw) ? richTextToPlainText(raw) : raw
+  const collapsed = normalized
     .replace(/\u2014/g, '-')
     .replace(/\s+/g, ' ')
     .trim()

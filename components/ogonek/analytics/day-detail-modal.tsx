@@ -4,8 +4,9 @@ import { ArrowUpRight, Flame, Heart, Star } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { resolvePhotoUrl } from '@/lib/ogonek/photos'
 import { formatDateRu, resolveDayScore } from '@/lib/ogonek/stats-2'
+import { isRichTextEmpty } from '@/lib/ogonek/rich-text'
 import type { Day } from '@/lib/ogonek/types'
-import { InlineMentionText } from '../inline-mention-text'
+import { RichTextContent } from '../rich-text-content'
 import { ModalShell } from '../modal-shell'
 
 type Props = {
@@ -54,11 +55,11 @@ export function DayDetailModal({ day, onClose, onOpenPhoto, onOpenInFeed }: Prop
 
   const dayScore = resolveDayScore(day)
   const dateLabel = day.dateISO ? formatDateRu(day.dateISO) : `День #${day.id}`
-  const prides = (day.prides || []).filter((p) => p?.text && p.text.trim() !== '' && p.text.trim() !== '—')
+  const prides = (day.prides || []).filter((p) => p?.text && !isRichTextEmpty(p.text) && p.text.trim() !== '—')
   const gratitudes = (day.gratitudes || [])
     .map((g) => (typeof g === 'string' ? g : g?.text || ''))
     .map((t) => t.trim())
-    .filter((t) => t.length > 0 && t !== '—')
+    .filter((t) => !isRichTextEmpty(t) && t !== '—')
 
   return (
     <ModalShell
@@ -87,16 +88,24 @@ export function DayDetailModal({ day, onClose, onOpenPhoto, onOpenInFeed }: Prop
               {prides.map((p, idx) => {
                 const sc = typeof p.score === 'number' && p.score > 0 ? p.score : p.scale
                 return (
-                  <div key={idx} className="px-3.5 py-2.5 flex items-start justify-between gap-3">
-                    <p className="text-[14px] leading-relaxed text-white flex-1 break-words">
-                      <span className="text-white/50 font-semibold mr-1.5">{String(idx + 1).padStart(2, '0')}</span>
-                      <InlineMentionText text={p.text} />
-                    </p>
-                    {typeof sc === 'number' && sc > 0 && (
-                      <span className="text-[13px] font-bold text-[#d76737] tabular-nums shrink-0">
-                        ★ {sc.toFixed(1)}
+                  <div key={idx} className="px-3.5 py-3 flex flex-col gap-1.5 w-full min-w-0">
+                    <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-white/55 font-mono text-xs font-semibold">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#d76737]" />
+                        <span>#{String(idx + 1).padStart(2, '0')}</span>
                       </span>
-                    )}
+                      {typeof sc === 'number' && sc > 0 && (
+                        <span className="text-[12px] font-bold text-[#d76737] tabular-nums shrink-0">
+                          ★ {sc.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[14px] leading-relaxed text-white w-full min-w-0 break-words">
+                      <RichTextContent
+                        text={p.text}
+                        onImageClick={(src) => onOpenPhoto?.(src, day)}
+                      />
+                    </div>
                   </div>
                 )
               })}
@@ -112,9 +121,17 @@ export function DayDetailModal({ day, onClose, onOpenPhoto, onOpenInFeed }: Prop
             </h4>
             <div className="divide-y divide-white/[0.08] rounded-xl border border-white/[0.1] bg-black">
               {gratitudes.map((text, idx) => (
-                <div key={idx} className="px-3.5 py-2.5 text-[14px] leading-relaxed text-white/90 break-words">
-                  <span className="text-white/50 font-semibold mr-1.5">{String(idx + 1).padStart(2, '0')}</span>
-                  <InlineMentionText text={text} />
+                <div key={idx} className="px-3.5 py-3 flex flex-col gap-1.5 w-full min-w-0">
+                  <span className="inline-flex items-center gap-1.5 text-white/50 font-mono text-xs font-semibold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                    <span>#{String(idx + 1).padStart(2, '0')}</span>
+                  </span>
+                  <div className="text-[14px] leading-relaxed text-white/90 w-full min-w-0 break-words">
+                    <RichTextContent
+                      text={text}
+                      onImageClick={(src) => onOpenPhoto?.(src, day)}
+                    />
+                  </div>
                 </div>
               ))}
             </div>

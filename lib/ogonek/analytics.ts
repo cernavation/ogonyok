@@ -20,6 +20,7 @@ import {
   countActiveFocusSteps,
   countFulfilledSteps,
 } from './morning-focus'
+import { richTextToPlainText } from './rich-text.ts'
 import type {
   AnalyticsPeriod,
   Day,
@@ -1106,10 +1107,10 @@ export function computeFrequentTopics(days: Day[]): FrequentTopic[] {
   for (const day of days) {
     const textPool: string[] = []
     if (day.tags) textPool.push(...day.tags)
-    for (const p of day.prides) if (p.text) textPool.push(p.text)
+    for (const p of day.prides) if (p.text) textPool.push(richTextToPlainText(p.text))
     for (const g of day.gratitudes) {
-      if (typeof g === 'string') textPool.push(g)
-      else if (g?.text) textPool.push(g.text)
+      if (typeof g === 'string') textPool.push(richTextToPlainText(g))
+      else if (g?.text) textPool.push(richTextToPlainText(g.text))
     }
 
     const unifiedText = textPool.join(' ').toLowerCase()

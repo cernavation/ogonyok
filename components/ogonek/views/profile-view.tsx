@@ -83,7 +83,7 @@ import {
 } from '@/lib/ogonek/message-requests-client'
 import { MessageRequestModal } from '../messenger/message-request-modal'
 import { DayCard } from '../day-card'
-import { InlineMentionText } from '../inline-mention-text'
+import { RichTextContent } from '../rich-text-content'
 import { EditProfileModal } from '../edit-profile-modal'
 import { FriendsManager } from '../friends-manager'
 import { ShareProfileModal } from '../share-profile-modal'
@@ -1658,12 +1658,13 @@ export function ProfileView({
                         </span>
                       </div>
                     </div>
-                    <p className="text-[15px] leading-relaxed text-[var(--text)] whitespace-pre-wrap">
-                      <InlineMentionText
+                    <div className="text-[15px] leading-relaxed text-[var(--text)]">
+                      <RichTextContent
                         text={post.text}
                         onOpenProfile={(uid) => onNavigate('profile', uid)}
+                        onImageClick={onLightbox}
                       />
-                    </p>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1718,12 +1719,13 @@ export function ProfileView({
                     <Heart size={14} className="fill-[#f91880] text-[#f91880]" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-[var(--text)]">
-                      <InlineMentionText
+                    <div className="text-sm font-medium text-[var(--text)]">
+                      <RichTextContent
                         text={item.text}
                         onOpenProfile={(uid) => onNavigate('profile', uid)}
+                        onImageClick={onLightbox}
                       />
-                    </p>
+                    </div>
                     <p className="text-xs text-[var(--muted)] mt-1">
                       День #{item.dayId} · {formatDayDate(item.dateISO)}
                     </p>
@@ -1906,23 +1908,28 @@ export function ProfileView({
                   .map((p, idx) => (
                     <div
                       key={idx}
-                      className="p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--line)] flex items-start justify-between gap-2 text-xs"
+                      className="p-3 rounded-xl bg-[var(--surface-subtle)] border border-[var(--line)] flex flex-col gap-1.5 text-xs w-full min-w-0"
                     >
-                      <div className="flex items-start gap-2">
-                        <span className="font-bold text-[var(--text)] dark:text-[var(--accent)] mt-0.5">{idx + 1}.</span>
-                        <span className="font-medium text-[var(--text)]">
-                          <InlineMentionText
-                            text={p.text}
-                            onOpenProfile={(uid) => {
-                              setSelectedDayModal(null)
-                              onNavigate('profile', uid)
-                            }}
-                          />
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <span className="font-bold text-[var(--text)] dark:text-[var(--accent)]">
+                          #{idx + 1}
                         </span>
+                        {p.scale > 0 && (
+                          <span className="font-bold text-amber-500 flex-none tabular-nums">
+                            {p.scale}★
+                          </span>
+                        )}
                       </div>
-                      {p.scale > 0 && (
-                        <span className="font-bold text-amber-500 flex-none">{p.scale}★</span>
-                      )}
+                      <div className="font-medium text-[var(--text)] text-[13px] leading-relaxed w-full min-w-0 break-words">
+                        <RichTextContent
+                          text={p.text}
+                          onOpenProfile={(uid) => {
+                            setSelectedDayModal(null)
+                            onNavigate('profile', uid)
+                          }}
+                          onImageClick={onLightbox}
+                        />
+                      </div>
                     </div>
                   ))}
               </div>
@@ -1941,18 +1948,19 @@ export function ProfileView({
                   .map((g, idx) => (
                     <div
                       key={idx}
-                      className="p-2.5 rounded-xl bg-[var(--surface-subtle,#16181c)] border border-[var(--line)] flex items-start gap-2 text-xs"
+                      className="p-3 rounded-xl bg-[var(--surface-subtle,#16181c)] border border-[var(--line)] flex flex-col gap-1 text-xs w-full min-w-0"
                     >
-                      <span className="font-bold text-[#f91880] mt-0.5">{idx + 1}.</span>
-                      <span className="font-medium text-[var(--text)]">
-                        <InlineMentionText
+                      <span className="font-bold text-[#f91880]">#{idx + 1}</span>
+                      <div className="font-medium text-[var(--text)] text-[13px] leading-relaxed w-full min-w-0 break-words">
+                        <RichTextContent
                           text={typeof g === 'string' ? g : (g?.text || '')}
                           onOpenProfile={(uid) => {
                             setSelectedDayModal(null)
                             onNavigate('profile', uid)
                           }}
+                          onImageClick={onLightbox}
                         />
-                      </span>
+                      </div>
                     </div>
                   ))}
               </div>

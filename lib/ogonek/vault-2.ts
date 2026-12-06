@@ -1,4 +1,9 @@
 import { extractCalendarDateKey } from './calendar-date.ts'
+import {
+  extractRichTextImageUrls,
+  isRichTextEmpty,
+  richTextToPlainText,
+} from './rich-text.ts'
 import { resolveDayDateKey, resolveDayScore, resolveDayTimestamp } from './stats-2.ts'
 import type { Day, EvidenceItem } from './types'
 
@@ -111,7 +116,7 @@ export function buildVaultEntries(days: Day[], manualItems: EvidenceItem[] = [])
 
     const validPrides = (day.prides || [])
       .map((p, idx) => ({ p, idx }))
-      .filter(({ p }) => p && typeof p.text === 'string' && p.text.trim().length > 0 && p.text.trim() !== '—')
+      .filter(({ p }) => p && typeof p.text === 'string' && !isRichTextEmpty(p.text) && p.text.trim() !== '—')
 
     if (validPrides.length > 0) {
       validPrides.forEach(({ p, idx }, orderIdx) => {
@@ -120,14 +125,16 @@ export function buildVaultEntries(days: Day[], manualItems: EvidenceItem[] = [])
           typeof rawScore === 'number' && Number.isFinite(rawScore) && rawScore > 0
             ? Math.round(rawScore * 10) / 10
             : fallbackDayScore
+        const inlineImages = extractRichTextImageUrls(p.text)
         const photos = resolvePhotosForPride(day, idx, dayPhotos)
         // Ensure day photos are attached to at least the first rendered pride if target index pointed to an empty slot
-        const effectivePhotos =
+        const attachedPhotos =
           photos.length > 0
             ? photos
             : orderIdx === 0 && dayPhotos.length > 0 && !validPrides.some(({ idx: i }) => resolvePhotosForPride(day, i, dayPhotos).length > 0)
             ? dayPhotos
             : []
+        const effectivePhotos = Array.from(new Set([...attachedPhotos, ...inlineImages]))
 
         seenPrideTexts.add(`${day.id}:${p.text.trim().toLowerCase()}`)
         entries.push({
@@ -245,8 +252,9 @@ export function selectHallOfFame(entries: VaultEntry[], limit = 3): VaultEntry[]
 export function findMatchedGratitude(entry: VaultEntry, query: string): string | null {
   const q = query.trim().toLowerCase()
   if (!q || entry.gratitudes.length === 0) return null
-  if (entry.text.toLowerCase().includes(q)) return null
-  return entry.gratitudes.find((g) => g.toLowerCase().includes(q)) ?? null
+  if (richTextToPlainText(entry.text).toLowerCase().includes(q)) return null
+  const matched = entry.gratitudes.find((g) => richTextToPlainText(g).toLowerCase().includes(q))
+  return matched ? richTextToPlainText(matched) : null
 }
 
 export function filterAndSortVaultEntries(
@@ -270,15 +278,15 @@ export function filterAndSortVaultEntries(
 
     if (!q) return true
 
-    if (entry.text.toLowerCase().includes(q)) return true
-    if (entry.description && entry.description.toLowerCase().includes(q)) return true
+    if (richTextToPlainText(entry.text).toLowerCase().includes(q)) return true
+    if (entry.description && richTextToPlainText(entry.description).toLowerCase().includes(q)) return true
     if (entry.dateLabel.toLowerCase().includes(q)) return true
     if (entry.category && entry.category.toLowerCase().includes(q)) return true
     if (entry.tags.some((t) => t.toLowerCase().includes(q))) return true
     if (entry.dayId !== null && (`день #${entry.dayId}`.includes(q) || `#${entry.dayId}`.includes(q))) {
       return true
     }
-    if (entry.gratitudes.some((g) => g.toLowerCase().includes(q))) return true
+    if (entry.gratitudes.some((g) => richTextToPlainText(g).toLowerCase().includes(q))) return true
 
     return false
   })

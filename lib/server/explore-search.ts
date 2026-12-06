@@ -6,6 +6,7 @@ import {
   resolveAllowMessagesFrom,
 } from '@/lib/ogonek/privacy'
 import { extractTagSlugs } from '@/lib/ogonek/mentions'
+import { extractRichTextImageUrls, richTextToPlainText } from '@/lib/ogonek/rich-text'
 import { isValidTagSlug, normalizeTagSlug, type WinlogTag } from '@/lib/ogonek/tags'
 import { resolveTagsBatch } from '@/lib/server/tags'
 import { normalizeSearchQuery, type FriendshipStatus, type SocialUser } from '@/lib/ogonek/social'
@@ -615,15 +616,20 @@ export async function runExploreSearch(params: {
       .filter((g) => g.text && g.text !== '—')
 
     const dayNumber = Number(d.day_number || d.client_id) || 1
-    const photos = normalizePhotos(d.photos)
+    const basePhotos = normalizePhotos(d.photos)
+    const inlineImages =
+      basePhotos.length === 0
+        ? visiblePrides.flatMap((p) => extractRichTextImageUrls(p.text)).slice(0, 4)
+        : []
+    const photos = basePhotos.length > 0 ? basePhotos : inlineImages
     const tags = normalizeTags(d.tags)
     const score = resolveDayScore(d.ai_score, visiblePrides)
-    const rawTitle = String(d.title || '').trim()
-    const title = visiblePrides[0]?.text || rawTitle || `День #${dayNumber}`
+    const rawTitle = richTextToPlainText(String(d.title || '')).trim()
+    const title = richTextToPlainText(visiblePrides[0]?.text) || rawTitle || `День #${dayNumber}`
     const combinedText = [
       title,
-      ...visiblePrides.map((p) => p.text),
-      ...visibleGrats.map((g) => g.text),
+      ...visiblePrides.map((p) => richTextToPlainText(p.text)),
+      ...visibleGrats.map((g) => richTextToPlainText(g.text)),
       ...tags,
     ]
       .filter(Boolean)

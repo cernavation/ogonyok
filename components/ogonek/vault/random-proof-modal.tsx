@@ -1,8 +1,10 @@
 'use client'
 
 import { ChevronRight, RefreshCw, Sparkles, Star } from 'lucide-react'
+import { richTextToPlainText } from '@/lib/ogonek/rich-text'
 import type { VaultEntry } from '@/lib/ogonek/vault-2'
 import { ModalShell } from '../modal-shell'
+import { RichTextContent } from '../rich-text-content'
 import { VaultPhotoThumb } from './vault-photo-thumb'
 
 type Props = {
@@ -46,9 +48,9 @@ export function RandomProofModal({
         </div>
 
         <div className="rounded-2xl bg-black border border-white/[0.1] p-4 flex flex-col gap-3">
-          <p className="text-[17px] sm:text-[18px] font-bold text-white leading-relaxed break-words">
-            {entry.text}
-          </p>
+          <div className="text-[16px] sm:text-[17px] font-semibold text-white leading-relaxed break-words">
+            <RichTextContent text={entry.text} />
+          </div>
 
           {entry.description && (
             <p className="text-[14px] text-white/65 leading-relaxed break-words">{entry.description}</p>
@@ -60,7 +62,7 @@ export function RandomProofModal({
                 <VaultPhotoThumb
                   key={`${photoRef}-${i}`}
                   source={photoRef}
-                  alt={entry.text}
+                  alt={richTextToPlainText(entry.text)}
                   onOpen={onOpenPhoto}
                   className="aspect-square"
                 />

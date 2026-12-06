@@ -8,7 +8,7 @@ import { isValidTagSlug, normalizeTagSlug, type WinlogTag } from '@/lib/ogonek/t
 
 type Props = {
   isOpen: boolean
-  anchorRef: React.RefObject<HTMLTextAreaElement | null>
+  anchorRef: React.RefObject<HTMLElement | null>
   myTags: WinlogTag[]
   recentTags: WinlogTag[]
   publicTags: WinlogTag[]

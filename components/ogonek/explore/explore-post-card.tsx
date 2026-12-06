@@ -5,6 +5,7 @@ import { Star, Trophy } from 'lucide-react'
 import { SMART_TOPIC_BY_ID, type SmartTopicId } from '@/lib/ogonek/smart-search'
 import { SHORT_TOPIC_LABELS, type ExplorePostItem } from '@/lib/server/explore-search'
 import { getInitials } from '@/lib/ogonek/initials'
+import { extractRichTextImageUrls, richTextToPlainText } from '@/lib/ogonek/rich-text'
 import { InlineMentionText } from '../inline-mention-text'
 import { UserAvatar, VerifiedBadge } from '../ui'
 
@@ -70,16 +71,20 @@ function pickPrimaryText(post: ExplorePostItem, terms: string[]): string {
   const lowerTerms = terms.map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2)
   if (lowerTerms.length > 0) {
     const matchedPride = post.prides.find((p) =>
-      lowerTerms.some((t) => p.text.toLowerCase().includes(t))
+      lowerTerms.some((t) => richTextToPlainText(p.text).toLowerCase().includes(t))
     )
-    if (matchedPride) return matchedPride.text
+    if (matchedPride) return richTextToPlainText(matchedPride.text) || 'Фото дня'
 
     const matchedGrat = post.gratitudes.find((g) =>
-      lowerTerms.some((t) => g.text.toLowerCase().includes(t))
+      lowerTerms.some((t) => richTextToPlainText(g.text).toLowerCase().includes(t))
     )
-    if (matchedGrat) return matchedGrat.text
+    if (matchedGrat) return richTextToPlainText(matchedGrat.text) || 'Фото дня'
   }
-  return post.prides[0]?.text || post.title || `День #${post.dayNumber}`
+  return (
+    richTextToPlainText(post.prides[0]?.text) ||
+    richTextToPlainText(post.title) ||
+    `День #${post.dayNumber}`
+  )
 }
 
 /**
@@ -104,7 +109,10 @@ export function ExplorePostCard({
 
   const primaryText = pickPrimaryText(post, highlightTerms)
   const extraPridesCount = Math.max(0, post.prides.length - 1)
-  const firstPhoto = post.photos[0] || null
+  const firstPhoto =
+    post.photos[0] ||
+    extractRichTextImageUrls(post.prides[0]?.text)[0] ||
+    null
   const topTopics = post.matchedTopics.slice(0, 2)
 
   return (

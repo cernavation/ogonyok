@@ -13,6 +13,7 @@
 
 import { FRIEND_PROFILES, getFriend, type FriendProfile } from './friends.ts'
 import { BUILTIN_EMOJIS } from './reactions.ts'
+import { richTextToPlainText } from './rich-text.ts'
 import { getStoryBackground } from './stories.ts'
 import {
   getGratitudeText,
@@ -392,7 +393,7 @@ export function buildPrideAttachment(
 ): ChatAttachment {
   const pride = day.prides[index]
   const theme = themeFor(index)
-  const text = (pride?.text ?? day.title ?? 'Гордость дня').trim()
+  const text = (richTextToPlainText(pride?.text) || richTextToPlainText(day.title) || 'Гордость дня').trim()
   const scale = pride?.scale && pride.scale > 0 ? pride.scale : null
 
   return {
@@ -424,7 +425,7 @@ export function buildGratitudeAttachment(
   authorMeta?: AttachmentAuthorMeta | null
 ): ChatAttachment {
   const g = day.gratitudes[index]
-  const text = (getGratitudeText(g) || 'Благодарность дня').trim()
+  const text = (richTextToPlainText(getGratitudeText(g)) || 'Благодарность дня').trim()
   const theme = {
     from: '#1a1006',
     to: '#4a2608',
@@ -462,13 +463,13 @@ export function buildDayAttachment(
   const gratitudes = (day.gratitudes || []).map(getGratitudeText).filter(Boolean)
   const prides = day.prides || []
   const fullPrides = prides
-    .map((p, idx) => `${idx + 1}. ${(p.text || '').trim()}${p.scale ? ` (${p.scale}/10)` : ''}`)
+    .map((p, idx) => `${idx + 1}. ${(richTextToPlainText(p.text) || '').trim()}${p.scale ? ` (${p.scale}/10)` : ''}`)
     .filter(Boolean)
     .join('\n')
 
   return {
     kind: 'day',
-    title: fullPrides || day.title || 'Запись дня',
+    title: fullPrides || richTextToPlainText(day.title) || 'Запись дня',
     subtitle: `День #${day.id} · ${prides.length} гордостей${
       gratitudes.length ? ` · ${gratitudes.length} благодарностей` : ''
     }`,

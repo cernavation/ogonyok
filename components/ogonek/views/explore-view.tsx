@@ -51,7 +51,7 @@ import {
   ExploreSearchBar,
   type ExploreFilterState,
 } from '../explore'
-import { InlineMentionText } from '../inline-mention-text'
+import { RichTextContent } from '../rich-text-content'
 import { UserAvatar, VerifiedBadge } from '../ui'
 import { TagAvatar as InlineTagAvatar } from '@/components/ui/inline-mention'
 
@@ -1137,24 +1137,27 @@ export function ExploreView({
                 </h4>
                 <div className="rounded-xl border border-white/[0.08] bg-[#0a0a0d] divide-y divide-white/[0.06]">
                   {selectedPostModal.prides.map((p, idx) => (
-                    <div key={idx} className="px-3.5 py-2.5 flex items-start justify-between gap-3">
-                      <p className="text-sm text-white/95 leading-relaxed break-words flex-1">
-                        <span className="text-white/40 font-semibold mr-2">
-                          {String(idx + 1).padStart(2, '0')}
+                    <div key={idx} className="px-3.5 py-3 flex flex-col gap-1.5 w-full min-w-0">
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <span className="text-white/45 font-mono text-xs font-semibold">
+                          #{String(idx + 1).padStart(2, '0')}
                         </span>
-                        <InlineMentionText
+                        {typeof p.scale === 'number' && p.scale > 0 && (
+                          <span className="text-xs font-bold text-[#d76737] shrink-0 tabular-nums">
+                            ★ {p.scale}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-sm text-white/95 leading-relaxed break-words w-full min-w-0">
+                        <RichTextContent
                           text={p.text}
                           onOpenProfile={(targetUid) => {
                             setSelectedPostModal(null)
                             onNavigate('profile', targetUid ?? null)
                           }}
+                          onImageClick={onLightbox}
                         />
-                      </p>
-                      {typeof p.scale === 'number' && p.scale > 0 && (
-                        <span className="text-xs font-bold text-[#d76737] shrink-0 tabular-nums">
-                          ★ {p.scale}
-                        </span>
-                      )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1168,17 +1171,20 @@ export function ExploreView({
                 </h4>
                 <div className="rounded-xl border border-white/[0.08] bg-[#0a0a0d] divide-y divide-white/[0.06]">
                   {selectedPostModal.gratitudes.map((g, idx) => (
-                    <div key={idx} className="px-3.5 py-2.5 text-sm text-white/85 leading-relaxed break-words">
-                      <span className="text-white/40 font-semibold mr-2">
-                        {String(idx + 1).padStart(2, '0')}
+                    <div key={idx} className="px-3.5 py-3 flex flex-col gap-1.5 w-full min-w-0">
+                      <span className="text-white/45 font-mono text-xs font-semibold">
+                        #{String(idx + 1).padStart(2, '0')}
                       </span>
-                      <InlineMentionText
-                        text={g.text}
-                        onOpenProfile={(targetUid) => {
-                          setSelectedPostModal(null)
-                          onNavigate('profile', targetUid ?? null)
-                        }}
-                      />
+                      <div className="text-sm text-white/85 leading-relaxed break-words w-full min-w-0">
+                        <RichTextContent
+                          text={g.text}
+                          onOpenProfile={(targetUid) => {
+                            setSelectedPostModal(null)
+                            onNavigate('profile', targetUid ?? null)
+                          }}
+                          onImageClick={onLightbox}
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>

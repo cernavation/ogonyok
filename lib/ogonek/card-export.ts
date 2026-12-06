@@ -1,4 +1,5 @@
 import type { Day } from './types'
+import { richTextToPlainText } from './rich-text.ts'
 
 function escapeXml(unsafe: string): string {
   return unsafe
@@ -18,15 +19,17 @@ export function formatDayAsText(day: Day): string {
   ]
 
   day.prides.forEach((p, idx) => {
-    lines.push(`${idx + 1}. ${p.text} (сила ${p.scale}/10)`)
+    const clean = richTextToPlainText(p.text || '')
+    lines.push(`${idx + 1}. ${clean || p.text} (сила ${p.scale}/10)`)
   })
 
   if (day.gratitudes.length > 0) {
     lines.push('')
     lines.push('❤️ Благодарности:')
     day.gratitudes.forEach((g, idx) => {
-      const text = typeof g === 'string' ? g : g.text
-      lines.push(`${idx + 1}. ${text}`)
+      const raw = typeof g === 'string' ? g : g.text
+      const clean = richTextToPlainText(raw || '')
+      lines.push(`${idx + 1}. ${clean || raw}`)
     })
   }
 
@@ -48,13 +51,15 @@ export function generateDayCardSvg(day: Day): string {
   // Pre-calculate heights
   const prideLines: string[] = []
   day.prides.slice(0, 5).forEach((p, i) => {
-    prideLines.push(`${i + 1}. ${p.text}`)
+    const clean = richTextToPlainText(p.text || '').replace(/\s+/g, ' ').trim()
+    prideLines.push(`${i + 1}. ${clean || p.text}`)
   })
 
   const gratLines: string[] = []
   day.gratitudes.slice(0, 3).forEach((g, i) => {
-    const text = typeof g === 'string' ? g : g.text
-    gratLines.push(`${i + 1}. ${text}`)
+    const raw = typeof g === 'string' ? g : g.text
+    const clean = richTextToPlainText(raw || '').replace(/\s+/g, ' ').trim()
+    gratLines.push(`${i + 1}. ${clean || raw}`)
   })
 
   const estimatedHeight = 320 + prideLines.length * 44 + gratLines.length * 38

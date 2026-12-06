@@ -19,7 +19,7 @@ import {
 } from '@/lib/ogonek/explore-content'
 import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import { CommentsThread } from '../comments-thread'
-import { InlineMentionText } from '../inline-mention-text'
+import { RichTextContent } from '../rich-text-content'
 import { ModalShell } from '../modal-shell'
 import { CommunityAvatar } from './community-avatar'
 
@@ -136,15 +136,15 @@ export function ExplorePostModal({
           </div>
         )}
 
-        <p className="xh-post__caption">
-          <InlineMentionText
+        <div className="xh-post__caption">
+          <RichTextContent
             text={post.caption}
             onOpenProfile={(uid) => {
               onClose()
               onOpenUser(uid)
             }}
           />
-        </p>
+        </div>
 
         <div className="xh-post__tags">
           {post.tags.map((tag) => (

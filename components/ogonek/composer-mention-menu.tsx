@@ -10,7 +10,7 @@ import { usePhotoUrl } from '@/lib/ogonek/use-photo-url'
 
 type Props = {
   isOpen: boolean
-  anchorRef: React.RefObject<HTMLTextAreaElement | null>
+  anchorRef: React.RefObject<HTMLElement | null>
   candidates: MentionCandidate[]
   highlightedIndex: number
   loading?: boolean
