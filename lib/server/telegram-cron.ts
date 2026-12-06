@@ -255,8 +255,8 @@ export async function runTelegramRemindersCron(
       } else {
         const guardText =
           streak > 0
-            ? `⏳ До полуночи остался час — не потеряй серию в <b>${streak} дн.</b>!`
-            : '⏳ До полуночи остался час — успей записать сегодняшний день в Winlog!'
+            ? `⏳ До полуночи остался час: не потеряй серию в <b>${streak} дн.</b>!`
+            : '⏳ До полуночи остался час: успей записать сегодняшний день в Winlog!'
 
         const res = await callTelegramBotApi(
           'sendMessage',
