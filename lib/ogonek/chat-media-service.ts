@@ -9,6 +9,7 @@
  */
 
 import { getSupabase } from './supabase-client.ts'
+import { canUploadChatMedia } from './permissions.ts'
 import { BUCKET_CHAT_MEDIA } from '../supabase/buckets.ts'
 import type { ChatLinkPreview, ChatMessageMedia } from './types.ts'
 
@@ -29,6 +30,9 @@ export type UploadChatMediaOptions = {
   threadId: string
   fileName?: string
   mediaType?: ChatMediaType
+  tier?: unknown
+  validUntil?: string | null
+  username?: string | null
   onProgress?: (progress: UploadChatMediaProgress) => void
   signal?: AbortSignal
 }
@@ -221,6 +225,24 @@ export async function uploadChatMedia(
   const rawName = fileName || (fileOrBlob instanceof File ? fileOrBlob.name : 'media')
   const cleanName = sanitizeFileName(rawName)
   const mediaType = options.mediaType || detectChatMediaType({ type: fileOrBlob.type, name: cleanName })
+
+  if (options.tier !== undefined && mediaType !== 'audio' && mediaType !== 'sticker') {
+    const policy = canUploadChatMedia({
+      tier: options.tier,
+      validUntil: options.validUntil,
+      username: options.username,
+    })
+    if (!policy.allowed) {
+      return {
+        ok: false,
+        url: '',
+        name: cleanName,
+        sizeBytes: fileOrBlob.size,
+        type: mediaType,
+        error: policy.error || 'Отправка фото и медиафайлов в чатах доступна на тарифе Премиум и Ultra',
+      }
+    }
+  }
 
   if (signal?.aborted) {
     return {

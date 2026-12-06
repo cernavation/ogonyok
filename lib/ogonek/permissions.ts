@@ -6,6 +6,15 @@
  * так и на сервере (API-маршруты, валидация перед записью в БД).
  */
 
+import {
+  extractRichTextImageUrls,
+  isRichTextEmpty,
+  isRichTextHtml,
+  sanitizePersistedPhotoRef,
+  stripImagesFromRichTextHtml,
+} from './rich-text.ts'
+import type { Day } from './types'
+
 export type SubscriptionTier = 'free' | 'pro' | 'ultra'
 
 export interface TierLimits {
@@ -178,14 +187,30 @@ export function canCreatePride(
   return { allowed: true, max }
 }
 
+export const FOUNDER_PHOTO_LIMIT = 999
+
+/**
+ * Проверяет, является ли аккаунт основателем @cernavation (полный безлимит фото и функций).
+ */
+export function isFounderUsername(username?: string | null): boolean {
+  return (
+    typeof username === 'string' &&
+    username.toLowerCase().replace(/^@+/, '').trim() === 'cernavation'
+  )
+}
+
 /**
  * Проверка лимита фото в день
  */
 export function canAddPhoto(
   rawTier: unknown,
   currentPhotosToday: number,
-  validUntil?: string | null
+  validUntil?: string | null,
+  username?: string | null
 ): { allowed: boolean; max: number; error?: string } {
+  if (isFounderUsername(username)) {
+    return { allowed: true, max: FOUNDER_PHOTO_LIMIT }
+  }
   const limits = getTierLimits(rawTier, validUntil)
   const max = limits.maxPhotosPerDay
   if (max === 0) {
@@ -203,6 +228,227 @@ export function canAddPhoto(
     }
   }
   return { allowed: true, max }
+}
+
+/**
+ * Возвращает лимит фото на один день с учётом тарифа и основателя @cernavation:
+ * - free: 0 (вставка фото запрещена)
+ * - pro: 1 фото в день
+ * - ultra: 3 фото в день (для @cernavation — без ограничений)
+ */
+export function getDayPhotoLimit(
+  rawTier: unknown,
+  validUntil?: string | null,
+  username?: string | null
+): number {
+  if (isFounderUsername(username)) return FOUNDER_PHOTO_LIMIT
+  const effectiveTier = normalizeTier(rawTier, validUntil, username)
+  return TIER_LIMITS_MAP[effectiveTier].maxPhotosPerDay
+}
+
+/**
+ * Единая проверка возможности вставки/загрузки фото в записи дня (inline <img> и фото дня).
+ */
+export function canUploadDayPhoto(input: {
+  tier: unknown
+  validUntil?: string | null
+  username?: string | null
+  currentCount?: number
+}): {
+  allowed: boolean
+  max: number
+  remaining: number
+  isUnlimited: boolean
+  effectiveTier: SubscriptionTier
+  isFounder: boolean
+  requiredTier: 'pro' | 'ultra'
+  error?: string
+} {
+  const isFounder = isFounderUsername(input.username)
+  const effectiveTier = normalizeTier(input.tier, input.validUntil, input.username)
+  const currentCount = Math.max(0, Number(input.currentCount || 0))
+
+  if (isFounder) {
+    return {
+      allowed: true,
+      max: FOUNDER_PHOTO_LIMIT,
+      remaining: FOUNDER_PHOTO_LIMIT,
+      isUnlimited: true,
+      effectiveTier: 'ultra',
+      isFounder: true,
+      requiredTier: 'pro',
+    }
+  }
+
+  const max = TIER_LIMITS_MAP[effectiveTier].maxPhotosPerDay
+  if (max === 0) {
+    return {
+      allowed: false,
+      max: 0,
+      remaining: 0,
+      isUnlimited: false,
+      effectiveTier,
+      isFounder: false,
+      requiredTier: 'pro',
+      error: 'Вставка фото в записи доступна на тарифе Премиум и Ultra',
+    }
+  }
+
+  const remaining = Math.max(0, max - currentCount)
+  if (remaining === 0) {
+    return {
+      allowed: false,
+      max,
+      remaining: 0,
+      isUnlimited: false,
+      effectiveTier,
+      isFounder: false,
+      requiredTier: 'ultra',
+      error:
+        effectiveTier === 'pro'
+          ? 'Достигнут лимит тарифа Премиум: 1 фото в день (на Ultra — до 3 фото)'
+          : 'Достигнут лимит тарифа Ultra: до 3 фото в день',
+    }
+  }
+
+  return {
+    allowed: true,
+    max,
+    remaining,
+    isUnlimited: false,
+    effectiveTier,
+    isFounder: false,
+    requiredTier: 'pro',
+  }
+}
+
+/**
+ * Единая проверка разрешения на загрузку фото и медиафайлов в чатах.
+ * Синхронизировано с матрицей тарифов (`maxPhotosPerDay > 0`):
+ * - Базовый (free): запрещено (только текст, GIF, эмодзи, опросы и карточки Winlog)
+ * - Премиум (pro) и Ultra (ultra, включая @cernavation): разрешено
+ */
+export function canUploadChatMedia(input: {
+  tier: unknown
+  validUntil?: string | null
+  username?: string | null
+}): {
+  allowed: boolean
+  effectiveTier: SubscriptionTier
+  isFounder: boolean
+  requiredTier: 'pro' | 'ultra'
+  error?: string
+} {
+  const isFounder = isFounderUsername(input.username)
+  const effectiveTier = normalizeTier(input.tier, input.validUntil, input.username)
+  if (isFounder) {
+    return {
+      allowed: true,
+      effectiveTier: 'ultra',
+      isFounder: true,
+      requiredTier: 'pro',
+    }
+  }
+  const allowed = TIER_LIMITS_MAP[effectiveTier].maxPhotosPerDay > 0
+  if (!allowed) {
+    return {
+      allowed: false,
+      effectiveTier,
+      isFounder: false,
+      requiredTier: 'pro',
+      error: 'Отправка фото и медиафайлов в чатах доступна на тарифе Премиум и Ultra',
+    }
+  }
+  return {
+    allowed: true,
+    effectiveTier,
+    isFounder: false,
+    requiredTier: 'pro',
+  }
+}
+
+function stripDisallowedImages(html: string, allowedSrcs: ReadonlySet<string>): string {
+  if (!html || !isRichTextHtml(html)) return html
+  if (allowedSrcs.size === 0) return stripImagesFromRichTextHtml(html)
+  return html
+    .replace(/<img\b([^>]*)>/gi, (full, attrs: string) => {
+      const urls = extractRichTextImageUrls(`<img${attrs}>`)
+      return urls[0] && allowedSrcs.has(urls[0]) ? full : ''
+    })
+    .replace(/<p(?:\s+style="[^"]*")?>\s*<\/p>/gi, '')
+    .trim()
+}
+
+/**
+ * Дополнительная защита при сохранении дня:
+ * если тариф не разрешает фото (Базовый / free), любые новые <img> в тексте
+ * и новые прикреплённые photos/media_url не пропускаются в хранилище и БД.
+ * Также вычищает протухшие blob: URL из photos на всех тарифах.
+ */
+export function sanitizeDayForPhotoTier(
+  day: Day,
+  input: {
+    tier: unknown
+    validUntil?: string | null
+    username?: string | null
+    existingDay?: Day | null
+  }
+): Day {
+  const maxPhotos = getDayPhotoLimit(input.tier, input.validUntil, input.username)
+  const existingUrlSet = new Set<string>()
+  if (input.existingDay) {
+    for (const u of input.existingDay.photos || []) {
+      const clean = sanitizePersistedPhotoRef(u)
+      if (clean) existingUrlSet.add(clean)
+    }
+    const cleanMedia = sanitizePersistedPhotoRef(input.existingDay.media_url)
+    if (cleanMedia) existingUrlSet.add(cleanMedia)
+    for (const p of input.existingDay.prides || []) {
+      for (const u of extractRichTextImageUrls(p?.text)) existingUrlSet.add(u)
+    }
+    for (const g of input.existingDay.gratitudes || []) {
+      const txt = typeof g === 'string' ? g : g?.text
+      for (const u of extractRichTextImageUrls(txt)) existingUrlSet.add(u)
+    }
+  }
+
+  const cleanPhotosList = (Array.isArray(day.photos) ? day.photos : [])
+    .map((p) => sanitizePersistedPhotoRef(p))
+    .filter((p): p is string => Boolean(p))
+  const cleanMediaUrl = sanitizePersistedPhotoRef(day.media_url)
+
+  if (maxPhotos === 0) {
+    const allowedPhotos = cleanPhotosList.filter((p) => existingUrlSet.has(p))
+    const allowedMediaUrl = cleanMediaUrl && existingUrlSet.has(cleanMediaUrl) ? cleanMediaUrl : null
+    const nextPrides = (day.prides || []).map((p) => {
+      if (!p || typeof p.text !== 'string') return p
+      const sanitizedText = stripDisallowedImages(p.text, existingUrlSet)
+      return { ...p, text: isRichTextEmpty(sanitizedText) ? '—' : sanitizedText }
+    })
+    const nextGratitudes = (day.gratitudes || []).map((g) => {
+      if (typeof g === 'string') {
+        const sanitized = stripDisallowedImages(g, existingUrlSet)
+        return isRichTextEmpty(sanitized) ? '—' : sanitized
+      }
+      if (!g || typeof g.text !== 'string') return g
+      const sanitized = stripDisallowedImages(g.text, existingUrlSet)
+      return { ...g, text: isRichTextEmpty(sanitized) ? '—' : sanitized }
+    })
+
+    return {
+      ...day,
+      photos: allowedPhotos,
+      media_url: allowedMediaUrl,
+      prides: nextPrides,
+      gratitudes: nextGratitudes,
+    }
+  }
+
+  return {
+    ...day,
+    photos: cleanPhotosList,
+    media_url: cleanMediaUrl,
+  }
 }
 
 /**

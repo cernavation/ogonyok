@@ -204,6 +204,64 @@ export function countRichTextImages(html: string | null | undefined): number {
 }
 
 /**
+ * Подсчитывает общее количество валидных inline-изображений во всех гордостях и благодарностях дня.
+ */
+export function countRichTextImagesInEntries(
+  prides: Array<string | { text?: string | null } | null | undefined>,
+  gratitudes: Array<string | { text?: string | null } | null | undefined>,
+): number {
+  let total = 0
+  for (const p of prides || []) {
+    const raw = typeof p === 'string' ? p : p?.text
+    if (raw) total += countRichTextImages(raw)
+  }
+  for (const g of gratitudes || []) {
+    const raw = typeof g === 'string' ? g : g?.text
+    if (raw) total += countRichTextImages(raw)
+  }
+  return total
+}
+
+/**
+ * Удаляет все <img> (и пустые абзацы-обёртки из них), сохраняя остальной текст и форматирование.
+ * Используется при блокировке вставки фото и на сервере/при сохранении для тарифов без фото.
+ */
+export function stripImagesFromRichTextHtml(value: string | null | undefined): string {
+  if (!value || typeof value !== 'string') return ''
+  if (!isRichTextHtml(value)) return value
+  const sanitized = sanitizeRichTextHtml(value)
+  const withoutImgs = sanitized
+    .replace(/<p(?:\s+style="[^"]*")?>\s*<img\b[^>]*>\s*<\/p>/gi, '')
+    .replace(/<img\b[^>]*>/gi, '')
+    .trim()
+  return withoutImgs
+}
+
+/**
+ * Очищает сохранённую ссылку на фото дня / черновик от протухших blob: URL, пустот и мусора.
+ * Возвращает валидную ссылку/ключ хранилища (http/https, data:image/*, /..., photo_...) либо null.
+ */
+export function sanitizePersistedPhotoRef(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return null
+  // blob: URLs протухают после перезагрузки вкладки и вызывают битое превью «Фото дня»
+  if (/^blob:/i.test(trimmed)) return null
+  if (/^(?:javascript|vbscript):/i.test(trimmed)) return null
+  if (/^https?:\/\//i.test(trimmed)) {
+    return sanitizeRichTextUrl(trimmed)
+  }
+  if (/^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed
+  }
+  // Относительные пути или ключи IndexedDB / Storage (например photo_170000_abc или photos/u1/img.webp)
+  if (trimmed.startsWith('/') || /^(?:photo_|photos\/)/i.test(trimmed)) {
+    return trimmed
+  }
+  return null
+}
+
+/**
  * Converts HTML (or passes through plain text cleanly) into readable plain text
  * for previews, AI evaluation, notification snippets, search indexing, and titles.
  */

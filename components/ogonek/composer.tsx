@@ -48,7 +48,7 @@ import {
 } from '@/lib/supabase/api'
 import { normalizeVisibility } from '@/lib/ogonek/visibility'
 import { useBodyScrollLock } from '@/lib/ogonek/use-body-scroll-lock'
-import { getTierLimits, normalizeTier } from '@/lib/ogonek/permissions'
+import { canUploadDayPhoto, getTierLimits, normalizeTier } from '@/lib/ogonek/permissions'
 import {
   isSingleUrl,
   parseListItems,
@@ -65,12 +65,15 @@ import {
 } from '@/components/ui/rich-text-editor'
 import {
   countRichTextImages,
+  countRichTextImagesInEntries,
   isRichTextEmpty,
   isRichTextHtml,
   MAX_INLINE_IMAGES_PER_ENTRY,
   richTextToPlainText,
+  sanitizePersistedPhotoRef,
   sanitizeRichTextHtml,
   sanitizeRichTextUrl,
+  stripImagesFromRichTextHtml,
 } from '@/lib/ogonek/rich-text'
 import { ComposerMentionMenu } from './composer-mention-menu'
 import { buildComposerTagFlatList, ComposerTagMenu } from './composer-tag-menu'
@@ -178,19 +181,28 @@ const GRATITUDE_HINT_QUESTIONS = [
   'За какую возможность или случай в жизни признателен сегодня?',
 ]
 
+function isDirectRenderablePhotoUrl(url: string | null): boolean {
+  if (!url) return false
+  return /^(?:https?:\/\/|data:image\/|\/)/i.test(url)
+}
+
 function getDayPhotoCandidate(day: Day | null | undefined): string | null {
   if (!day) return null
-  if (day.media_url) return day.media_url
-  if ((day as any).mediaUrl) return (day as any).mediaUrl
-  if ((day as any).item?.media_url) return (day as any).item.media_url
+  if (day.media_url) return sanitizePersistedPhotoRef(day.media_url)
+  if ((day as any).mediaUrl) return sanitizePersistedPhotoRef((day as any).mediaUrl)
+  if ((day as any).item?.media_url) return sanitizePersistedPhotoRef((day as any).item.media_url)
   if (Array.isArray(day.photos) && day.photos.length > 0 && day.photos[0]) {
-    return day.photos[0]
+    const clean = sanitizePersistedPhotoRef(day.photos[0])
+    if (clean) return clean
   }
   if (Array.isArray(day.prides)) {
     for (const p of day.prides) {
-      if ((p as any).media_url) return (p as any).media_url
-      if ((p as any).mediaUrl) return (p as any).mediaUrl
-      if (Array.isArray((p as any).photos) && (p as any).photos.length > 0) return (p as any).photos[0]
+      if ((p as any).media_url) return sanitizePersistedPhotoRef((p as any).media_url)
+      if ((p as any).mediaUrl) return sanitizePersistedPhotoRef((p as any).mediaUrl)
+      if (Array.isArray((p as any).photos) && (p as any).photos.length > 0) {
+        const clean = sanitizePersistedPhotoRef((p as any).photos[0])
+        if (clean) return clean
+      }
     }
   }
   return null
@@ -221,7 +233,30 @@ function getCachedComposerDraft(): ComposerDraft | null {
   if (typeof window === 'undefined') return null
   try {
     const raw = localStorage.getItem(DRAFT_STORAGE_KEY) || localStorage.getItem('ogonek.draft.composer')
-    return raw ? (JSON.parse(raw) as ComposerDraft) : null
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as ComposerDraft
+    if (!parsed || typeof parsed !== 'object') return null
+
+    // Очищаем протухший blob: URL и невалидные ссылки из черновика, чтобы не рендерить битое "Фото дня"
+    const cleanedPhoto = sanitizePersistedPhotoRef(parsed.photo)
+    if (parsed.photo && cleanedPhoto !== parsed.photo) {
+      const sanitizedDraft: ComposerDraft = {
+        ...parsed,
+        photo: cleanedPhoto,
+        attachedTargets: cleanedPhoto ? parsed.attachedTargets : [],
+      }
+      try {
+        const serialized = JSON.stringify(sanitizedDraft)
+        if (localStorage.getItem(DRAFT_STORAGE_KEY)) {
+          localStorage.setItem(DRAFT_STORAGE_KEY, serialized)
+        }
+        if (localStorage.getItem('ogonek.draft.composer')) {
+          localStorage.setItem('ogonek.draft.composer', serialized)
+        }
+      } catch {}
+      return sanitizedDraft
+    }
+    return parsed
   } catch {
     return null
   }
@@ -262,11 +297,9 @@ function buildFormSnapshotFromDay(day: Day, defaultVis: VisibilityLevel): Compos
   while (gratitudes.length < 6) gratitudes.push('')
 
   const candidatePhoto = getDayPhotoCandidate(day)
-  const preview =
-    candidatePhoto &&
-    (candidatePhoto.startsWith('http') || candidatePhoto.startsWith('data:') || candidatePhoto.startsWith('blob:'))
-      ? candidatePhoto
-      : null
+  const sanitizedDayRef = sanitizePersistedPhotoRef(candidatePhoto)
+  const preview = isDirectRenderablePhotoUrl(sanitizedDayRef) ? sanitizedDayRef : null
+  const photoId = sanitizedDayRef && !isDirectRenderablePhotoUrl(sanitizedDayRef) ? sanitizedDayRef : null
 
   const attachedTargets: AttachedPhotoTarget[] =
     day.attached_targets && Array.isArray(day.attached_targets)
@@ -321,7 +354,7 @@ function buildFormSnapshotFromDay(day: Day, defaultVis: VisibilityLevel): Compos
     prides,
     gratitudes,
     preview,
-    photoId: null,
+    photoId,
     selectedFile: null,
     attachedTargets,
     evaluations,
@@ -358,16 +391,25 @@ function buildFormSnapshotFromDraft(
     })
   }
 
+  const cleanedDraftPhotoRef = sanitizePersistedPhotoRef(draft?.photo)
+  const draftPreview = isDirectRenderablePhotoUrl(cleanedDraftPhotoRef) ? cleanedDraftPhotoRef : null
+  const draftPhotoId =
+    cleanedDraftPhotoRef && !isDirectRenderablePhotoUrl(cleanedDraftPhotoRef)
+      ? cleanedDraftPhotoRef
+      : null
+
   return {
     tab: draft?.tab || 'pride',
     extra: draft?.extra || false,
     prides: draft?.prides ? [...draft.prides] : ['', '', '', '', '', ''],
     gratitudes: draft?.gratitudes ? [...draft.gratitudes] : ['', '', '', '', '', ''],
-    preview: draft?.photo || null,
-    photoId: null,
+    preview: draftPreview,
+    photoId: draftPhotoId,
     selectedFile: null,
     attachedTargets:
-      draft?.attachedTargets && Array.isArray(draft.attachedTargets) ? draft.attachedTargets : [],
+      (draftPreview || draftPhotoId) && draft?.attachedTargets && Array.isArray(draft.attachedTargets)
+        ? draft.attachedTargets
+        : [],
     evaluations,
     ratingsAreDefault: true,
     dayVisibility: draft?.visibility ? normalizeVisibility(draft.visibility) : defaultVis,
@@ -455,10 +497,87 @@ export function Composer({
   const [selectedFile, setSelectedFile] = useState<File | null>(() => initialForm.selectedFile)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [preview, setPreview] = useState<string | null>(() => initialForm.preview)
+  const [previewBroken, setPreviewBroken] = useState(false)
   const previewRef = useRef<string | null>(preview)
   const [didSubmitSuccess, setDidSubmitSuccess] = useState(false)
   const [photoId, setPhotoId] = useState<string | null>(() => initialForm.photoId)
   const [attachedTargets, setAttachedTargets] = useState<AttachedPhotoTarget[]>(() => initialForm.attachedTargets)
+  const [photoUpgradeNotice, setPhotoUpgradeNotice] = useState<{
+    title: string
+    requiredTier: 'pro' | 'ultra'
+  } | null>(null)
+
+  const totalInlinePhotosInEntries = useMemo(
+    () => countRichTextImagesInEntries(prides, gratitudes),
+    [prides, gratitudes]
+  )
+  const hasValidAttachedPreview = Boolean(preview && !previewBroken)
+  const totalPhotosUsedInDay = totalInlinePhotosInEntries + (hasValidAttachedPreview ? 1 : 0)
+
+  const dayPhotoPolicy = useMemo(
+    () =>
+      canUploadDayPhoto({
+        tier: storeState.profile?.subscription_tier,
+        validUntil:
+          storeState.profile?.subscription_expires_at ||
+          (storeState.profile as any)?.subscription_valid_until,
+        username: storeState.profile?.username,
+        currentCount: totalPhotosUsedInDay,
+      }),
+    [
+      storeState.profile?.subscription_tier,
+      storeState.profile?.subscription_expires_at,
+      (storeState.profile as any)?.subscription_valid_until,
+      storeState.profile?.username,
+      totalPhotosUsedInDay,
+    ]
+  )
+  const canUploadPhotosTier = dayPhotoPolicy.max > 0
+
+  const handleBlockedPhotoAttempt = useCallback(
+    (source?: 'toolbar' | 'footer' | 'paste' | 'drop' | 'limit') => {
+      playClick(soundEnabled)
+      if (!canUploadPhotosTier) {
+        const msg = 'Вставка фото в записи доступна на тарифе Премиум и Ultra'
+        setPhotoUpgradeNotice({ title: msg, requiredTier: 'pro' })
+        onNotify?.(msg)
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('ogonek:open-upgrade', {
+              detail: {
+                feature: 'photos',
+                requiredTier: 'pro',
+                force: true,
+                customTitle: 'Фотографии в записях дня',
+                customBenefit: msg,
+              },
+            })
+          )
+        }
+        return
+      }
+      const limitMsg =
+        dayPhotoPolicy.error ||
+        (source === 'limit' ? 'Достигнут лимит фото в день' : 'Достигнут лимит фото на сегодня')
+      const targetTier = 'ultra' as const
+      setPhotoUpgradeNotice({ title: limitMsg, requiredTier: targetTier })
+      onNotify?.(limitMsg)
+      if (dayPhotoPolicy.effectiveTier === 'pro' && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('ogonek:open-upgrade', {
+            detail: {
+              feature: 'photos',
+              requiredTier: 'ultra',
+              force: true,
+              customTitle: 'До 3 фото в день на тарифе Ultra',
+              customBenefit: limitMsg,
+            },
+          })
+        )
+      }
+    },
+    [canUploadPhotosTier, dayPhotoPolicy.error, dayPhotoPolicy.effectiveTier, onNotify, soundEnabled]
+  )
 
   const handleToggleTarget = (targetType: 'pride' | 'gratitude', index: number) => {
     playClick(soundEnabled)
@@ -474,26 +593,35 @@ export function Composer({
   }
 
   const isTargetActive = (targetType: 'pride' | 'gratitude', index: number) => {
-    if (attachedTargets.length === 0 && preview) {
+    if (attachedTargets.length === 0 && hasValidAttachedPreview) {
       return tab === targetType && activeSlot + 1 === index
     }
     return attachedTargets.some((t) => t.type === targetType && t.index === index)
   }
 
+  const pendingPhotoRefToResolve = candidatePhoto || (!preview ? photoId : null)
   useEffect(() => {
-    if (candidatePhoto) {
-      let cancelled = false
-      resolvePhotoUrl(candidatePhoto).then((resolved) => {
-        if (!cancelled && resolved) {
-          setPreview(resolved)
-          previewRef.current = resolved
-        }
-      })
-      return () => {
-        cancelled = true
+    if (!pendingPhotoRefToResolve) return
+    let cancelled = false
+    resolvePhotoUrl(pendingPhotoRefToResolve).then((resolved) => {
+      if (cancelled) return
+      if (resolved) {
+        setPreviewBroken(false)
+        setPreview(resolved)
+        previewRef.current = resolved
+      } else {
+        // Не показываем сломанное превью "Фото дня", если файл не найден в IndexedDB/Storage
+        setPreviewBroken(false)
+        setPreview(null)
+        previewRef.current = null
+        setPhotoId(null)
+        setAttachedTargets([])
       }
+    })
+    return () => {
+      cancelled = true
     }
-  }, [candidatePhoto])
+  }, [pendingPhotoRefToResolve])
   const [isEvaluating, setIsEvaluating] = useState(false)
   const [evaluations, setEvaluations] = useState<Record<number, PrideEvaluation>>(() => initialForm.evaluations)
   const [isPublishing, setIsPublishing] = useState(false)
@@ -827,17 +955,20 @@ export function Composer({
   // Auto-save draft in real time (debounce 500ms + synchronous localStorage backup)
   useEffect(() => {
     if (activeEditingDay || didSubmitSuccess) return
+    const persistedDraftPhoto = canUploadPhotosTier
+      ? sanitizePersistedPhotoRef(photoId) || sanitizePersistedPhotoRef(preview)
+      : null
     const hasAnyContent =
       prides.some((p) => !isRichTextEmpty(p)) ||
       gratitudes.some((g) => !isRichTextEmpty(g)) ||
-      Boolean(preview)
+      Boolean(persistedDraftPhoto)
 
     if (hasAnyContent) {
       const draftPayload: ComposerDraft = {
         prides,
         gratitudes,
-        photo: preview,
-        attachedTargets,
+        photo: persistedDraftPhoto,
+        attachedTargets: persistedDraftPhoto ? attachedTargets : [],
         tab,
         extra,
         lastSavedISO: new Date().toISOString(),
@@ -862,15 +993,14 @@ export function Composer({
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (file) {
-      if (tierLimits.maxPhotosPerDay === 0) {
-        playClick(soundEnabled)
-        window.dispatchEvent(
-          new CustomEvent('ogonek:open-upgrade', {
-            detail: { feature: 'photos', force: true },
-          })
-        )
-        onNotify?.('Прикрепление фото доступно на тарифе Премиум (на Базовом — 0 фото/день)')
+      if (!canUploadPhotosTier) {
         if (fileInputRef.current) fileInputRef.current.value = ''
+        handleBlockedPhotoAttempt('footer')
+        return
+      }
+      if (!dayPhotoPolicy.allowed) {
+        if (fileInputRef.current) fileInputRef.current.value = ''
+        handleBlockedPhotoAttempt('limit')
         return
       }
       if (previewRef.current && previewRef.current.startsWith('blob:')) {
@@ -878,6 +1008,7 @@ export function Composer({
       }
       const url = URL.createObjectURL(file)
       previewRef.current = url
+      setPreviewBroken(false)
       setPreview(url)
       setSelectedFile(file)
       if (attachedTargets.length === 0) {
@@ -898,6 +1029,7 @@ export function Composer({
     if (previewRef.current && previewRef.current.startsWith('blob:')) {
       URL.revokeObjectURL(previewRef.current)
     }
+    setPreviewBroken(false)
     setPreview(null)
     previewRef.current = null
     setPhotoId(null)
@@ -991,13 +1123,10 @@ export function Composer({
     didRunInitialActionRef.current = true
     const timer = setTimeout(() => {
       if (initialAction === 'photo') {
-        if (tierLimits.maxPhotosPerDay === 0) {
-          window.dispatchEvent(
-            new CustomEvent('ogonek:open-upgrade', {
-              detail: { feature: 'photos', force: true },
-            })
-          )
-          onNotify?.('Прикрепление фото доступно на тарифе Премиум (на Базовом — 0 фото/день)')
+        if (!canUploadPhotosTier) {
+          handleBlockedPhotoAttempt('toolbar')
+        } else if (!dayPhotoPolicy.allowed) {
+          handleBlockedPhotoAttempt('limit')
         } else {
           fileInputRef.current?.click()
         }
@@ -1007,7 +1136,7 @@ export function Composer({
       }
     }, 60)
     return () => clearTimeout(timer)
-  }, [initialAction, tierLimits.maxPhotosPerDay, onNotify])
+  }, [initialAction, canUploadPhotosTier, dayPhotoPolicy.allowed, handleBlockedPhotoAttempt])
 
   // Validation: ensure no pride or gratitude exceeds maxChars
   const hasOverlongItem = useMemo(() => {
@@ -1119,7 +1248,8 @@ export function Composer({
   }
 
   const uploadPhotoIfSelected = async (): Promise<string | null> => {
-    if (!selectedFile) return photoId || preview
+    if (!canUploadPhotosTier) return null
+    if (!selectedFile) return sanitizePersistedPhotoRef(photoId || preview)
     try {
       const res = await uploadDayPhotoToStorage(selectedFile, selectedFile.name)
       if (res.ok && res.url) {
@@ -1128,7 +1258,7 @@ export function Composer({
     } catch (err) {
       console.warn('Storage upload error:', err)
     }
-    return photoId || preview
+    return sanitizePersistedPhotoRef(photoId || preview)
   }
 
   const buildPayload = (
@@ -1187,14 +1317,29 @@ export function Composer({
       ? exactScore
       : (prideScores.length > 0 ? Number((prideScores.reduce((a, b) => a + b, 0) / prideScores.length).toFixed(1)) : undefined)
 
-    const resolvedTargets = attachedTargets.length > 0
-      ? attachedTargets
-      : (preview ? [{ type: tab, index: activeSlot + 1 }] : [])
+    const resolvedTargets = hasValidAttachedPreview && canUploadPhotosTier
+      ? (attachedTargets.length > 0 ? attachedTargets : [{ type: tab, index: activeSlot + 1 }])
+      : []
+
+    const safePrides =
+      canUploadPhotosTier || activeEditingDay
+        ? filledPrides
+        : filledPrides.map((p) => stripImagesFromRichTextHtml(p)).filter((p) => !isRichTextEmpty(p))
+    const safeGratitudes =
+      canUploadPhotosTier || activeEditingDay
+        ? filledGratitudes
+        : filledGratitudes.map((g) => stripImagesFromRichTextHtml(g)).filter((g) => !isRichTextEmpty(g))
+
+    const resolvedPhoto = canUploadPhotosTier
+      ? sanitizePersistedPhotoRef(
+          photoUrlOverride !== undefined ? photoUrlOverride : (photoId || preview)
+        )
+      : null
 
     return {
-      prides: filledPrides,
-      gratitudes: filledGratitudes,
-      photo: photoUrlOverride !== undefined ? photoUrlOverride : (photoId || preview),
+      prides: safePrides,
+      gratitudes: safeGratitudes,
+      photo: resolvedPhoto,
       attachedTargets: resolvedTargets,
       attached_targets: resolvedTargets,
       ratings,
@@ -1216,11 +1361,14 @@ export function Composer({
   const handleSaveDraft = () => {
     if (!canDraft) return
     playClick(soundEnabled)
+    const persistedPhoto = canUploadPhotosTier
+      ? sanitizePersistedPhotoRef(photoId) || sanitizePersistedPhotoRef(preview)
+      : null
     onSaveDraft?.({
       prides,
       gratitudes,
-      photo: preview,
-      attachedTargets,
+      photo: persistedPhoto,
+      attachedTargets: persistedPhoto ? attachedTargets : [],
       tab,
       extra,
       lastSavedISO: new Date().toISOString(),
@@ -1377,19 +1525,41 @@ export function Composer({
 
   const handleUploadInlineImages = useCallback(
     async (files: File[]) => {
+      if (!canUploadPhotosTier) {
+        handleBlockedPhotoAttempt('toolbar')
+        return
+      }
+      if (!dayPhotoPolicy.allowed) {
+        handleBlockedPhotoAttempt('limit')
+        return
+      }
+
       const validFiles = files.filter((f) => f && f.type.startsWith('image/'))
       if (validFiles.length === 0) return
 
       const existingCount = countRichTextImages(activeValue)
-      const remaining = Math.max(0, MAX_INLINE_IMAGES_PER_ENTRY - existingCount)
-      if (remaining === 0) {
+      const perSlotRemaining = Math.max(0, MAX_INLINE_IMAGES_PER_ENTRY - existingCount)
+      if (perSlotRemaining === 0) {
         onNotify?.(`Максимум ${MAX_INLINE_IMAGES_PER_ENTRY} изображений в одной записи`)
+        return
+      }
+
+      const remaining = dayPhotoPolicy.isUnlimited
+        ? perSlotRemaining
+        : Math.min(perSlotRemaining, dayPhotoPolicy.remaining)
+
+      if (remaining === 0) {
+        handleBlockedPhotoAttempt('limit')
         return
       }
 
       const queue = validFiles.slice(0, remaining)
       if (validFiles.length > remaining) {
-        onNotify?.(`Будут добавлены первые ${remaining} фото (лимит ${MAX_INLINE_IMAGES_PER_ENTRY} на запись)`)
+        onNotify?.(
+          dayPhotoPolicy.isUnlimited
+            ? `Будут добавлены первые ${remaining} фото (лимит ${MAX_INLINE_IMAGES_PER_ENTRY} на запись)`
+            : `Будут добавлены первые ${remaining} фото (лимит вашего тарифа: ${dayPhotoPolicy.max} в день)`
+        )
       }
 
       setUploadingInlineImages(true)
@@ -1414,7 +1584,17 @@ export function Composer({
         setUploadingInlineImages(false)
       }
     },
-    [activeValue, onNotify, soundEnabled],
+    [
+      activeValue,
+      canUploadPhotosTier,
+      dayPhotoPolicy.allowed,
+      dayPhotoPolicy.isUnlimited,
+      dayPhotoPolicy.max,
+      dayPhotoPolicy.remaining,
+      handleBlockedPhotoAttempt,
+      onNotify,
+      soundEnabled,
+    ],
   )
 
   // ── @-упоминания друзей и участников Winlog ───────────────────────────
@@ -1901,14 +2081,12 @@ export function Composer({
   }
 
   const handleImagePaste = async (file: File) => {
-    if (tierLimits.maxPhotosPerDay === 0) {
-      playClick(soundEnabled)
-      window.dispatchEvent(
-        new CustomEvent('ogonek:open-upgrade', {
-          detail: { feature: 'photos', force: true },
-        })
-      )
-      onNotify?.('Прикрепление фото доступно на тарифе Премиум (на Базовом — 0 фото/день)')
+    if (!canUploadPhotosTier) {
+      handleBlockedPhotoAttempt('paste')
+      return
+    }
+    if (!dayPhotoPolicy.allowed) {
+      handleBlockedPhotoAttempt('limit')
       return
     }
 
@@ -1918,6 +2096,7 @@ export function Composer({
     }
     const url = URL.createObjectURL(file)
     previewRef.current = url
+    setPreviewBroken(false)
     setPreview(url)
     setSelectedFile(file)
     if (attachedTargets.length === 0) {
@@ -2750,6 +2929,18 @@ export function Composer({
           onCursorContextChange={handleCursorContextChange}
           onUploadImages={handleUploadInlineImages}
           uploadingImages={uploadingInlineImages}
+          canInsertImages={canUploadPhotosTier && dayPhotoPolicy.allowed}
+          photoLockTooltip={
+            canUploadPhotosTier
+              ? dayPhotoPolicy.error || 'Достигнут лимит фото на день для вашего тарифа'
+              : 'Вставка фото доступна на тарифе Премиум и Ultra'
+          }
+          imageButtonTooltip={
+            dayPhotoPolicy.isUnlimited
+              ? 'Вставить фото в текст'
+              : `Вставить фото (${totalPhotosUsedInDay}/${dayPhotoPolicy.max})`
+          }
+          onBlockedImageAction={(source) => handleBlockedPhotoAttempt(source)}
           placeholder={
             customPlaceholder ||
             (tab === 'pride'
@@ -2983,12 +3174,19 @@ export function Composer({
         </div>
       )}
 
-      {/* Превью фото, если прикреплено */}
-      {preview && (
-        <div className="relative w-full my-3 rounded-2xl overflow-hidden bg-black/60 border border-[#2f3336]">
+      {/* Превью фото дня — показываем ТОЛЬКО если URL валидный, не протух и изображение загрузилось */}
+      {preview && !previewBroken && (
+        <div
+          data-testid="composer-day-photo-preview"
+          className="relative w-full my-3 rounded-2xl overflow-hidden bg-black/60 border border-[#2f3336]"
+        >
           <div className="relative w-full min-h-[220px] max-h-[320px] flex items-center justify-center overflow-hidden bg-black/40">
             <img
               src={preview}
+              onError={() => {
+                setPreviewBroken(true)
+                handleRemovePhoto()
+              }}
               className="max-h-[320px] w-full object-cover rounded-xl"
               alt="Фото дня"
             />
@@ -3092,6 +3290,40 @@ export function Composer({
         </div>
       )}
 
+      {/* Компактное уведомление тарифа для фото (Pure Black) */}
+      {photoUpgradeNotice && !canUploadPhotosTier && (
+        <div
+          data-testid="composer-photo-upgrade-banner"
+          className="mb-2.5 rounded-xl border border-white/[0.1] bg-[#060608] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span className="w-7 h-7 rounded-lg bg-[#d76737]/15 border border-[#d76737]/35 flex items-center justify-center shrink-0">
+              <Lock size={13} className="text-[#d76737]" />
+            </span>
+            <span className="text-[12.5px] font-medium text-white/90 leading-snug">
+              {photoUpgradeNotice.title}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            <a
+              href="/premium"
+              data-testid="composer-photo-upgrade-link"
+              className="px-3 py-1.5 rounded-full bg-[#d76737] hover:bg-[#e0784b] text-black text-[12px] font-bold transition-colors whitespace-nowrap"
+            >
+              Премиум / Ultra
+            </a>
+            <button
+              type="button"
+              onClick={() => setPhotoUpgradeNotice(null)}
+              aria-label="Скрыть уведомление"
+              className="w-6 h-6 rounded-full flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 3. Нижняя панель: слева только фото, справа компактная ?-подсказка и 1/5 */}
       <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border)] w-full max-w-[100vw] overflow-x-hidden box-border">
         <div className="flex items-center gap-1.5" role="group" aria-label="Инструменты записи">
@@ -3100,15 +3332,46 @@ export function Composer({
             type="button"
             id="composer-attach-photo-btn"
             data-testid="composer-attach-photo-btn"
+            data-locked={canUploadPhotosTier && dayPhotoPolicy.allowed ? undefined : 'true'}
             onClick={() => {
+              if (!canUploadPhotosTier) {
+                handleBlockedPhotoAttempt('footer')
+                return
+              }
+              if (!dayPhotoPolicy.allowed) {
+                handleBlockedPhotoAttempt('limit')
+                return
+              }
               playClick(soundEnabled)
               richEditorRef.current?.openImagePicker()
             }}
-            className="w-9 h-9 min-w-[36px]! min-h-[36px]! rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
-            title="Вставить фото в текст"
-            aria-label="Вставить фото в текст"
+            className={`relative w-9 h-9 min-w-[36px]! min-h-[36px]! rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              canUploadPhotosTier && dayPhotoPolicy.allowed
+                ? 'text-white/60 hover:text-white hover:bg-white/[0.06]'
+                : 'text-white/35 hover:text-white/70 hover:bg-white/[0.06]'
+            }`}
+            title={
+              canUploadPhotosTier
+                ? dayPhotoPolicy.allowed
+                  ? 'Вставить фото в текст'
+                  : dayPhotoPolicy.error || 'Достигнут лимит фото'
+                : 'Вставка фото доступна на тарифе Премиум и Ultra'
+            }
+            aria-label={
+              canUploadPhotosTier
+                ? 'Вставить фото в текст'
+                : 'Вставить фото (доступно на Премиум и Ultra)'
+            }
           >
             <ImagePlus size={18} />
+            {!canUploadPhotosTier && (
+              <Lock
+                data-testid="composer-footer-photo-lock"
+                size={10}
+                className="text-[#d76737] absolute bottom-1 right-1 bg-[#060608] rounded-full"
+                aria-hidden="true"
+              />
+            )}
           </button>
           <input
             ref={fileInputRef}

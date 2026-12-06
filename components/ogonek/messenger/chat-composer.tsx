@@ -4,6 +4,7 @@ import { AnimatePresence } from 'framer-motion'
 import {
   FileText,
   Loader2,
+  Lock,
   Paperclip,
   Pencil,
   RefreshCw,
@@ -16,7 +17,9 @@ import {
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import { QUICK_REPLIES, type ChatSticker } from '@/lib/ogonek/messenger'
+import { canUploadChatMedia } from '@/lib/ogonek/permissions'
 import { playClick } from '@/lib/ogonek/sound'
+import { useOgonekStore } from '@/lib/ogonek/use-ogonek-store'
 import type {
   ChatAttachment,
   ChatLinkPreview,
@@ -77,6 +80,36 @@ export function ChatComposer({
   onNotify,
   soundEnabled = true,
 }: Props) {
+  const { state: storeState, currentUser } = useOgonekStore()
+  const chatMediaPolicy = canUploadChatMedia({
+    tier: storeState.profile?.subscription_tier,
+    validUntil:
+      storeState.profile?.subscription_expires_at ||
+      (storeState.profile as any)?.subscription_valid_until,
+    username: storeState.profile?.username || currentUser?.username,
+  })
+
+  const notifyBlockedChatMedia = () => {
+    playClick(soundEnabled)
+    const msg =
+      chatMediaPolicy.error ||
+      'Отправка фото и медиафайлов в чатах доступна на тарифе Премиум и Ultra'
+    onNotify?.(msg)
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('ogonek:open-upgrade', {
+          detail: {
+            feature: 'photos',
+            requiredTier: 'pro',
+            force: true,
+            customTitle: 'Фото и файлы в чатах',
+            customBenefit: msg,
+          },
+        })
+      )
+    }
+  }
+
   const [attachment, setAttachment] = useState<ChatAttachment | null>(null)
   const [mediaAttachment, setMediaAttachment] = useState<ChatMessageMedia | null>(null)
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
@@ -201,6 +234,10 @@ export function ChatComposer({
   }
 
   const handleProcessMediaFile = async (file: File, explicitType?: ChatMediaType) => {
+    if (!chatMediaPolicy.allowed) {
+      notifyBlockedChatMedia()
+      return
+    }
     lastFileRef.current = file
     abortControllerRef.current = new AbortController()
     setUploadProgress(10)
@@ -221,6 +258,11 @@ export function ChatComposer({
         threadId: threadId || 'general',
         fileName: file.name,
         mediaType: explicitType,
+        tier: storeState.profile?.subscription_tier,
+        validUntil:
+          storeState.profile?.subscription_expires_at ||
+          (storeState.profile as any)?.subscription_valid_until,
+        username: storeState.profile?.username || currentUser?.username,
         signal: abortControllerRef.current.signal,
         onProgress: (p) => setUploadProgress(p.percent),
       })
@@ -273,6 +315,10 @@ export function ChatComposer({
         const file = item.getAsFile()
         if (file) {
           e.preventDefault()
+          if (!chatMediaPolicy.allowed) {
+            notifyBlockedChatMedia()
+            return
+          }
           handleProcessMediaFile(file, 'image')
           return
         }
@@ -649,14 +695,24 @@ export function ChatComposer({
             <div className="absolute bottom-full left-0 mb-2 z-40 w-52 max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-1.5 shadow-2xl animate-in fade-in zoom-in-95">
               <button
                 type="button"
+                data-locked={chatMediaPolicy.allowed ? undefined : 'true'}
                 onClick={() => {
                   setMenuOpen(false)
+                  if (!chatMediaPolicy.allowed) {
+                    notifyBlockedChatMedia()
+                    return
+                  }
                   fileInputRef.current?.click()
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]"
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] ${
+                  chatMediaPolicy.allowed ? '' : 'opacity-70'
+                }`}
               >
                 <FileText size={16} className="text-[#1d9bf0]" />
                 <span>Файл / Медиа</span>
+                {!chatMediaPolicy.allowed && (
+                  <Lock size={12} className="text-[#d76737] ml-auto shrink-0" />
+                )}
               </button>
               <button
                 type="button"

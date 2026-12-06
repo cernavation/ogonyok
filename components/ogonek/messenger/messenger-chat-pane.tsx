@@ -16,6 +16,7 @@ import {
   Home,
   Image as ImageIcon,
   Inbox,
+  Lock,
   Megaphone,
   MoreVertical,
   Paperclip,
@@ -103,7 +104,7 @@ import {
   detectChatMediaType,
   type ChatMediaType,
 } from '@/lib/ogonek/chat-media-service'
-import { canScheduleMessage } from '@/lib/ogonek/permissions'
+import { canScheduleMessage, canUploadChatMedia } from '@/lib/ogonek/permissions'
 import type { ChatLinkPreview } from '@/lib/ogonek/types'
 import { Loader2, RefreshCw } from 'lucide-react'
 import dynamic from 'next/dynamic'
@@ -255,6 +256,45 @@ export function MessengerChatPane({
   const [peerProfile, setPeerProfile] = useState<ProfileRecord | null>(null)
 
   const currentUserId = currentUserIdProp || state.auth?.activeAccountId || currentUser?.id || 'local-user'
+
+  const chatMediaPolicy = useMemo(
+    () =>
+      canUploadChatMedia({
+        tier: state.profile?.subscription_tier,
+        validUntil:
+          state.profile?.subscription_expires_at ||
+          (state.profile as any)?.subscription_valid_until,
+        username: state.profile?.username || currentUser?.username,
+      }),
+    [
+      state.profile?.subscription_tier,
+      state.profile?.subscription_expires_at,
+      (state.profile as any)?.subscription_valid_until,
+      state.profile?.username,
+      currentUser?.username,
+    ]
+  )
+
+  const notifyBlockedChatMedia = () => {
+    playClick(soundEnabled)
+    const msg =
+      chatMediaPolicy.error ||
+      'Отправка фото и медиафайлов в чатах доступна на тарифе Премиум и Ultra'
+    onNotify(msg)
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('ogonek:open-upgrade', {
+          detail: {
+            feature: 'photos',
+            requiredTier: 'pro',
+            force: true,
+            customTitle: 'Фото и файлы в чатах',
+            customBenefit: msg,
+          },
+        })
+      )
+    }
+  }
 
   const targetPeerId = useMemo(() => {
     if (!friendId) return null
@@ -509,6 +549,10 @@ export function MessengerChatPane({
 
   // Загрузка медиа в хранилище chat-media (без Base64)
   const processAndUploadMedia = async (file: File, explicitType?: ChatMediaType) => {
+    if (!chatMediaPolicy.allowed) {
+      notifyBlockedChatMedia()
+      return
+    }
     lastFileRef.current = file
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
@@ -540,6 +584,11 @@ export function MessengerChatPane({
         threadId: friendId || 'general',
         fileName: file.name,
         mediaType: explicitType,
+        tier: state.profile?.subscription_tier,
+        validUntil:
+          state.profile?.subscription_expires_at ||
+          (state.profile as any)?.subscription_valid_until,
+        username: state.profile?.username || currentUser?.username,
         signal: abortControllerRef.current.signal,
         onProgress: (p) => setUploadProgress(p.percent),
       })
@@ -606,6 +655,10 @@ export function MessengerChatPane({
         const file = item.getAsFile()
         if (file) {
           e.preventDefault()
+          if (!chatMediaPolicy.allowed) {
+            notifyBlockedChatMedia()
+            return
+          }
           processAndUploadMedia(file, 'image')
           return
         }
@@ -656,6 +709,10 @@ export function MessengerChatPane({
     setIsDraggingOver(false)
     const files = e.dataTransfer.files
     if (files && files.length > 0) {
+      if (!chatMediaPolicy.allowed) {
+        notifyBlockedChatMedia()
+        return
+      }
       handleUnifiedFile(files[0])
     }
   }
@@ -1067,6 +1124,11 @@ export function MessengerChatPane({
     if (!(e instanceof File) && e.target) e.target.value = ''
     if (!file) return
 
+    if (!chatMediaPolicy.allowed) {
+      notifyBlockedChatMedia()
+      return
+    }
+
     if (file.size > 50 * 1024 * 1024) {
       onNotify('Файл слишком велик (максимум 50 МБ)')
       return
@@ -1121,10 +1183,16 @@ export function MessengerChatPane({
       {isDraggingOver && (
         <div className="absolute inset-0 z-50 bg-[var(--bg)]/90 backdrop-blur-sm border-2 border-dashed border-[var(--accent)] flex flex-col items-center justify-center gap-3 p-6 pointer-events-none animate-in fade-in">
           <div className="w-16 h-16 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shadow-inner">
-            <Paperclip size={32} />
+            {chatMediaPolicy.allowed ? <Paperclip size={32} /> : <Lock size={28} />}
           </div>
-          <p className="text-base font-bold text-[var(--text)]">Перетащите файл сюда</p>
-          <p className="text-xs text-[var(--text-2)]">Фото, видео или документ для отправки в чат</p>
+          <p className="text-base font-bold text-[var(--text)]">
+            {chatMediaPolicy.allowed ? 'Перетащите файл сюда' : 'Доступно на тарифе Премиум и Ultra'}
+          </p>
+          <p className="text-xs text-[var(--text-2)]">
+            {chatMediaPolicy.allowed
+              ? 'Фото, видео или документ для отправки в чат'
+              : 'Отправка фото и медиафайлов в чатах открыта по подписке'}
+          </p>
         </div>
       )}
 
@@ -2040,16 +2108,27 @@ export function MessengerChatPane({
                       >
                         <button
                           type="button"
+                          data-testid="mobile-chat-upload-media-btn"
+                          data-locked={chatMediaPolicy.allowed ? undefined : 'true'}
                           onClick={() => {
                             setMobilePlusOpen(false)
+                            if (!chatMediaPolicy.allowed) {
+                              notifyBlockedChatMedia()
+                              return
+                            }
                             mediaInputRef.current?.click()
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer"
+                          className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 min-h-[40px] text-left hover:bg-white/[0.07] transition-colors cursor-pointer ${
+                            chatMediaPolicy.allowed ? '' : 'opacity-70'
+                          }`}
                         >
                           <span className="w-8 h-8 min-w-[32px]! min-h-[32px]! rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0 text-white/75">
                             <Paperclip className="w-4 h-4" />
                           </span>
                           <span className="text-[13px] font-medium text-white/90">Файл / Медиа</span>
+                          {!chatMediaPolicy.allowed && (
+                            <Lock className="w-3.5 h-3.5 text-[#d76737] ml-auto shrink-0" />
+                          )}
                         </button>
                         <button
                           type="button"
@@ -2203,13 +2282,25 @@ export function MessengerChatPane({
                       <div className="absolute left-0 bottom-full mb-2 w-52 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-1.5 shadow-2xl z-40 animate-in fade-in zoom-in-95 backdrop-blur-md text-xs font-medium">
                         <button
                           type="button"
+                          data-testid="desktop-chat-upload-media-btn"
+                          data-locked={chatMediaPolicy.allowed ? undefined : 'true'}
                           onClick={() => {
                             setAttachMenuOpen(false)
+                            if (!chatMediaPolicy.allowed) {
+                              notifyBlockedChatMedia()
+                              return
+                            }
                             mediaInputRef.current?.click()
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[var(--text)] hover:bg-[var(--bg-hover)]"
+                          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[var(--text)] hover:bg-[var(--bg-hover)] ${
+                            chatMediaPolicy.allowed ? '' : 'opacity-70'
+                          }`}
                         >
-                          <Paperclip size={16} className="text-[#1d9bf0]" /> Файл / Медиа
+                          <Paperclip size={16} className="text-[#1d9bf0]" />
+                          <span>Файл / Медиа</span>
+                          {!chatMediaPolicy.allowed && (
+                            <Lock size={13} className="text-[#d76737] ml-auto shrink-0" />
+                          )}
                         </button>
                         <button
                           type="button"

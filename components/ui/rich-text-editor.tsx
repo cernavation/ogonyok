@@ -38,6 +38,7 @@ import {
   List,
   ListOrdered,
   Loader2,
+  Lock,
   Minus,
   Pencil,
   Pilcrow,
@@ -56,6 +57,7 @@ import {
   isRichTextHtml,
   sanitizeRichTextHtml,
   sanitizeRichTextUrl,
+  stripImagesFromRichTextHtml,
 } from '@/lib/ogonek/rich-text'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -198,6 +200,9 @@ interface RichTextContextValue {
   triggerLinkPopover: () => void
   onUploadImages?: (files: File[]) => void | Promise<void>
   uploadingImages?: boolean
+  canInsertImages: boolean
+  photoLockTooltip: string
+  imageButtonTooltip: string
   openImagePicker: () => void
 }
 
@@ -247,6 +252,10 @@ export interface RichTextEditorProps
   onBlur?: () => void
   onUploadImages?: (files: File[]) => void | Promise<void>
   uploadingImages?: boolean
+  canInsertImages?: boolean
+  photoLockTooltip?: string
+  imageButtonTooltip?: string
+  onBlockedImageAction?: (source: 'toolbar' | 'paste' | 'drop') => void
   onCursorContextChange?: (ctx: EditorCursorTriggerContext) => void
   onEditorKeyDown?: (event: KeyboardEvent, editor: Editor) => boolean | void
   editorTestId?: string
@@ -283,6 +292,10 @@ const RichTextEditor = React.forwardRef<RichTextEditorHandle, RichTextEditorProp
       onBlur,
       onUploadImages,
       uploadingImages = false,
+      canInsertImages = true,
+      photoLockTooltip = 'Вставка фото в записи доступна на тарифе Премиум и Ultra',
+      imageButtonTooltip = 'Вставить фото в текст',
+      onBlockedImageAction,
       onCursorContextChange,
       onEditorKeyDown,
       editorTestId,
@@ -302,6 +315,8 @@ const RichTextEditor = React.forwardRef<RichTextEditorHandle, RichTextEditorProp
     const onFocusRef = React.useRef(onFocus)
     const onBlurRef = React.useRef(onBlur)
     const onUploadImagesRef = React.useRef(onUploadImages)
+    const canInsertImagesRef = React.useRef(canInsertImages)
+    const onBlockedImageRef = React.useRef(onBlockedImageAction)
     const onCursorContextRef = React.useRef(onCursorContextChange)
     const onKeyDownRef = React.useRef(onEditorKeyDown)
     const placeholderRef = React.useRef(placeholder)
@@ -311,6 +326,8 @@ const RichTextEditor = React.forwardRef<RichTextEditorHandle, RichTextEditorProp
       onFocusRef.current = onFocus
       onBlurRef.current = onBlur
       onUploadImagesRef.current = onUploadImages
+      canInsertImagesRef.current = canInsertImages
+      onBlockedImageRef.current = onBlockedImageAction
       onCursorContextRef.current = onCursorContextChange
       onKeyDownRef.current = onEditorKeyDown
     })
@@ -392,6 +409,13 @@ const RichTextEditor = React.forwardRef<RichTextEditorHandle, RichTextEditorProp
           }
           return false
         },
+        transformPastedHTML: (html) => {
+          if (!canInsertImagesRef.current && /<img\b/i.test(html)) {
+            onBlockedImageRef.current?.('paste')
+            return stripImagesFromRichTextHtml(html)
+          }
+          return html
+        },
         handlePaste: (_view, event) => {
           const files: File[] = []
           const items = event.clipboardData?.items
@@ -404,17 +428,29 @@ const RichTextEditor = React.forwardRef<RichTextEditorHandle, RichTextEditorProp
               }
             }
           }
-          if (files.length > 0 && onUploadImagesRef.current) {
-            event.preventDefault()
-            void onUploadImagesRef.current(files)
-            return true
+          if (files.length > 0) {
+            if (!canInsertImagesRef.current) {
+              event.preventDefault()
+              onBlockedImageRef.current?.('paste')
+              return true
+            }
+            if (onUploadImagesRef.current) {
+              event.preventDefault()
+              void onUploadImagesRef.current(files)
+              return true
+            }
           }
           return false
         },
         handleDrop: (_view, event) => {
           const dtFiles = event.dataTransfer?.files
-          if (!dtFiles || dtFiles.length === 0) return false
-          const images = Array.from(dtFiles).filter((f) => f.type.startsWith('image/'))
+          const images = dtFiles ? Array.from(dtFiles).filter((f) => f.type.startsWith('image/')) : []
+          const droppedHtml = event.dataTransfer?.getData('text/html') || ''
+          if (!canInsertImagesRef.current && (images.length > 0 || /<img\b/i.test(droppedHtml))) {
+            event.preventDefault()
+            onBlockedImageRef.current?.('drop')
+            return true
+          }
           if (images.length > 0 && onUploadImagesRef.current) {
             event.preventDefault()
             void onUploadImagesRef.current(images)
@@ -455,6 +491,10 @@ const RichTextEditor = React.forwardRef<RichTextEditorHandle, RichTextEditorProp
     }, [placeholder, editor])
 
     const openImagePicker = React.useCallback(() => {
+      if (!canInsertImagesRef.current) {
+        onBlockedImageRef.current?.('toolbar')
+        return
+      }
       fileInputRef.current?.click()
     }, [])
 
@@ -466,6 +506,10 @@ const RichTextEditor = React.forwardRef<RichTextEditorHandle, RichTextEditorProp
         openImagePicker,
         insertImageUrl: (url: string, alt?: string) => {
           if (!editor) return
+          if (!canInsertImagesRef.current) {
+            onBlockedImageRef.current?.('toolbar')
+            return
+          }
           const safeUrl = sanitizeRichTextUrl(url)
           if (!safeUrl) return
           editor.chain().focus().setImage({ src: safeUrl, alt: alt || 'Фото' }).run()
@@ -492,6 +536,10 @@ const RichTextEditor = React.forwardRef<RichTextEditorHandle, RichTextEditorProp
     const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = Array.from(e.target.files || []).filter((f) => f.type.startsWith('image/'))
       e.target.value = ''
+      if (!canInsertImagesRef.current) {
+        onBlockedImageRef.current?.('toolbar')
+        return
+      }
       if (files.length > 0 && onUploadImagesRef.current) {
         void onUploadImagesRef.current(files)
       }
@@ -528,6 +576,9 @@ const RichTextEditor = React.forwardRef<RichTextEditorHandle, RichTextEditorProp
           triggerLinkPopover,
           onUploadImages,
           uploadingImages,
+          canInsertImages,
+          photoLockTooltip,
+          imageButtonTooltip,
           openImagePicker,
         }}
       >
@@ -1042,7 +1093,14 @@ const RichTextEditorLinkBubble = () => {
 }
 
 const DefaultToolbar = () => {
-  const { editor, onUploadImages, openImagePicker } = useRichTextContext()
+  const {
+    editor,
+    onUploadImages,
+    canInsertImages,
+    photoLockTooltip,
+    imageButtonTooltip,
+    openImagePicker,
+  } = useRichTextContext()
   const state = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -1176,15 +1234,30 @@ const DefaultToolbar = () => {
               variant="ghost"
               size="icon-sm"
               data-testid="richtext-insert-image-btn"
+              data-locked={canInsertImages ? undefined : 'true'}
               onMouseDown={(e) => e.preventDefault()}
               onClick={openImagePicker}
-              aria-label="Вставить фото"
-              className="h-8 w-8 rounded-md text-white/75 hover:bg-white/[0.08] hover:text-white cursor-pointer shrink-0"
+              aria-label={canInsertImages ? 'Вставить фото' : 'Вставить фото (доступно на Премиум и Ultra)'}
+              className={cn(
+                'relative h-8 w-8 rounded-md cursor-pointer shrink-0',
+                canInsertImages
+                  ? 'text-white/75 hover:bg-white/[0.08] hover:text-white'
+                  : 'text-white/35 hover:bg-white/[0.06] hover:text-white/70',
+              )}
             >
               <ImagePlus className="size-4" />
+              {!canInsertImages && (
+                <Lock
+                  data-testid="richtext-insert-image-lock"
+                  className="size-2.5 text-[#d76737] absolute bottom-0.5 right-0.5 bg-[#0a0a0d] rounded-full"
+                  aria-hidden="true"
+                />
+              )}
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="top">Вставить фото в текст (до 6)</TooltipContent>
+          <TooltipContent side="top">
+            {canInsertImages ? imageButtonTooltip : photoLockTooltip}
+          </TooltipContent>
         </Tooltip>
       )}
 

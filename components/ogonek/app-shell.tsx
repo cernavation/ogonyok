@@ -81,7 +81,7 @@ import {
 } from '@/lib/supabase/api'
 import { AlertTriangle, Phone, PhoneOff, Video } from 'lucide-react'
 import { DesktopToastStack, type DesktopToast } from './notifications'
-import { checkSubscriptionStatus, TIER_NAMES } from '@/lib/ogonek/permissions'
+import { checkSubscriptionStatus, sanitizeDayForPhotoTier, TIER_NAMES } from '@/lib/ogonek/permissions'
 import { canShowUpgradeModal } from './upgrade-modal'
 import {
   playChatMessageSound,
@@ -1973,6 +1973,16 @@ export function AppShell({
           })),
         }
       }
+
+      const existingDay = isEditing ? state.days.find((d) => d.id === editingDayId) ?? null : null
+      dayToSave = sanitizeDayForPhotoTier(dayToSave, {
+        tier: state.profile?.subscription_tier,
+        validUntil:
+          state.profile?.subscription_expires_at ||
+          (state.profile as any)?.subscription_valid_until,
+        username: state.profile?.username,
+        existingDay,
+      })
 
       // Сохраняем напрямую в Supabase (единственный источник правды)
       const saveRes = await saveDayDirectlyToSupabase(dayToSave, undefined, {
